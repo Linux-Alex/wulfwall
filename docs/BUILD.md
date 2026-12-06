@@ -205,14 +205,16 @@ command line interface.
 
 | Purpose | Default location |
 | --- | --- |
-| Configuration database | `~/.local/share/Wulfwall/wulfwall/wulfwall/wulfwall.wwdb` |
+| Configuration database | `~/.local/share/wulfwall/wulfwall.wwdb` |
 | Deployment artefacts and backups | `~/.local/state/wulfwall/artifacts/` |
-| GUI preferences | `core::Paths::settingsPath()` → `~/.config/.../wulfwall.ini` |
+| GUI preferences | `core::Paths::settingsPath()` → `~/.config/wulfwall/wulfwall.ini` |
 
-The database path is the `QStandardPaths::AppDataLocation` value (which already
-contains organisation and application name) with an additional `wulfwall`
-segment appended by `core::Paths::dataDir()`, hence the repeated name. Set
-`WULFWALL_DATA_DIR` to relocate the data directory, or pass `--db` for an
+The database path is the generic XDG data directory (`QStandardPaths::GenericDataLocation`)
+plus a fixed `wulfwall` component, resolved by `core::Paths::dataDir()`. The generic
+location is used on purpose: the GUI, CLI and TUI have different
+`QCoreApplication::applicationName()` values and must still open one shared file.
+Set `WULFWALL_DATA_DIR` to relocate the data directory (state follows it), pass
+`--db` for an
 explicit database file. Running `wulfwall-gui` without `--db` resolves a
 *different* default (based on the `wulfwall-gui` application name) from the CLI;
 `wulfwall gui` passes `--db` explicitly so both use the same file.

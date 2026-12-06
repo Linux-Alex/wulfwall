@@ -1,0 +1,140 @@
+# CLI reference
+
+`wulfwall` is the scriptable frontend. It shares the database, domain model,
+validator, compiler and deployment engine with the graphical application.
+
+## Invocation
+
+```text
+wulfwall [options] <command> [command arguments]
+```
+
+## Global options
+
+| Option | Meaning |
+| --- | --- |
+| `--db <path>` | Configuration database (default `$XDG_DATA_HOME/wulfwall/wulfwall.wwdb`) |
+| `--json` | Machine-readable output on stdout; errors become `{"ok": false, "error": {...}}` |
+| `--verbose` | Extra diagnostics on stderr, including audit events as they are written |
+| `--quiet` | Suppress informational output (errors still go to stderr) |
+| `--dry-run` | Plan only; change nothing |
+| `--yes` | Confirm dangerous operations non-interactively |
+| `--no-seed` | Do not create the demonstration environment on a fresh database |
+| `--node <name>` | Target node name or UUID (also accepted as `--node=<name>` after a command) |
+| `--actor <name>` | Identity recorded in the audit trail (defaults to `$USER`) |
+| `-h`, `--help`, `-v`, `--version` | Standard help and version |
+
+## Exit codes
+
+| Code | Name | When |
+| --- | --- | --- |
+| `0` | Success | The command completed |
+| `1` | Failure | Generic failure (I/O, database, deployment) |
+| `2` | Usage | Unknown command or missing required argument |
+| `3` | Validation failed | The policy has blocking findings |
+| `4` | Not found | No such node, object or policy |
+| `5` | Conflict | Lock held, drift detected, unique constraint |
+| `6` | Refused | Permission denied, host key failure, production confirmation missing |
+
+## Commands
+
+### `status`
+
+Summary of the workspace. With `--json`, a document with `database`, `objects`,
+`nodes`, `policies`, `auditEvents`, `selectedPolicy` and `validation`.
+
+```text
+$ wulfwall status
+Wulfwall 0.1.0
+Database ........ /home/user/.local/share/wulfwall/wulfwall.wwdb
+Objects ......... 22
+Nodes ........... 3
+Policies ........ 2
+Audit events .... 1
+Active policy ... Edge access policy
+Validation ...... 0 critical, 0 error(s), 3 warning(s), 0 note(s)
+```
+
+### `nodes list` / `nodes inspect` / `nodes add`
+
+`nodes list` prints a table; `--json` emits the full node documents.
+`nodes inspect --node <name>` adds capabilities, kernel, backend and timestamps.
+`nodes add --name=<name> [--address=<ip>] [--user=<user>] [--environment=<env>]`
+creates a node (honouring `--dry-run`).
+
+### `discover --node <name>`
+
+Runs the read-only discovery engine, prints a summary (or the full snapshot with
+`--json`) and stores the run, the interface and container tables, plus refreshed
+node capabilities. With `--dry-run` nothing is stored.
+
+Remote nodes are refused in this build:
+
+```text
+error: remote discovery requires the SSH transport, which is not enabled yet
+```
+
+### `objects list` / `groups list`
+
+`objects list` prints type, name and value for every object. `groups list` prints
+each group with its members, one level indented, which is enough to review nesting
+without a GUI.
+
+### `policy list` / `policy validate` / `policy diff`
+
+| Sub-command | Behaviour |
+| --- | --- |
+| `policy list` | Name, target node, rule count and state |
+| `policy validate [--policy <name>]` | Prints every finding; exits `3` when deployment is blocked |
+| `policy diff [--policy <name>]` | Compiles the draft and diffs it against the last deployed artefact |
+
+```text
+$ wulfwall policy validate
+Policy: Edge access policy
+0 critical, 0 error(s), 3 warning(s), 0 note(s)
+  [Warning ] group "Container web tier" has no members
+  [Warning ] dynamic object "Container web tier" has not been resolved
+  [Warning ] dynamic object "intranet.example.com" has not been resolved
+```
+
+### `deploy --node <name> [--dry-run] [--rollback <seconds>] [--yes]`
+
+Runs the staged deployment workflow against the simulated backend and prints every
+stage, the diff and the outcome.
+
+- A node classified as production requires `--yes`; without it the command exits
+  `6` before doing anything.
+- `--rollback` accepts 30–3600 seconds (default 120).
+- A verification failure restores the previous configuration and exits `1` with
+  `rolled back` in the stage log.
+- Drift since the last deployment is refused with exit code `5`.
+
+### `logs`
+
+Prints the most recent audit events (`--json` for the document form).
+
+### `export` / `import`
+
+`export` writes a JSON document containing `format`, `version`, `exportedAt`,
+`objects`, `policies` and `nodes`. `import` verifies the file's permissions and
+then returns `Unsupported`: the importer is deliberately not enabled yet (see
+`docs/KNOWN_LIMITATIONS.md`).
+
+### `database backup` / `database check` / `database reset-demo`
+
+| Sub-command | Behaviour |
+| --- | --- |
+| `backup` | `VACUUM INTO` a timestamped file under the state directory, mode `0600` |
+| `check` | `PRAGMA integrity_check` plus the schema version |
+| `reset-demo` | Deletes the demonstration objects, nodes and policies, keeping the `Any` object |
+
+### `gui` / `tui`
+
+`gui` launches `wulfwall-gui` from `PATH` with the same `--db`. `tui` reports that
+the terminal frontend is not built in this configuration (exit `6`).
+
+## Shell completion
+
+Not implemented. The command grammar is deliberately flat so completion can be
+generated from a single table later; that table does not exist yet, and shipping a
+hand-written completion script that drifts from the code would be worse than none.

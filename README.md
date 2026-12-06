@@ -107,18 +107,32 @@ implied. See `docs/BUILD.md` for the other presets (`release`, `asan`,
 - **The compiler never guesses.** A payload that a backend cannot express is a
   validation error, not a silent approximation.
 
+## Screenshots
+
+All images are rendered from this build with `wulfwall-gui --capture-pages`
+(offscreen), so they show the real widget output rather than a mock-up.
+
+| Dark theme | Light theme |
+| --- | --- |
+| ![Policy editor](docs/screenshots/policy-editor-dark.png) | ![Policy editor, light](docs/screenshots/policy-editor-light.png) |
+| ![Dashboard](docs/screenshots/dashboard-dark.png) | ![Settings](docs/screenshots/settings-light.png) |
+| ![Object library](docs/screenshots/object-library-dark.png) | ![Topology](docs/screenshots/topology-dark.png) |
+
 ## Where the data lives
 
 | Purpose | Location |
 | --- | --- |
-| Configuration database | `~/.local/share/Wulfwall/wulfwall/wulfwall/wulfwall.wwdb` |
-| UI state (`QSettings`) | `~/.config/Wulfwall/wulfwall-gui.conf` or the platform equivalent |
+| Configuration database | `~/.local/share/wulfwall/wulfwall.wwdb` |
+| UI state and preferences | `~/.config/wulfwall/wulfwall.ini` |
 | Deployment artefacts, backups | `~/.local/state/wulfwall/artifacts/` |
 | Structured logs | `~/.local/state/wulfwall/logs/` |
 
-The database path is derived from Qt's standard locations and can be overridden
-with `--db <path>` on both frontends or `WULFWALL_DATA_DIR` for the data
-directory. `docs/DATABASE.md` describes the schema and the concurrency contract.
+The path is derived from the generic XDG directories plus a fixed `wulfwall`
+component, so the GUI and the CLI open the *same* file. It can be overridden with
+`--db <path>` or `WULFWALL_DATA_DIR`; state follows a redirected data directory,
+and `WULFWALL_STATE_DIR` overrides it on its own. Files that matter are created
+with mode `0700`/`0600`. `docs/DATABASE.md` describes the schema and the
+concurrency contract.
 
 ## Tests
 
@@ -126,10 +140,13 @@ directory. `docs/DATABASE.md` describes the schema and the concurrency contract.
 ctest --preset debug          # or: cd build/debug && ctest --output-on-failure
 ```
 
-Eight Qt Test executables cover value types, the object index, persistence, the
-compiler, discovery parsers, the deployment state machine, reversible commands
-and the validation engine. `docs/TESTING.md` explains what each suite proves and
-what is deliberately not tested.
+Nine Qt Test executables cover value types, the object index, persistence, the
+compiler, discovery parsers, the deployment state machine, reversible commands,
+the validation engine and GUI model consistency (chips data, drag payloads,
+section collapsing, undo through `QUndoStack`). They pass in Debug, in Release
+with `-Werror`, and under AddressSanitizer + UndefinedBehaviorSanitizer.
+`docs/TESTING.md` explains what each suite proves and what is deliberately not
+tested.
 
 ## Documentation
 

@@ -1,0 +1,71 @@
+# Changelog
+
+All notable changes to Wulfwall are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] — first functional development build
+
+### Added
+
+- **Shared core (C++23, Qt 6)** with no dependency on Qt Widgets:
+  structured errors through `std::expected` and a stable `ErrorCode` set; IP value
+  types (`IpAddress`, `Cidr`, `IpRange`, `AddressExpression`) with IPv6 compression,
+  IPv4-mapped normalisation and family-safe containment; enum tables storing stable
+  lower-case keys instead of integers; logging through `QLoggingCategory` plus a
+  bounded in-process `LogBus`.
+- **Domain model**: 23 object types including a built-in `Any` wildcard, nodes with
+  discovered capabilities, policies with sections and rules, NAT translation fields,
+  immutable revisions, audit events and discovery snapshots.
+- **Object index** with nested group flattening, cycle detection, a nesting depth
+  limit, and address/service resolution that treats an unresolved dynamic object as
+  empty rather than as everything.
+- **SQLite persistence**: schema version 1 (18 application tables plus `schema_meta`),
+  forward-only migrations, WAL, `BEGIN IMMEDIATE` transactions, foreign keys,
+  prepared statements, and `VACUUM INTO` backups with `0600` permissions.
+- **Validation engine** with stable finding codes: invalid values, empty groups,
+  cycles, missing references, wrong-field objects, duplicate/shadowed/unreachable
+  rules, address-family mismatches, order-aware SSH lockout analysis, public
+  exposure, Docker published-port bypass and unsupported backends.
+- **nftables compiler** producing a scoped `table inet ww_wulfwall` with
+  family-aware rules, traceable log prefixes and a hard refusal to emit a global
+  flush; plus an LCS unified diff for review.
+- **Deployment engine**: staged state machine (lock, refresh, drift, backend,
+  compile, diff, validate, management check, backup, transfer, syntax check, arm
+  rollback, apply, verify, persist, confirm, disarm), automatic rollback when apply
+  or verification fails, and a production confirmation gate.
+- **Read-only discovery**: system, interfaces, addresses, routes, listening
+  sockets, nftables/iptables/ufw state with ownership classification, Docker
+  containers and networks, WireGuard interfaces and peers (never private keys), and
+  nginx/Apache2/Caddy virtual hosts, built on pure unit-tested parsers.
+- **Qt Widgets GUI**: dark and light themes generated from design tokens, compact
+  and comfortable density, 83 monochrome SVG icons tinted at runtime, dockable
+  object library / validation / inspector / log panels and persistent geometry.
+  The Forcepoint-style policy editor has 14 columns, object chips, drag and drop of
+  objects into columns, drag reordering, Ctrl+D duplication, collapsible sections,
+  search, bulk edits, inline rename, a validation column and undo/redo through
+  `QUndoStack`. Further pages: dashboard, nodes, object library, topology,
+  interfaces, routing, Docker, VPN, proxies, monitoring, logs, revisions,
+  deployments and settings.
+- **CLI** with human and JSON output, documented exit codes, `--dry-run`, `--yes`,
+  node selection, discovery, validation, diff preview, deployment, audit log,
+  export and database backup/integrity checks.
+- **Tests**: 9 Qt Test suites covering address arithmetic, group resolution and
+  cycles, schema and migrations, compilation, discovery parsers, the deployment
+  state machine, undo/redo, validation and GUI model consistency.
+- **Documentation** under `docs/`, MIT licence, CMake presets, sanitizer support and
+  a `scripts/verify-build.sh` end-to-end check.
+
+### Changed
+
+- The default database path is resolved from the generic XDG data directory plus a
+  fixed `wulfwall` component, so the GUI, CLI and TUI agree on one file regardless
+  of their `applicationName()`.
+- Runtime state (logs, deployment artefacts, backups) follows a redirected
+  `WULFWALL_DATA_DIR`, keeping tests and temporary workspaces isolated.
+
+### Notes
+
+- **No production deployment has been performed** and no remote system has been
+  contacted. The only backend is simulated; the host firewall is never modified.
+- Incomplete areas are listed in `docs/KNOWN_LIMITATIONS.md`.

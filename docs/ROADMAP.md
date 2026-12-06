@@ -101,7 +101,7 @@ Details: `GUI_DESIGN.md`, `TUI_DESIGN.md`, `CLI_REFERENCE.md`.
 
 ## Phase 9 — Hardening and release
 
-**Partial.** Eight Qt Test executables pass, an ASan/UBSan preset exists, `-Werror`
+**Partial.** Nine Qt Test executables pass, an ASan/UBSan preset exists, `-Werror`
 is wired into the release preset, and the documentation set in `docs/` is written.
 
 **Next:**

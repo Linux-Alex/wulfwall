@@ -1,0 +1,138 @@
+# GUI design
+
+Wulfwall's desktop application is a native Qt Widgets program. It is deliberately
+not a web view, not an embedded browser and not a skin over a form stack: the
+policy editor is a model/view table with custom painting, and the topology is a
+`QGraphicsScene`.
+
+![Policy editor, dark theme](screenshots/policy-editor-dark.png)
+
+## Shell
+
+| Region | Contents |
+| --- | --- |
+| Menu bar | File (new object, export, backup, quit), Edit (undo/redo, filter), View (theme, density, docks, reset layout), Policy (validate, preview, deploy), Tools (discovery, integrity check), Help |
+| Tool bar | Refresh, Validate, Preview, Deploy, spacer, theme toggle |
+| Left navigation | 16 sections: Dashboard, Firewall nodes, Access policies, NAT policies, Network objects, Topology, Interfaces, Routing, Docker, VPN, Reverse proxies, Monitoring, Logs, Revisions, Deployments, Settings |
+| Centre | The active page, in a `QStackedWidget` |
+| Left dock | Network objects (a second library instance, so the page can stay open) |
+| Right docks | Validation findings and the rule inspector, tabbed together |
+| Bottom dock | Live application activity log |
+| Status bar | Undo/redo hints, validation summary, database path |
+
+Dock visibility, arrangement, window geometry and the active theme persist in
+`$XDG_CONFIG_HOME/wulfwall/wulfwall.ini` through `guiSettings()`.
+
+## Themes
+
+Colours are design tokens (`ThemeTokens` in `gui/Theme.h`), not literals scattered
+through widgets. Two palettes are hand-tuned:
+
+| Role | Dark | Light |
+| --- | --- | --- |
+| Window | `#14161a` | `#f2f3f5` |
+| Surface | `#1a1d23` | `#fbfbfc` |
+| Base (tables, fields) | `#171a1f` | `#ffffff` |
+| Border | `#2b3038` | `#d8dbe1` |
+| Text | `#e4e7ec` | `#1f242b` |
+| Accent | `#4f9cf9` | `#1f6feb` |
+| Danger / Warning / Success | `#e0625e` / `#d9a13b` / `#49b487` | `#c0392b` / `#a9721b` / `#1e8a5f` |
+
+`ThemeManager::apply()` builds a palette (Fusion style), then generates the
+stylesheet by substituting `%%token%%` placeholders. Custom painting (chips,
+section bands, topology items) reads the same tokens, so a delegate and the
+stylesheet cannot drift apart.
+
+Density has two levels: comfortable (13 px font, 30 px rows) and compact
+(12 px font, 24 px rows). `ThemeMode::System` follows the platform palette.
+
+## Iconography
+
+83 hand-written SVGs in `resources/icons`, each `24x24` with a single
+`stroke="currentColor"` group. `IconProvider` renders them with `QSvgRenderer`
+and re-tints the result through `CompositionMode_SourceIn`, so one file serves
+every theme colour and every size, with a `(name, colour, size, dpr)` cache.
+
+The visual identity is a shield outline containing a geometric wolf head — a nod
+to the name, without turning the application into a themed game.
+
+## Policy editor
+
+![Object library](screenshots/object-library-dark.png)
+
+Columns: `#`, On, Rule name, Source, Destination, Service, Action, Logging,
+Schedule, Interface/Zone, Target, Comment, Check, Hits.
+
+Interaction model:
+
+| Action | How |
+| --- | --- |
+| Add objects to a column | Drag from the object library, or double-click the cell |
+| Replace a column | Drop onto the cell (a drop replaces the `Any` wildcard) |
+| Remove one object | Cell context menu, `Remove object` |
+| Reorder rules | Drag a rule row; a two-pixel accent line shows the insertion point |
+| Duplicate | `Ctrl+D`, the Duplicate button, or `Ctrl`-drag |
+| Insert | Insert rule button, `Ctrl+Shift+N`, or the rule context menu |
+| Enable/disable | The `On` checkbox, or bulk Enable/Disable |
+| Rename / comment | Inline edit on the Name and Comment columns |
+| Full rule editing | Double-click a non-object column, or Rule properties in the context menu |
+| Collapse a section | Click the section header, or double-click it |
+| Filter | The filter box in the editor tool bar (matches name, objects, action, comment) |
+| Preview the output | Preview button: the generated ruleset with copy-to-clipboard |
+
+Object columns are painted as chips (icon plus name, elided, with `+n` overflow)
+by `ObjectChipsDelegate`. The underlying cell data is a list of object UUIDs —
+never rendered text — which is what makes drag and drop and "Where used" reliable.
+
+Section headers span all columns, are painted as a full-width band with a
+collapse glyph, and their collapsed state is persisted per section.
+
+Validation results appear in the Check column (severity icon plus count), in the
+tooltip, in the inspector, and in the validation dock, where activating a finding
+jumps to the offending rule.
+
+## Keyboard
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+N` | New object |
+| `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo |
+| `Ctrl+F` | Focus the rule filter |
+| `Ctrl+Shift+N` | Insert rule above the selection |
+| `Ctrl+D` | Duplicate selected rules |
+| `Ctrl+C` | Copy selected rules as portable JSON |
+| `Delete` | Delete selected rules (with confirmation) |
+| `F5` | Validate the policy |
+| `Ctrl+T` | Toggle dark/light |
+| `F2` / `Return` | Inline edit the focused cell |
+
+## Pages
+
+| Page | Content |
+| --- | --- |
+| Dashboard | Four metric cards, outstanding validation, node table, recent audit activity |
+| Firewall nodes | Node table with environment, connection, backend, kernel, last discovery; detail line with capabilities |
+| Access policies | The policy editor, with the policy selector in its tool bar |
+| NAT policies | States that NAT compilation is a later milestone (no fake editor) |
+| Network objects | Object tree with nested groups, create/edit/delete, "Where used", add-to-group |
+| Topology | `QGraphicsScene` of internet, nodes, discovered interfaces, containers and known VPN/Docker networks; draggable; exports PNG/SVG |
+| Interfaces / Routing / Docker / VPN / Proxies / Monitoring | Tables fed by the last discovery snapshot |
+| Logs | Application log (follow, clear, copy) and the audit trail table |
+| Revisions | Revision list plus the JSON document of the selected revision |
+| Deployments | Deployment history with the recorded diff |
+| Settings | Theme, density, database path, backup, deployment-safety note |
+
+## Accessibility and density
+
+- Everything reachable from the keyboard; the navigation list is focusable and
+  arrow-navigable.
+- Information is never conveyed by colour alone: severity also has an icon and a
+  text label, and action colouring is paired with the verdict text.
+- Row height and font size come from the density setting rather than fixed pixels.
+
+## Verifying the layout without a display
+
+`wulfwall-gui --capture-pages <dir>` renders all 16 pages to PNG (and
+`--screenshot <file>` renders just the window) using `QT_QPA_PLATFORM=offscreen`.
+`scripts/verify-build.sh --screenshots <dir>` runs it after the tests, which is how
+the images in this document were produced.

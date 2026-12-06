@@ -4,9 +4,14 @@ Wulfwall keeps all configuration in one SQLite file accessed through QtSql
 (`QSQLITE`). This document describes the schema, the migration mechanism, the
 concurrency contract, and what is deliberately never written to disk.
 
-- Default path: `~/.local/share/Wulfwall/wulfwall/wulfwall/wulfwall.wwdb`
+- Default path: `~/.local/share/wulfwall/wulfwall.wwdb`
+  (`$XDG_DATA_HOME/wulfwall/wulfwall.wwdb`)
 - Override: `--db <path>` on both frontends, or `WULFWALL_DATA_DIR` for the
-  data directory.
+  data directory. State (logs, deployment artefacts, backups) follows a
+  redirected data directory; `WULFWALL_STATE_DIR` overrides it on its own.
+- All three frontends resolve the *same* default path: `Paths` derives from the
+  generic XDG locations plus a fixed `wulfwall` component, never from
+  `QCoreApplication::applicationName()`.
 - Schema version in this build: **1**.
 
 ## Conventions
