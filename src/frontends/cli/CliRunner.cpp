@@ -446,6 +446,7 @@ int CliRunner::handleNodes(const QStringList &args)
 int CliRunner::handleObjects(const QStringList &args)
 {
     Q_UNUSED(args);
+    Q_UNUSED(args);
     application::Workspace &workspace = *m_workspace;
     if (m_settings.json) {
         QJsonArray array;
@@ -467,6 +468,7 @@ int CliRunner::handleObjects(const QStringList &args)
 
 int CliRunner::handleGroups(const QStringList &args)
 {
+    Q_UNUSED(args);
     Q_UNUSED(args);
     application::Workspace &workspace = *m_workspace;
     for (const domain::NetworkObject &object : workspace.objectList()) {
@@ -979,6 +981,7 @@ int CliRunner::handleRevisions(const QStringList &args)
 int CliRunner::handleLogs(const QStringList &args)
 {
     Q_UNUSED(args);
+    Q_UNUSED(args);
     db::AuditQuery filter;
     filter.limit = 200;
     const auto events = m_workspace->audit().query(filter);
@@ -1063,46 +1066,3 @@ int CliRunner::handleDatabase(const QStringList &args)
         }
         if (const auto status = m_workspace->database().backupTo(target); !status)
             return failure(status.error());
-        printLine(QStringLiteral("database backed up to %1").arg(target));
-        return static_cast<int>(ExitCode::Success);
-    }
-    if (action == QStringLiteral("check")) {
-        if (const auto status = m_workspace->database().integrityCheck(); !status)
-            return failure(status.error());
-        printLine(QStringLiteral("integrity check: ok (schema version %1)")
-                      .arg(m_workspace->database().schemaVersion()));
-        return static_cast<int>(ExitCode::Success);
-    }
-    if (action == QStringLiteral("reset-demo")) {
-        if (m_settings.dryRun) {
-            printLine(QStringLiteral("would remove the demonstration environment"));
-            return static_cast<int>(ExitCode::Success);
-        }
-        if (const auto status = application::seed::removeDemoData(*m_workspace); !status)
-            return failure(status.error());
-        printLine(QStringLiteral("demonstration environment removed"));
-        return static_cast<int>(ExitCode::Success);
-    }
-    return failure(core::Error(core::ErrorCode::InvalidArgument,
-                               QStringLiteral("unknown database action \"%1\"").arg(action)));
-}
-
-int CliRunner::handleGui()
-{
-    const QString executable = QStandardPaths::findExecutable(QStringLiteral("wulfwall-gui"));
-    if (executable.isEmpty()) {
-        return failure(core::Error(core::ErrorCode::NotFound,
-                                   QStringLiteral("wulfwall-gui was not found in PATH; build with "
-                                                  "-DWULFWALL_BUILD_GUI=ON")));
-    }
-    QStringList arguments;
-    arguments << QStringLiteral("--db") << m_settings.databasePath;
-    if (!QProcess::startDetached(executable, arguments)) {
-        return failure(core::Error(core::ErrorCode::TransportFailure,
-                                   QStringLiteral("cannot start the graphical frontend")));
-    }
-    printLine(QStringLiteral("started wulfwall-gui"));
-    return static_cast<int>(ExitCode::Success);
-}
-
-} // namespace ww::cli
