@@ -3,6 +3,7 @@
 #include "application/Workspace.h"
 
 #include "application/SeedData.h"
+#include "application/StarterLibrary.h"
 #include "core/Logging.h"
 #include "core/Paths.h"
 #include "domain/BuiltinObjects.h"
@@ -56,6 +57,13 @@ core::Result<std::unique_ptr<Workspace>> Workspace::open(const Options &options)
         if (!seedStatus) {
             return core::fail(seedStatus.error().code(), seedStatus.error().toString(),
                               QStringLiteral("preparing workspace"));
+        }
+        // The starter catalogue of common services and protocols is independent of
+        // the demonstration environment and is inserted for every fresh database.
+        const auto catalogueStatus = seed::ensureStarterLibrary(*workspace);
+        if (!catalogueStatus) {
+            return core::fail(catalogueStatus.error().code(), catalogueStatus.error().toString(),
+                              QStringLiteral("preparing the starter catalogue"));
         }
     }
 

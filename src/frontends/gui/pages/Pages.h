@@ -16,7 +16,9 @@ class QGraphicsView;
 class QLabel;
 class QListWidget;
 class QPlainTextEdit;
+class QLineEdit;
 class QTableWidget;
+class QToolBar;
 class QTreeView;
 
 namespace ww::gui {
@@ -67,6 +69,8 @@ public:
     ObjectLibraryPage(application::Workspace &workspace, ThemeManager &theme,
                       const IconProvider &icons, UndoBridge &undo, QWidget *parent = nullptr);
     void refresh();
+    /// Re-tint the tool bar icons for the current theme.
+    void refreshIcons();
     [[nodiscard]] QTreeView *treeView() const { return m_tree; }
 
 private:
@@ -83,6 +87,8 @@ private:
     ObjectLibraryModel *m_model{nullptr};
     QTreeView *m_tree{nullptr};
     QLabel *m_details{nullptr};
+    QLineEdit *m_search{nullptr};
+    QList<QPair<QAction *, QString>> m_iconBindings;
 };
 
 class NodesPage : public QWidget {
@@ -91,6 +97,7 @@ public:
     NodesPage(application::Workspace &workspace, ThemeManager &theme, const IconProvider &icons,
               QWidget *parent = nullptr);
     void refresh();
+    void refreshIcons();
 
 signals:
     void discoverRequested(const core::Uuid &nodeId);
@@ -109,6 +116,7 @@ public:
     TopologyPage(application::Workspace &workspace, ThemeManager &theme,
                  const IconProvider &icons, QWidget *parent = nullptr);
     void refresh();
+    void refreshIcons();
 
 private:
     void rebuildScene();
@@ -118,6 +126,8 @@ private:
     const IconProvider &m_icons;
     QGraphicsScene *m_scene{nullptr};
     QGraphicsView *m_view{nullptr};
+    QToolBar *m_toolBar{nullptr};
+    QList<QPair<QAction *, QString>> m_iconBindings;
 };
 
 class LogsPage : public QWidget {

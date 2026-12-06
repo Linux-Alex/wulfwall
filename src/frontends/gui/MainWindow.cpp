@@ -10,6 +10,7 @@
 #include "discovery/LocalDiscovery.h"
 #include "models/PolicyTableModel.h"
 
+#include <QAbstractButton>
 #include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
@@ -27,6 +28,7 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QTimer>
 #include <QToolBar>
 #include <QTreeView>
 #include <QVBoxLayout>
@@ -34,29 +36,42 @@
 namespace ww::gui {
 namespace {
 
+/// One navigation row. Header rows are non-selectable group titles.
 struct NavigationEntry {
-    PageId id;
-    const char *label;
-    const char *icon;
+    bool header{false};
+    const char *label{""};
+    PageId page{PageId::AccessPolicies};
+    const char *icon{nullptr};
 };
 
+/// Visual order matters: policy work comes first, because that is what the
+/// application is for. Headers keep sixteen destinations scannable.
 const NavigationEntry kNavigation[] = {
-    {PageId::Dashboard, "Dashboard", "nav-dashboard"},
-    {PageId::Nodes, "Firewall nodes", "nav-nodes"},
-    {PageId::AccessPolicies, "Access policies", "nav-access-policy"},
-    {PageId::NatPolicies, "NAT policies", "nav-nat-policy"},
-    {PageId::Objects, "Network objects", "nav-objects"},
-    {PageId::Topology, "Topology", "nav-topology"},
-    {PageId::Interfaces, "Interfaces", "nav-interfaces"},
-    {PageId::Routing, "Routing", "nav-routing"},
-    {PageId::Docker, "Docker", "nav-docker"},
-    {PageId::Vpn, "VPN", "nav-vpn"},
-    {PageId::Proxies, "Reverse proxies", "nav-proxy"},
-    {PageId::Monitoring, "Monitoring", "nav-monitoring"},
-    {PageId::Logs, "Logs", "nav-logs"},
-    {PageId::Revisions, "Revisions", "nav-revisions"},
-    {PageId::Deployments, "Deployments", "nav-deployments"},
-    {PageId::Settings, "Settings", "nav-settings"},
+    {true, "POLICY", PageId::AccessPolicies, nullptr},
+    {false, "Access policies", PageId::AccessPolicies, "nav-access-policy"},
+    {false, "NAT policies", PageId::NatPolicies, "nav-nat-policy"},
+    {false, "Revisions", PageId::Revisions, "nav-revisions"},
+    {false, "Deployments", PageId::Deployments, "nav-deployments"},
+
+    {true, "OBJECTS", PageId::Objects, nullptr},
+    {false, "Network objects", PageId::Objects, "nav-objects"},
+
+    {true, "INFRASTRUCTURE", PageId::Nodes, nullptr},
+    {false, "Firewall nodes", PageId::Nodes, "nav-nodes"},
+    {false, "Topology", PageId::Topology, "nav-topology"},
+    {false, "Interfaces", PageId::Interfaces, "nav-interfaces"},
+    {false, "Routing", PageId::Routing, "nav-routing"},
+    {false, "Docker", PageId::Docker, "nav-docker"},
+    {false, "VPN", PageId::Vpn, "nav-vpn"},
+    {false, "Reverse proxies", PageId::Proxies, "nav-proxy"},
+
+    {true, "OPERATIONS", PageId::Dashboard, nullptr},
+    {false, "Dashboard", PageId::Dashboard, "nav-dashboard"},
+    {false, "Monitoring", PageId::Monitoring, "nav-monitoring"},
+    {false, "Logs", PageId::Logs, "nav-logs"},
+
+    {true, "SYSTEM", PageId::Settings, nullptr},
+    {false, "Settings", PageId::Settings, "nav-settings"},
 };
 
 constexpr int kNavigationCount = static_cast<int>(sizeof(kNavigation) / sizeof(kNavigation[0]));
@@ -83,10 +98,49 @@ MainWindow::MainWindow(application::Workspace &workspace, QWidget *parent)
     restoreLayout();
     refreshAllPages();
     onUndoStackChanged();
-    showPage(PageId::Dashboard);
+    showPage(PageId::AccessPolicies);
 }
 
-MainWindow::~MainWindow() = default;
+MainWindow::~MainWindow()
+{
+    // The pages, views and item models repaint through m_theme and m_icons, which
+    // are *members*: they are destroyed when this destructor body returns, before
+    // QObject deletes the child widgets. Tear the widget tree down here, while the
+    // providers are still alive, so nothing can paint through a dead provider.
+    for (QDockWidget *dock : m_docks) {
+        if (dock == nullptr)
+            continue;
+        dock->setWidget(nullptr);
+        removeDockWidget(dock);
+        delete dock;
+    }
+    m_docks.clear();
+    m_objectDock = nullptr;
+    m_validationDock = nullptr;
+    m_inspectorDock = nullptr;
+    m_logDock = nullptr;
+
+    if (QWidget *central = takeCentralWidget())
+        delete central;
+
+    // Everything below was a child of the widgets deleted above.
+    m_navigation = nullptr;
+    m_pages = nullptr;
+    m_policyEditor = nullptr;
+    m_objectLibrary = nullptr;
+    m_objectLibraryDock = nullptr;
+    m_dashboard = nullptr;
+    m_nodesPage = nullptr;
+    m_topology = nullptr;
+    m_logs = nullptr;
+    m_revisions = nullptr;
+    m_deployments = nullptr;
+    m_settings = nullptr;
+    m_validationList = nullptr;
+    m_validationSummary = nullptr;
+    m_inspectorLabel = nullptr;
+    m_discoveryPages.clear();
+}
 
 void MainWindow::buildUi()
 {
@@ -102,11 +156,21 @@ void MainWindow::buildUi()
 
     m_navigation = new QListWidget;
     m_navigation->setObjectName(QStringLiteral("NavigationList"));
-    m_navigation->setFixedWidth(196);
+    m_navigation->setFixedWidth(210);
     m_navigation->setIconSize(QSize(18, 18));
     m_navigation->setFrameShape(QFrame::NoFrame);
-    for (int row = 0; row < kNavigationCount; ++row)
-        new QListWidgetItem(QStringLiteral(""), m_navigation);
+    m_navigation->setUniformItemSizes(false);
+    for (const NavigationEntry &entry : kNavigation) {
+        auto *item = new QListWidgetItem(m_navigation);
+        item->setText(QString::fromUtf8(entry.label));
+        if (entry.header) {
+            // A header is a label, not a destination.
+            item->setFlags(Qt::NoItemFlags);
+            item->setData(Qt::UserRole, QVariant::fromValue(-1));
+        } else {
+            item->setData(Qt::UserRole, QVariant::fromValue(static_cast<int>(entry.page)));
+        }
+    }
     centralLayout->addWidget(m_navigation);
 
     m_pages = new QStackedWidget;
@@ -114,8 +178,10 @@ void MainWindow::buildUi()
     setCentralWidget(central);
 
     connect(m_navigation, &QListWidget::currentRowChanged, this, [this](int row) {
-        if (row >= 0)
-            showPage(static_cast<PageId>(kNavigation[row].id));
+        if (row < 0 || row >= kNavigationCount || kNavigation[row].header)
+            return;
+        refreshNavigation();
+        showPage(kNavigation[row].page);
     });
 
     // Order matters: pages must exist before the docks that inspect them, and the
@@ -125,17 +191,19 @@ void MainWindow::buildUi()
     buildMenus();
     buildToolBar();
     buildStatusBar();
+    refreshNavigation();
+    refreshIcons();
 }
 
 void MainWindow::buildPages()
 {
     // Page order must match kNavigation.
     m_dashboard = new DashboardPage(m_workspace, m_theme, m_icons);
-    m_pages->addWidget(m_dashboard);
+    m_pageIndices.insert(static_cast<int>(PageId::Dashboard), m_pages->addWidget(m_dashboard));
 
     m_nodesPage = new NodesPage(m_workspace, m_theme, m_icons);
     connect(m_nodesPage, &NodesPage::discoverRequested, this, &MainWindow::runLocalDiscovery);
-    m_pages->addWidget(m_nodesPage);
+    m_pageIndices.insert(static_cast<int>(PageId::Nodes), m_pages->addWidget(m_nodesPage));
 
     m_policyEditor = new PolicyEditorPage(m_workspace, m_theme, m_icons, m_undo);
     connect(m_policyEditor, &PolicyEditorPage::statusMessage, this,
@@ -197,7 +265,7 @@ void MainWindow::buildPages()
         m_undo.clear();
         refreshAllPages();
     });
-    m_pages->addWidget(m_policyEditor);
+    m_pageIndices.insert(static_cast<int>(PageId::AccessPolicies), m_pages->addWidget(m_policyEditor));
 
     auto *natPage = new QWidget;
     auto *natLayout = new QVBoxLayout(natPage);
@@ -213,32 +281,32 @@ void MainWindow::buildPages()
     natBody->setProperty("role", "dim");
     natLayout->addWidget(natBody);
     natLayout->addStretch(1);
-    m_pages->addWidget(natPage);
+    m_pageIndices.insert(static_cast<int>(PageId::NatPolicies), m_pages->addWidget(natPage));
 
     m_objectLibrary = new ObjectLibraryPage(m_workspace, m_theme, m_icons, m_undo);
-    m_pages->addWidget(m_objectLibrary);
+    m_pageIndices.insert(static_cast<int>(PageId::Objects), m_pages->addWidget(m_objectLibrary));
 
     m_topology = new TopologyPage(m_workspace, m_theme, m_icons);
-    m_pages->addWidget(m_topology);
+    m_pageIndices.insert(static_cast<int>(PageId::Topology), m_pages->addWidget(m_topology));
 
     for (const PageId section : {PageId::Interfaces, PageId::Routing, PageId::Docker, PageId::Vpn,
                                  PageId::Proxies, PageId::Monitoring}) {
         auto *page = new DiscoveryPage(m_workspace, m_theme, m_icons, section);
         m_discoveryPages.append(page);
-        m_pages->addWidget(page);
+        m_pageIndices.insert(static_cast<int>(section), m_pages->addWidget(page));
     }
 
     m_logs = new LogsPage(m_workspace, m_theme, m_icons);
-    m_pages->addWidget(m_logs);
+    m_pageIndices.insert(static_cast<int>(PageId::Logs), m_pages->addWidget(m_logs));
 
     m_revisions = new RevisionsPage(m_workspace, m_theme, m_icons);
-    m_pages->addWidget(m_revisions);
+    m_pageIndices.insert(static_cast<int>(PageId::Revisions), m_pages->addWidget(m_revisions));
 
     m_deployments = new DeploymentsPage(m_workspace, m_theme, m_icons);
-    m_pages->addWidget(m_deployments);
+    m_pageIndices.insert(static_cast<int>(PageId::Deployments), m_pages->addWidget(m_deployments));
 
     m_settings = new SettingsPage(m_workspace, m_theme, m_icons);
-    m_pages->addWidget(m_settings);
+    m_pageIndices.insert(static_cast<int>(PageId::Settings), m_pages->addWidget(m_settings));
 }
 
 void MainWindow::buildDocks()
@@ -252,8 +320,10 @@ void MainWindow::buildDocks()
     // parent, so the page and the dock cannot share one object.
     m_objectLibraryDock = new ObjectLibraryPage(m_workspace, m_theme, m_icons, m_undo);
     m_objectDock->setWidget(m_objectLibraryDock);
-    m_objectDock->setMinimumWidth(300);
-    addDockWidget(Qt::LeftDockWidgetArea, m_objectDock);
+    m_objectDock->setMinimumWidth(290);
+    // The library lives on the right: a left dock would push the navigation strip
+    // away from the window edge, where operators expect it.
+    addDockWidget(Qt::RightDockWidgetArea, m_objectDock);
     // The library is also a full page; the dock shows the same widget so drag and
     // drop always works from wherever the operator is.
     Q_UNUSED(tokens);
@@ -271,7 +341,8 @@ void MainWindow::buildDocks()
     m_validationList = new QListWidget;
     validationLayout->addWidget(m_validationList, 1);
     m_validationDock->setWidget(validationWidget);
-    addDockWidget(Qt::RightDockWidgetArea, m_validationDock);
+    m_validationDock->setMinimumHeight(160);
+    splitDockWidget(m_objectDock, m_validationDock, Qt::Vertical);
 
     m_inspectorDock = new QDockWidget(QStringLiteral("Inspector"), this);
     m_inspectorDock->setObjectName(QStringLiteral("InspectorDock"));
@@ -303,6 +374,32 @@ void MainWindow::buildDocks()
 
     tabifyDockWidget(m_validationDock, m_inspectorDock);
     m_validationDock->raise();
+
+    // Qt draws the close/float buttons with the style's tiny default size. Set a
+    // usable hit area explicitly: a 20x20 target, with the title bar padding
+    // removed around it.
+    m_docks = {m_objectDock, m_validationDock, m_inspectorDock, m_logDock};
+    for (QDockWidget *dock : m_docks) {
+        dock->setFeatures(dock->features() | QDockWidget::DockWidgetClosable
+                          | QDockWidget::DockWidgetMovable);
+        const auto buttons = dock->findChildren<QAbstractButton *>();
+        for (QAbstractButton *button : buttons) {
+            if (button->objectName().isEmpty())
+                continue; // the toggle button of the title bar, not close/float
+            button->setMinimumSize(20, 20);
+            button->setCursor(Qt::PointingHandCursor);
+        }
+        // The style creates the title buttons lazily, so repeat once it exists.
+        QTimer::singleShot(0, dock, [dock] {
+            const auto late = dock->findChildren<QAbstractButton *>();
+            for (QAbstractButton *button : late) {
+                if (button->objectName().isEmpty())
+                    continue;
+                button->setMinimumSize(20, 20);
+                button->setCursor(Qt::PointingHandCursor);
+            }
+        });
+    }
 
     // Selecting a rule updates the inspector with its full definition.
     connect(m_policyEditor->view()->selectionModel(), &QItemSelectionModel::currentRowChanged,
@@ -577,30 +674,82 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
 void MainWindow::showPage(PageId page)
 {
-    int index = -1;
-    switch (page) {
-    case PageId::Dashboard: index = 0; break;
-    case PageId::Nodes: index = 1; break;
-    case PageId::AccessPolicies: index = 2; break;
-    case PageId::NatPolicies: index = 3; break;
-    case PageId::Objects: index = 4; break;
-    case PageId::Topology: index = 5; break;
-    case PageId::Interfaces: index = 6; break;
-    case PageId::Routing: index = 7; break;
-    case PageId::Docker: index = 8; break;
-    case PageId::Vpn: index = 9; break;
-    case PageId::Proxies: index = 10; break;
-    case PageId::Monitoring: index = 11; break;
-    case PageId::Logs: index = 12; break;
-    case PageId::Revisions: index = 13; break;
-    case PageId::Deployments: index = 14; break;
-    case PageId::Settings: index = 15; break;
+    const auto it = m_pageIndices.constFind(static_cast<int>(page));
+    if (it != m_pageIndices.constEnd() && it.value() >= 0 && it.value() < m_pages->count())
+        m_pages->setCurrentIndex(it.value());
+
+    // Keep the navigation selection in step without re-entering showPage().
+    for (int row = 0; row < kNavigationCount; ++row) {
+        if (kNavigation[row].header || kNavigation[row].page != page)
+            continue;
+        if (m_navigation->currentRow() == row)
+            break;
+        const QSignalBlocker blocker(m_navigation);
+        m_navigation->setCurrentRow(row);
+        break;
     }
-    if (index < 0 || index >= m_pages->count())
+}
+
+void MainWindow::bindIcon(QAction *action, const QString &iconName)
+{
+    if (action == nullptr || iconName.isEmpty())
         return;
-    m_pages->setCurrentIndex(index);
-    if (m_navigation->currentRow() != index)
-        m_navigation->setCurrentRow(index);
+    action->setIcon(m_icons.icon(iconName, m_theme.tokens().text, 16));
+    // Replace an existing binding for the same action, so repeated calls do not
+    // accumulate.
+    for (auto &binding : m_iconBindings) {
+        if (binding.first == action) {
+            binding.second = iconName;
+            return;
+        }
+    }
+    m_iconBindings.append({action, iconName});
+}
+
+void MainWindow::refreshIcons()
+{
+    for (const auto &binding : m_iconBindings)
+        binding.first->setIcon(m_icons.icon(binding.second, m_theme.tokens().text, 16));
+    m_policyEditor->refreshIcons();
+    if (m_objectLibrary != nullptr)
+        m_objectLibrary->refreshIcons();
+    if (m_objectLibraryDock != nullptr)
+        m_objectLibraryDock->refreshIcons();
+    if (m_nodesPage != nullptr)
+        m_nodesPage->refreshIcons();
+}
+
+void MainWindow::refreshNavigation()
+{
+    if (m_navigation == nullptr)
+        return;
+    const ThemeTokens &tokens = m_theme.tokens();
+    for (int row = 0; row < kNavigationCount && row < m_navigation->count(); ++row) {
+        QListWidgetItem *item = m_navigation->item(row);
+        const NavigationEntry &entry = kNavigation[row];
+        item->setText(QString::fromUtf8(entry.label));
+        if (entry.header) {
+            item->setIcon(QIcon());
+            QFont font = item->font();
+            font.setBold(true);
+            font.setPointSizeF(std::max(7.0, font.pointSizeF() - 2.0));
+            item->setFont(font);
+            item->setForeground(tokens.textFaint);
+            item->setTextAlignment(Qt::AlignLeft | Qt::AlignBottom);
+            continue;
+        }
+        const bool active = row == m_navigation->currentRow();
+        item->setIcon(
+            m_icons.icon(QString::fromUtf8(entry.icon), active ? tokens.accent : tokens.textDim, 18));
+        // Set the label colour explicitly instead of relying on the stylesheet's
+        // ::item colour: item data always wins, so the contrast cannot be lost to
+        // a stylesheet/palette interaction (which made the labels unreadable).
+        item->setForeground(QBrush(tokens.text));
+        QFont font = m_navigation->font();
+        font.setBold(active);
+        item->setFont(font);
+        item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    }
 }
 
 void MainWindow::onWorkspaceChanged(application::WorkspaceChange change)
@@ -643,14 +792,8 @@ void MainWindow::onUndoStackChanged()
 
 void MainWindow::onThemeChanged()
 {
-    const ThemeTokens &tokens = m_theme.tokens();
-    for (int row = 0; row < m_navigation->count() && row < kNavigationCount; ++row) {
-        QListWidgetItem *item = m_navigation->item(row);
-        item->setText(QString::fromUtf8(kNavigation[row].label));
-        item->setIcon(m_icons.icon(QString::fromUtf8(kNavigation[row].icon), tokens.textDim, 18));
-        if (row == m_navigation->currentRow())
-            item->setIcon(m_icons.icon(QString::fromUtf8(kNavigation[row].icon), tokens.accent, 18));
-    }
+    refreshNavigation();
+    refreshIcons();
     m_policyEditor->refresh();
     if (m_objectLibraryDock != nullptr)
         m_objectLibraryDock->refresh();
@@ -885,10 +1028,20 @@ void MainWindow::runLocalDiscovery(const core::Uuid &nodeId)
     runner->start(nodeId, options);
 }
 
+void MainWindow::applyTheme(ThemeMode mode, Density density)
+{
+    m_theme.apply(mode, density);
+    // ThemeManager emits themeChanged, which already refreshes navigation, action
+    // icons, page contents and the docks; calling the refresh explicitly keeps
+    // this correct even if the signal is ever detached.
+    refreshNavigation();
+    refreshIcons();
+}
+
 void MainWindow::selectPageForCapture(int index)
 {
     if (index >= 0 && index < m_pages->count())
-        showPage(static_cast<PageId>(kNavigation[index].id));
+        showPage(static_cast<PageId>(kNavigation[index].page));
 }
 
 void MainWindow::capturePages(const QString &directory)
@@ -898,12 +1051,16 @@ void MainWindow::capturePages(const QString &directory)
     // offscreen platform reports.
     resize(1640, 1000);
     QCoreApplication::processEvents();
+    int indicesCapture = 0;
     for (int index = 0; index < kNavigationCount; ++index) {
+        const NavigationEntry &entry = kNavigation[index];
+        if (entry.header)
+            continue;
         selectPageForCapture(index);
         QCoreApplication::processEvents();
-        const QString name = QString::fromUtf8(kNavigation[index].icon);
+        const QString name = QString::fromUtf8(entry.icon);
         const QString path = QStringLiteral("%1/%2-%3.png")
-                                 .arg(directory, QString::number(index).rightJustified(2, '0'), name);
+                                 .arg(directory, QString::number(indicesCapture++).rightJustified(2, '0'), name);
         if (!grab().save(path))
             qWarning("cannot write %s", qPrintable(path));
     }

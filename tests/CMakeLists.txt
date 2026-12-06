@@ -51,3 +51,30 @@ if(WULFWALL_BUILD_GUI)
     add_test(NAME tst_gui_model COMMAND tst_gui_model)
     set_tests_properties(tst_gui_model PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
+
+# Shell regression test: links the whole GUI (except main.cpp) so navigation
+# colour, the start page, dock buttons and the real drag-and-drop path are tested
+# against the shipping widgets.
+if(WULFWALL_BUILD_GUI)
+    file(GLOB_RECURSE WULFWALL_GUI_SOURCES_FOR_TEST CONFIGURE_DEPENDS
+        ${CMAKE_SOURCE_DIR}/src/frontends/gui/*.cpp
+        ${CMAKE_SOURCE_DIR}/src/frontends/gui/*.h
+        ${CMAKE_SOURCE_DIR}/src/frontends/gui/*/*.cpp
+        ${CMAKE_SOURCE_DIR}/src/frontends/gui/*/*.h
+    )
+    list(FILTER WULFWALL_GUI_SOURCES_FOR_TEST EXCLUDE REGEX "/main\\.cpp$")
+    add_executable(tst_gui_shell unit/tst_gui_shell.cpp ${WULFWALL_GUI_SOURCES_FOR_TEST})
+    target_include_directories(tst_gui_shell PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_SOURCE_DIR}/src/frontends
+        ${CMAKE_SOURCE_DIR}/src/frontends/gui
+        ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    target_link_libraries(tst_gui_shell PRIVATE
+        wulfwall_core Qt6::Widgets Qt6::Gui Qt6::Svg Qt6::SvgWidgets Qt6::Test
+        wulfwall_warnings wulfwall_sanitizers
+    )
+    set_target_properties(tst_gui_shell PROPERTIES AUTOMOC ON)
+    add_test(NAME tst_gui_shell COMMAND tst_gui_shell)
+    set_tests_properties(tst_gui_shell PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()

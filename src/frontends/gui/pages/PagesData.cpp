@@ -95,6 +95,9 @@ TopologyPage::TopologyPage(application::Workspace &workspace, ThemeManager &them
         QStringLiteral("Rebuild from discovery"));
     QAction *exportSvg = toolBar->addAction(
         m_icons.icon(QStringLiteral("action-export"), tokens.text, 16), QStringLiteral("Export"));
+    m_toolBar = toolBar;
+    m_iconBindings = {{refreshAction, QStringLiteral("action-refresh")},
+                      {exportSvg, QStringLiteral("action-export")}};
     layout->addWidget(toolBar);
 
     m_scene = new QGraphicsScene(this);
@@ -243,6 +246,15 @@ void TopologyPage::rebuildScene()
     m_scene->setSceneRect(m_scene->itemsBoundingRect().adjusted(-40, -40, 40, 40));
 }
 
+void TopologyPage::refreshIcons()
+{
+    const ThemeTokens &tokens = m_theme.tokens();
+    for (const auto &binding : m_iconBindings)
+        binding.first->setIcon(m_icons.icon(binding.second, tokens.text, 16));
+    m_view->setBackgroundBrush(tokens.window);
+    rebuildScene();
+}
+
 void TopologyPage::refresh()
 {
     rebuildScene();
@@ -302,6 +314,12 @@ NodesPage::NodesPage(application::Workspace &workspace, ThemeManager &theme,
         if (id)
             emit discoverRequested(*id);
     });
+}
+
+void NodesPage::refreshIcons()
+{
+    // Node rows draw their icons in refresh(), so re-running it re-tints them.
+    refresh();
 }
 
 void NodesPage::refresh()

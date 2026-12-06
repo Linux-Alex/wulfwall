@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include "application/SeedData.h"
 
+#include "application/StarterLibrary.h"
 #include "application/Workspace.h"
 #include "core/Logging.h"
 #include "database/RowMapping.h"

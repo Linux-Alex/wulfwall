@@ -11,6 +11,7 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFrame>
+#include <QMenu>
 #include <QMessageBox>
 #include <QToolBar>
 #include <QGridLayout>
@@ -18,6 +19,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
 #include <QSplitter>
@@ -263,6 +265,7 @@ ObjectLibraryPage::ObjectLibraryPage(application::Workspace &workspace, ThemeMan
                                                    const QString &tip) {
         QAction *action = toolBar->addAction(m_icons.icon(icon, tokens.text, 16), text);
         action->setToolTip(tip);
+        m_iconBindings.append({action, icon});
         return action;
     };
     toolBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -285,7 +288,7 @@ ObjectLibraryPage::ObjectLibraryPage(application::Workspace &workspace, ThemeMan
     connect(addMember, &QAction::triggered, this, [this] { addToSelectedGroup(); });
     layout->addWidget(toolBar);
 
-    m_model = new ObjectLibraryModel(m_workspace, this);
+    m_model = new ObjectLibraryModel(m_workspace, &m_icons, &m_theme, this);
     m_tree = new QTreeView;
     m_tree->setModel(m_model);
     m_tree->setHeaderHidden(true);
@@ -298,12 +301,44 @@ ObjectLibraryPage::ObjectLibraryPage(application::Workspace &workspace, ThemeMan
     m_tree->expandToDepth(1);
     layout->addWidget(m_tree, 1);
 
+    auto *searchRow = new QWidget;
+    auto *searchLayout = new QHBoxLayout(searchRow);
+    searchLayout->setContentsMargins(8, 4, 8, 0);
+    searchLayout->setSpacing(6);
+    m_search = new QLineEdit;
+    m_search->setPlaceholderText(QStringLiteral("Search objects by name, value or tag"));
+    m_search->setClearButtonEnabled(true);
+    searchLayout->addWidget(m_search);
+    layout->insertWidget(layout->indexOf(m_tree), searchRow);
+    connect(m_search, &QLineEdit::textChanged, this, [this](const QString &text) {
+        m_model->setFilterText(text);
+        m_tree->expandToDepth(1);
+    });
+
     m_details = new QLabel;
     m_details->setWordWrap(true);
     m_details->setProperty("role", "dim");
     m_details->setContentsMargins(10, 6, 10, 8);
     layout->addWidget(m_details);
 
+    m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_tree, &QTreeView::customContextMenuRequested, this, [this](const QPoint &position) {
+        const QModelIndex index = m_tree->indexAt(position);
+        if (!index.isValid())
+            return;
+        m_tree->setCurrentIndex(index);
+        QMenu contextMenu(this);
+        QAction *editEntry = contextMenu.addAction(QStringLiteral("Edit object..."));
+        connect(editEntry, &QAction::triggered, this, [this] { editSelected(); });
+        QAction *usageEntry = contextMenu.addAction(QStringLiteral("Where used"));
+        connect(usageEntry, &QAction::triggered, this, [this] { showUsage(); });
+        QAction *groupEntry = contextMenu.addAction(QStringLiteral("Add to group..."));
+        connect(groupEntry, &QAction::triggered, this, [this] { addToSelectedGroup(); });
+        contextMenu.addSeparator();
+        QAction *deleteEntry = contextMenu.addAction(QStringLiteral("Delete"));
+        connect(deleteEntry, &QAction::triggered, this, [this] { deleteSelected(); });
+        contextMenu.exec(m_tree->viewport()->mapToGlobal(position));
+    });
     connect(m_tree, &QTreeView::doubleClicked, this, [this](const QModelIndex &) { editSelected(); });
     connect(m_tree->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] {
         const auto indexes = m_tree->selectionModel()->selectedIndexes();
@@ -332,6 +367,14 @@ void ObjectLibraryPage::refresh()
 {
     m_model->refresh();
     m_tree->expandToDepth(0);
+}
+
+void ObjectLibraryPage::refreshIcons()
+{
+    const ThemeTokens &tokens = m_theme.tokens();
+    for (const auto &binding : m_iconBindings)
+        binding.first->setIcon(m_icons.icon(binding.second, tokens.text, 16));
+    m_model->refresh();
 }
 
 void ObjectLibraryPage::createObject()

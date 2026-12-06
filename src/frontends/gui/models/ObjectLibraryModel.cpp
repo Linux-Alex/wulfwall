@@ -20,8 +20,10 @@ namespace {
 constexpr int kMaxGroupDepth = 12;
 }
 
-ObjectLibraryModel::ObjectLibraryModel(application::Workspace &workspace, QObject *parent)
-    : QAbstractItemModel(parent), m_workspace(workspace)
+ObjectLibraryModel::ObjectLibraryModel(application::Workspace &workspace,
+                                       const IconProvider *icons, const ThemeManager *theme,
+                                       QObject *parent)
+    : QAbstractItemModel(parent), m_workspace(workspace), m_icons(icons), m_theme(theme)
 {
     m_root = std::make_unique<Entry>();
     m_root->category = false;
@@ -183,6 +185,24 @@ QVariant ObjectLibraryModel::data(const QModelIndex &index, int role) const
 
     if (entry->category) {
         switch (role) {
+        case Qt::DecorationRole:
+            if (m_icons == nullptr || m_theme == nullptr)
+                return {};
+            switch (entry->categoryId) {
+            case domain::ObjectCategory::Address:
+                return m_icons->icon(QStringLiteral("object-subnet"),
+                                     m_theme->tokens().textDim, 15);
+            case domain::ObjectCategory::Service:
+                return m_icons->icon(QStringLiteral("object-service"),
+                                     m_theme->tokens().textDim, 15);
+            case domain::ObjectCategory::Schedule:
+                return m_icons->icon(QStringLiteral("object-schedule"),
+                                     m_theme->tokens().textDim, 15);
+            case domain::ObjectCategory::Group:
+                return m_icons->icon(QStringLiteral("object-group"),
+                                     m_theme->tokens().textDim, 15);
+            }
+            return {};
         case Qt::DisplayRole: {
             int count = static_cast<int>(entry->children.size());
             return QStringLiteral("%1 (%2)")
@@ -209,6 +229,19 @@ QVariant ObjectLibraryModel::data(const QModelIndex &index, int role) const
     }
 
     switch (role) {
+    case Qt::DecorationRole: {
+        if (m_icons == nullptr || m_theme == nullptr)
+            return {};
+        const ThemeTokens &tokens = m_theme->tokens();
+        QColor colour = tokens.textDim;
+        if (domain::isGroupType(object->type))
+            colour = tokens.accent;
+        else if (domain::isServiceType(object->type))
+            colour = tokens.info;
+        else if (object->isDynamic())
+            colour = tokens.warning;
+        return m_icons->icon(domain::objectTypeIconName(object->type), colour, 15);
+    }
     case Qt::DisplayRole:
         return object->isGroup()
             ? QStringLiteral("%1  (%2)").arg(object->name).arg(object->members.size())

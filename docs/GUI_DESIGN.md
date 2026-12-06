@@ -13,10 +13,10 @@ policy editor is a model/view table with custom painting, and the topology is a
 | --- | --- |
 | Menu bar | File (new object, export, backup, quit), Edit (undo/redo, filter), View (theme, density, docks, reset layout), Policy (validate, preview, deploy), Tools (discovery, integrity check), Help |
 | Tool bar | Refresh, Validate, Preview, Deploy, spacer, theme toggle |
-| Left navigation | 16 sections: Dashboard, Firewall nodes, Access policies, NAT policies, Network objects, Topology, Interfaces, Routing, Docker, VPN, Reverse proxies, Monitoring, Logs, Revisions, Deployments, Settings |
+| Left navigation | 16 destinations in four groups. Policy (Access policies, NAT policies, Revisions, Deployments) comes first because that is the primary task; then Objects (Network objects); Infrastructure (Firewall nodes, Topology, Interfaces, Routing, Docker, VPN, Reverse proxies); Operations (Dashboard, Monitoring, Logs); System (Settings). The window opens on **Access policies**. Group titles are non-selectable rows. |
 | Centre | The active page, in a `QStackedWidget` |
-| Left dock | Network objects (a second library instance, so the page can stay open) |
-| Right docks | Validation findings and the rule inspector, tabbed together |
+| Right dock (top) | Network objects — searchable tree with icons, drag source for the policy editor |
+| Right dock (bottom) | Validation findings and the rule inspector, tabbed together |
 | Bottom dock | Live application activity log |
 | Status bar | Undo/redo hints, validation summary, database path |
 
@@ -90,6 +90,33 @@ collapse glyph, and their collapsed state is persisted per section.
 Validation results appear in the Check column (severity icon plus count), in the
 tooltip, in the inspector, and in the validation dock, where activating a finding
 jumps to the offending rule.
+
+## Object library
+
+The library is a searchable tree grouped by category (Addresses, Services,
+Schedules, Groups) with icons per object type; a group expands into its members,
+nested to the depth the validation engine allows. It is available both as the
+**Network objects** page and as the right-hand dock, so objects can be dragged
+into the editor from wherever the operator is working.
+
+| Action | How |
+| --- | --- |
+| Search | Search field above the tree (name, value or tag) |
+| Create | Tool bar *New object* |
+| Edit | Double-click an object, or the context menu |
+| Delete | Tool bar or context menu; refused while a rule still references it |
+| Where used | Every rule and group that references the object |
+| Add to group | Adds the selection to an existing static group, with a cycle check |
+| Drag into a rule | Drag onto a column cell, or onto a section header to create a rule |
+
+A fresh database also receives a **starter catalogue** of 70 objects: common TCP
+and UDP services (HTTP, HTTPS, SSH, DNS, SMTP, IMAPS, PostgreSQL, MySQL, Redis,
+Elasticsearch, Prometheus, Grafana, WireGuard, OpenVPN, ...), ICMP types, bare IP
+protocols (TCP, UDP, ICMP, GRE, ESP, AH, SCTP, VRRP, OSPF) and the private address
+ranges, plus ready-made groups such as *Web services*, *Management services*,
+*Database services*, *VPN services* and *Private networks*. The catalogue is
+idempotent: it only adds objects whose name and type are missing, so operator edits
+are never overwritten.
 
 ## Keyboard
 

@@ -223,14 +223,33 @@ QToolButton:disabled {
 /* --------------------------------------------------------------- docks --- */
 QDockWidget {
     color: %%text%%;
-    titlebar-close-icon: none;
-    titlebar-normal-icon: none;
 }
 QDockWidget::title {
     background: %%surfaceAlt%%;
-    padding: 6px 9px;
+    padding: 5px 9px;
     border-bottom: 1px solid %%border%%;
     font-weight: 600;
+}
+/* The close and float buttons live inside the title bar. They need an explicit
+   size and a hover state, otherwise the clickable area collapses and they become
+   almost impossible to hit. */
+QDockWidget::close-button, QDockWidget::float-button {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 4px;
+    icon-size: 12px;
+    subcontrol-position: center right;
+    subcontrol-origin: margin;
+    width: 20px;
+    height: 20px;
+    margin-right: 2px;
+}
+QDockWidget::close-button:hover, QDockWidget::float-button:hover {
+    background: %%hover%%;
+    border-color: %%borderStrong%%;
+}
+QDockWidget::close-button:pressed, QDockWidget::float-button:pressed {
+    background: %%selection%%;
 }
 QDockWidget > QWidget {
     background: %%surface%%;
@@ -381,9 +400,9 @@ QListWidget#NavigationList {
     padding: 6px;
 }
 QListWidget#NavigationList::item {
-    padding: 8px 10px;
+    padding: 7px 10px;
     border-radius: 6px;
-    color: %%textDim%%;
+    color: %%text%%;
     margin: 1px 0;
 }
 QListWidget#NavigationList::item:hover {

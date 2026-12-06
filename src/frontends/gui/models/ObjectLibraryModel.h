@@ -8,6 +8,8 @@
 
 #include "application/Workspace.h"
 #include "domain/NetworkObject.h"
+#include "gui/IconProvider.h"
+#include "gui/Theme.h"
 
 #include <QAbstractItemModel>
 #include <QSet>
@@ -31,7 +33,11 @@ public:
 
     static const char *const ObjectMimeType;
 
-    explicit ObjectLibraryModel(application::Workspace &workspace, QObject *parent = nullptr);
+    /// The icon provider and theme are optional: without them the tree renders
+    /// without icons, which is what the pure-model unit test relies on.
+    explicit ObjectLibraryModel(application::Workspace &workspace,
+                                const IconProvider *icons = nullptr,
+                                const ThemeManager *theme = nullptr, QObject *parent = nullptr);
     ~ObjectLibraryModel() override;
 
     void refresh();
@@ -74,6 +80,8 @@ private:
     [[nodiscard]] const domain::NetworkObject *objectFor(const Entry *entry) const;
 
     application::Workspace &m_workspace;
+    const IconProvider *m_icons{nullptr};
+    const ThemeManager *m_theme{nullptr};
     std::unique_ptr<Entry> m_root;
     QString m_filter;
 };

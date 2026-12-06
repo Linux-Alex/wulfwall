@@ -14,6 +14,7 @@
 #include "pages/Pages.h"
 #include "pages/PolicyEditorPage.h"
 
+#include <QHash>
 #include <QMainWindow>
 
 class QDockWidget;
@@ -40,6 +41,12 @@ private slots:
 
 private:
     void buildUi();
+    /// Set (or re-set) navigation labels and icons for the current theme.
+    void refreshNavigation();
+    /// Re-tint every action icon after a theme change.
+    void refreshIcons();
+    /// Remember an action so its icon can be re-tinted on a theme change.
+    void bindIcon(QAction *action, const QString &iconName);
     void buildMenus();
     void buildToolBar();
     void buildDocks();
@@ -57,6 +64,10 @@ private:
     void showValidationDock();
 
 public:
+    /// Apply a theme and density to the whole window. Also used by tests to
+    /// verify that navigation and icons stay legible in both themes.
+    void applyTheme(ThemeMode mode, Density density = Density::Comfortable);
+
     /// Developer helper used by the build verification script: render every page.
     void capturePages(const QString &directory);
     void selectPageForCapture(int index);
@@ -70,6 +81,9 @@ private:
     bool m_busy{false};
 
     QListWidget *m_navigation{nullptr};
+    QHash<int, int> m_pageIndices;                    ///< PageId -> stack index
+    QList<QPair<QAction *, QString>> m_iconBindings;  ///< re-tinted on theme change
+    QList<QDockWidget *> m_docks;
     QStackedWidget *m_pages{nullptr};
     PolicyEditorPage *m_policyEditor{nullptr};
     ObjectLibraryPage *m_objectLibrary{nullptr};      ///< page instance

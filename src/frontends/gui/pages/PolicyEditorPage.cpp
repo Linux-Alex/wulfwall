@@ -282,6 +282,7 @@ void PolicyEditorPage::buildToolBar(QToolBar *toolBar)
         QAction *action = m_toolBar->addAction(m_icons.icon(icon, tokens.text, 16), text);
         action->setToolTip(tip);
         m_toolBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        m_iconBindings.append({action, icon});
         return action;
     };
 
@@ -296,6 +297,7 @@ void PolicyEditorPage::buildToolBar(QToolBar *toolBar)
     });
     QAction *newPolicy = m_toolBar->addAction(
         m_icons.icon(QStringLiteral("action-add"), tokens.text, 16), QStringLiteral("New"));
+    m_iconBindings.append({newPolicy, QStringLiteral("action-add")});
     newPolicy->setToolTip(QStringLiteral("Create a new policy"));
     connect(newPolicy, &QAction::triggered, this, [this] { emit newPolicyRequested(); });
     m_toolBar->addSeparator();
@@ -448,6 +450,13 @@ void PolicyEditorPage::refresh()
     m_model->refresh();
     updateSectionSpans();
     updateActions();
+}
+
+void PolicyEditorPage::refreshIcons()
+{
+    const ThemeTokens &tokens = m_theme.tokens();
+    for (const auto &binding : m_iconBindings)
+        binding.first->setIcon(m_icons.icon(binding.second, tokens.text, 16));
 }
 
 void PolicyEditorPage::focusFilter()

@@ -523,11 +523,12 @@ bool PolicyTableModel::canDropMimeData(const QMimeData *data, Qt::DropAction act
 {
     Q_UNUSED(action);
     Q_UNUSED(row);
-    Q_UNUSED(parent);
     if (data == nullptr)
         return false;
-    if (data->hasFormat(QString::fromLatin1(ObjectMimeType)))
-        return columnAcceptsObjects(static_cast<Column>(column));
+    if (data->hasFormat(QString::fromLatin1(ObjectMimeType))) {
+        const int resolved = column >= 0 ? column : (parent.isValid() ? parent.column() : -1);
+        return columnAcceptsObjects(static_cast<Column>(resolved));
+    }
     return data->hasFormat(QString::fromLatin1(RuleMimeType));
 }
 
@@ -536,11 +537,47 @@ bool PolicyTableModel::dropMimeData(const QMimeData *data, Qt::DropAction action
 {
     if (data == nullptr)
         return false;
+    // A view passes row == -1 and column == -1 when the drop lands *on* an item,
+    // with the item carried by parent. Both forms must resolve to the same target
+    // cell, otherwise an object drop silently does nothing.
     const int targetRow = row >= 0 ? row : (parent.isValid() ? parent.row() : -1);
+    const int targetColumn = column >= 0 ? column : (parent.isValid() ? parent.column() : -1);
 
     if (data->hasFormat(QString::fromLatin1(ObjectMimeType))) {
-        if (targetRow < 0 || isSectionRow(targetRow))
+        if (targetRow < 0 || targetColumn < 0
+            || !columnAcceptsObjects(static_cast<Column>(targetColumn))) {
             return false;
+        }
+        if (isSectionRow(targetRow)) {
+            // Dropping onto a section header creates a new rule in that section
+            // with the dropped objects already placed in the matching column.
+            const QByteArray payload = data->data(QString::fromLatin1(ObjectMimeType));
+            const QJsonArray array = QJsonDocument::fromJson(payload).array();
+            QList<core::Uuid> ids;
+            for (const QJsonValue &value : array) {
+                if (const auto id = core::uuidFromString(value.toString()))
+                    ids.append(*id);
+            }
+            if (ids.isEmpty())
+                return false;
+            domain::Rule rule;
+            rule.id = core::newUuid();
+            rule.action = domain::RuleAction::Allow;
+            rule.logging = domain::LogMode::Connections;
+            rule.sources = {domain::anyObjectId()};
+            rule.destinations = {domain::anyObjectId()};
+            rule.services = {domain::anyObjectId()};
+            rule.zones = {domain::anyObjectId()};
+            rule.field(fieldForColumn(static_cast<Column>(targetColumn))) = ids;
+            QList<application::InsertRulesCommand::Entry> entries;
+            entries.append({m_rows.at(targetRow).sectionId, rule, 0});
+            auto command = std::make_unique<application::InsertRulesCommand>(
+                m_workspace, entries, QStringLiteral("Insert rule from dropped objects"));
+            const bool ok = m_sink.execute(std::move(command));
+            if (ok)
+                refresh();
+            return ok;
+        }
         const QByteArray payload = data->data(QString::fromLatin1(ObjectMimeType));
         const QJsonArray array = QJsonDocument::fromJson(payload).array();
         QList<core::Uuid> ids;
@@ -550,7 +587,7 @@ bool PolicyTableModel::dropMimeData(const QMimeData *data, Qt::DropAction action
         }
         if (ids.isEmpty())
             return false;
-        return dropObjectsIntoRule(targetRow, static_cast<Column>(column), ids,
+        return dropObjectsIntoRule(targetRow, static_cast<Column>(targetColumn), ids,
                                    action != Qt::MoveAction);
     }
 

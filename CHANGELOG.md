@@ -56,11 +56,33 @@ All notable changes to Wulfwall are recorded here. The format follows
 - **Documentation** under `docs/`, MIT licence, CMake presets, sanitizer support and
   a `scripts/verify-build.sh` end-to-end check.
 
+### Fixed
+
+- Navigation labels were only assigned when the theme changed, so a first start in
+  dark theme drew them in the background colour, and light theme kept the previous
+  palette's icon tint. Labels and icons are now set before the first paint and
+  re-tinted on every theme change, with explicit foreground colours instead of
+  relying on the stylesheet.
+- Dock title close/float buttons had the style's default hit area of a few pixels;
+  they now have a 20x20 target and a hover state.
+- Dropping a network object into a policy cell did nothing: a view delivers an item
+  drop with row and column set to -1 and the target cell in `parent`, which the
+  model ignored. Object drops work again, and dropping onto a section header
+  creates a rule.
+- The window crashed on exit because page models painted through the theme and icon
+  providers, which were destroyed before the child widgets. The widget tree is now
+  torn down first.
+
 ### Changed
 
 - The default database path is resolved from the generic XDG data directory plus a
   fixed `wulfwall` component, so the GUI, CLI and TUI agree on one file regardless
   of their `applicationName()`.
+- The navigation is grouped (Policy, Objects, Infrastructure, Operations, System)
+  and opens on **Access policies**; the object library dock moved to the right so
+  the navigation stays at the window edge.
+- A fresh database receives the starter catalogue of common services, protocols,
+  address ranges and service groups.
 - Runtime state (logs, deployment artefacts, backups) follows a redirected
   `WULFWALL_DATA_DIR`, keeping tests and temporary workspaces isolated.
 

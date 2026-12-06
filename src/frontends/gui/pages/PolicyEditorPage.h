@@ -52,6 +52,8 @@ public:
                      const IconProvider &icons, UndoBridge &undo, QWidget *parent = nullptr);
 
     void refresh();
+    /// Re-tint every tool bar icon for the current theme.
+    void refreshIcons();
     void focusFilter();
     [[nodiscard]] QList<int> selectedRows() const;
     [[nodiscard]] PolicyTableModel *model() const { return m_model; }
@@ -87,6 +89,7 @@ private:
     QLabel *m_summary{nullptr};
     QLabel *m_emptyHint{nullptr};
     QToolBar *m_toolBar{nullptr};
+    QList<QPair<QAction *, QString>> m_iconBindings;
 };
 
 } // namespace ww::gui
