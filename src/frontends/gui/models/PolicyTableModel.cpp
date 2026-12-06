@@ -349,6 +349,21 @@ QVariant PolicyTableModel::data(const QModelIndex &index, int role) const
             return rule->enabled ? Qt::Checked : Qt::Unchecked;
         return {};
 
+    case Qt::FontRole: {
+        QFont font;
+        if (!rule->enabled) {
+            // A disabled rule is struck through, which is the Forcepoint
+            // convention and is unmistakable at a glance.
+            font.setStrikeOut(true);
+        }
+        return font;
+    }
+
+    case Qt::ForegroundRole:
+        if (!rule->enabled)
+            return QVariant();
+        return {};
+
     case Qt::DecorationRole:
         if (column == Validation) {
             const domain::Severity severity = severityFor(rule->id);

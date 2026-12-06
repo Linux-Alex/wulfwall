@@ -13,6 +13,9 @@ namespace {
 constexpr int kChipPadding = 5;
 constexpr int kChipSpacing = 4;
 constexpr int kIconSize = 13;
+/// Upper bound for an object column's preferred width: wide enough for real object
+/// names, narrow enough that the table still fits on a laptop screen.
+constexpr int kMaxPreferredWidth = 420;
 
 } // namespace
 
@@ -27,6 +30,22 @@ QSize ObjectChipsDelegate::sizeHint(const QStyleOptionViewItem &option,
 {
     QSize base = QStyledItemDelegate::sizeHint(option, index);
     base.setHeight(std::max(base.height(), m_theme.tokens().rowHeight));
+
+    // Object columns: report the width their chips actually need (capped), so
+    // ResizeToContents does not cut names off after a few characters.
+    const QVariant refsValue = index.data(PolicyTableModel::ObjectRefsRole);
+    if (refsValue.isValid()) {
+        const auto refs = refsValue.value<QList<domain::ObjectRef>>();
+        const QFontMetrics metrics(option.font);
+        int width = 10;
+        for (const domain::ObjectRef &ref : refs) {
+            width += metrics.horizontalAdvance(ref.name) + kIconSize + kChipPadding * 3
+                + kChipSpacing;
+            if (width >= kMaxPreferredWidth)
+                break;
+        }
+        base.setWidth(std::min(width, kMaxPreferredWidth));
+    }
     return base;
 }
 
@@ -88,6 +107,10 @@ void ObjectChipsDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         }
 
         QRect cursor = option.rect.adjusted(4, 2, -4, -2);
+        // A disabled rule is struck through in the text columns; its chips are
+        // dimmed instead, which reads the same way without breaking the glyphs.
+        const bool disabled = index.data(Qt::FontRole).value<QFont>().strikeOut();
+        painter->setOpacity(disabled ? 0.55 : 1.0);
         const QFontMetrics metrics(option.font);
         const qreal dpr = option.widget != nullptr ? option.widget->devicePixelRatioF() : 1.0;
         int drawn = 0;
@@ -155,13 +178,16 @@ void ObjectChipsDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         return;
     }
 
-    // Action column: colour by verdict so a deny is instantly visible.
+    // Action column: colour by verdict so a deny is instantly visible. The text is
+    // drawn exactly once: painting the default item first and then overdrawing the
+    // label produced a doubled, blurry glyph.
     if (column == PolicyTableModel::Action) {
-        QStyleOptionViewItem styled(option);
-        initStyleOption(&styled, index);
-        styled.palette.setColor(QPalette::Text, styled.palette.color(QPalette::Text));
-        QStyledItemDelegate::paint(painter, styled, index);
         const QString label = index.data(Qt::DisplayRole).toString();
+        if (option.state.testFlag(QStyle::State_Selected))
+            painter->fillRect(option.rect, tokens.selection);
+        else if (option.state.testFlag(QStyle::State_MouseOver))
+            painter->fillRect(option.rect, tokens.hover);
+
         QColor colour = tokens.text;
         if (label.compare(QStringLiteral("Allow"), Qt::CaseInsensitive) == 0)
             colour = tokens.success;
@@ -169,12 +195,17 @@ void ObjectChipsDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
             colour = tokens.danger;
         else if (label.compare(QStringLiteral("Reject"), Qt::CaseInsensitive) == 0)
             colour = tokens.warning;
+        if (option.state.testFlag(QStyle::State_Selected))
+            colour = tokens.selectionText;
+
         QFont font = option.font;
         font.setBold(true);
+        font.setStrikeOut(index.data(Qt::FontRole).value<QFont>().strikeOut());
         painter->setFont(font);
         painter->setPen(colour);
         painter->drawText(option.rect.adjusted(6, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft,
-                          label);
+                          option.fontMetrics.elidedText(label, Qt::ElideRight,
+                                                        option.rect.width() - 10));
         painter->restore();
         return;
     }

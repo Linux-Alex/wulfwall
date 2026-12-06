@@ -92,6 +92,40 @@ QIcon IconProvider::icon(const QString &name, const QColor &color, int logicalSi
     return icon;
 }
 
+QPixmap IconProvider::brandPixmap(int logicalSize, bool darkSurface, qreal devicePixelRatio) const
+{
+    const int size = logicalSize > 0 ? logicalSize : 32;
+    const qreal dpr = devicePixelRatio > 0.0 ? devicePixelRatio : 1.0;
+    const QString name = darkSurface ? QStringLiteral("logo-wulfwall-dark")
+                                     : QStringLiteral("logo-wulfwall");
+    const QString key = QStringLiteral("brand|%1|%2|%3")
+                            .arg(name, QString::number(size), QString::number(dpr, 'f', 2));
+    if (const auto it = m_pixmapCache.constFind(key); it != m_pixmapCache.constEnd())
+        return it.value();
+
+    const int pixelSize = qRound(size * dpr);
+    QPixmap result(pixelSize, pixelSize);
+    result.fill(Qt::transparent);
+    QSvgRenderer renderer(resourcePath(name));
+    if (renderer.isValid()) {
+        QPainter painter(&result);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+        renderer.render(&painter, QRectF(0, 0, pixelSize, pixelSize));
+    }
+    result.setDevicePixelRatio(dpr);
+    m_pixmapCache.insert(key, result);
+    return result;
+}
+
+QIcon IconProvider::brandIcon(int logicalSize, bool darkSurface) const
+{
+    QIcon icon;
+    for (const int scale : {1, 2, 3})
+        icon.addPixmap(brandPixmap(logicalSize, darkSurface, static_cast<qreal>(scale)));
+    return icon;
+}
+
 QString IconProvider::objectIconName(int objectType)
 {
     return domain::objectTypeIconName(static_cast<domain::ObjectType>(objectType));

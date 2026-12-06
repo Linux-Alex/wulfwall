@@ -1,1 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.6 L19.8 5.4 V11.6 C19.8 16.3 16.6 19.8 12 21.4 C7.4 19.8 4.2 16.3 4.2 11.6 V5.4 Z"/><path d="M8.8 8.8 L9.3 4.9 L11.8 7.2"/><path d="M15.2 8.8 L14.7 4.9 L12.2 7.2"/><path d="M8.8 8.8 C8.4 11.7 9.4 13.8 12 15.6 C14.6 13.8 15.6 11.7 15.2 8.8"/><path d="M9.9 11.7 L12 14.3 L14.1 11.7"/><circle cx="10.3" cy="10.2" r="0.95" fill="currentColor"/><circle cx="13.7" cy="10.2" r="0.95" fill="currentColor"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+<title id="title">Wulfwall — wolf shield</title>
+<path fill="#20364A" d="M24 24H72V40H104V24H152V40H184V24H232V119C232 175 191 215 128 244C65 215 24 175 24 119Z"/>
+<path fill="#527B98" d="M36 36H60V52H116V36H140V52H196V36H220V119C220 167 184 204 128 231C72 204 36 167 36 119Z"/>
+<path fill="#142638" d="M48 58L93 84L128 70L163 84L208 58L196 132L174 158L128 209L82 158L60 132Z"/>
+<path fill="#E5EDF3" d="M60 75L99 102L128 87L157 102L196 75L184 128L163 147L128 191L93 147L72 128Z"/>
+<path fill="#A8C1D2" d="M128 87V191L163 147L184 128L196 75L157 102Z"/>
+<path fill="#20364A" d="M77 112L111 124L95 137L82 130ZM179 112L145 124L161 137L174 130ZM111 158H145L128 176Z"/>
+<path fill="#527B98" d="M128 116L111 158H145Z"/>
+</svg>

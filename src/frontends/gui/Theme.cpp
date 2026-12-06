@@ -395,7 +395,6 @@ QPushButton[flat="true"]:hover {
 QListWidget#NavigationList {
     background: %%surface%%;
     border: none;
-    border-right: 1px solid %%border%%;
     outline: none;
     padding: 6px;
 }
@@ -413,6 +412,25 @@ QListWidget#NavigationList::item:selected {
     background: %%selection%%;
     color: %%selectionText%%;
     font-weight: 600;
+}
+
+/* -------------------------------------------------------------- sidebar -- */
+QWidget#Sidebar {
+    background: %%surface%%;
+    border-right: 1px solid %%border%%;
+}
+QWidget#BrandHeader {
+    background: %%surfaceAlt%%;
+    border-bottom: 1px solid %%border%%;
+}
+QLabel#BrandName {
+    font-size: %BRAND%px;
+    font-weight: 700;
+    color: %%text%%;
+}
+QLabel#BrandTagline {
+    font-size: %TAGLINE%px;
+    color: %%textDim%%;
 }
 
 /* --------------------------------------------------------------- status -- */
@@ -574,6 +592,8 @@ void ThemeManager::apply(ThemeMode mode, Density density)
         qss.replace(QStringLiteral("%FONT%"), compact ? QStringLiteral("12") : QStringLiteral("13"));
         qss.replace(QStringLiteral("%TITLE%"), compact ? QStringLiteral("17") : QStringLiteral("19"));
         qss.replace(QStringLiteral("%METRIC%"), compact ? QStringLiteral("19") : QStringLiteral("22"));
+        qss.replace(QStringLiteral("%BRAND%"), compact ? QStringLiteral("15") : QStringLiteral("17"));
+        qss.replace(QStringLiteral("%TAGLINE%"), compact ? QStringLiteral("9") : QStringLiteral("10"));
         const auto substitute = [&qss, &t](const char *token, const QColor &color) {
             qss.replace(QString::fromLatin1(token), colorName(color));
         };

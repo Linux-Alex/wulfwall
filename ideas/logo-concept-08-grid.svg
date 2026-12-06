@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="t">
+<title id="t">Concept 08 — nine-tile network grid, no shield</title>
+<rect x="24" y="24" width="208" height="208" rx="28" fill="#20364A"/>
+<g fill="#E5EDF3">
+<rect x="52" y="52" width="44" height="44" rx="8"/>
+<rect x="106" y="52" width="44" height="44" rx="8"/>
+<rect x="160" y="52" width="44" height="44" rx="8"/>
+<rect x="52" y="106" width="44" height="44" rx="8"/>
+<rect x="160" y="106" width="44" height="44" rx="8"/>
+<rect x="52" y="160" width="44" height="44" rx="8"/>
+<rect x="106" y="160" width="44" height="44" rx="8"/>
+<rect x="160" y="160" width="44" height="44" rx="8"/>
+</g>
+<rect x="106" y="106" width="44" height="44" rx="8" fill="#527B98"/>
+</svg>

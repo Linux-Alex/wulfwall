@@ -9,7 +9,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-build_dir="${repo_root}/build/verify"
+build_dir="${repo_root}/build/debug"
 screenshot_dir=""
 use_asan=0
 
@@ -24,16 +24,17 @@ done
 sanitizer_flag="OFF"
 if [[ "${use_asan}" -eq 1 ]]; then
     sanitizer_flag="ON"
-    build_dir="${repo_root}/build/verify-asan"
+    build_dir="${repo_root}/build/asan"
 fi
 
+# Always configure through the project presets, so this script and docs/BUILD.md
+# refer to the same build directories (build/debug, build/asan).
 echo "== configure (${build_dir})"
-cmake -S "${repo_root}" -B "${build_dir}" -G Ninja \
-    -DCMAKE_BUILD_TYPE=Debug \
-    -DWULFWALL_BUILD_GUI=ON \
-    -DWULFWALL_BUILD_CLI=ON \
-    -DWULFWALL_BUILD_TESTS=ON \
-    -DWULFWALL_ENABLE_SANITIZERS="${sanitizer_flag}"
+if [[ "${use_asan}" -eq 1 ]]; then
+    cmake --preset asan
+else
+    cmake --preset debug
+fi
 
 echo "== build"
 cmake --build "${build_dir}"

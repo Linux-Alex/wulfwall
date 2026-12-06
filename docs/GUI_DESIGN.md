@@ -11,6 +11,7 @@ policy editor is a model/view table with custom painting, and the topology is a
 
 | Region | Contents |
 | --- | --- |
+| Brand header | The Wulfwall mark (the operator's shield-and-wolf logo), the product name and a one-line tagline, at the top of the sidebar |
 | Menu bar | File (new object, export, backup, quit), Edit (undo/redo, filter), View (theme, density, docks, reset layout), Policy (validate, preview, deploy), Tools (discovery, integrity check), Help |
 | Tool bar | Refresh, Validate, Preview, Deploy, spacer, theme toggle |
 | Left navigation | 16 destinations in four groups. Policy (Access policies, NAT policies, Revisions, Deployments) comes first because that is the primary task; then Objects (Network objects); Infrastructure (Firewall nodes, Topology, Interfaces, Routing, Docker, VPN, Reverse proxies); Operations (Dashboard, Monitoring, Logs); System (Settings). The window opens on **Access policies**. Group titles are non-selectable rows. |
@@ -67,6 +68,8 @@ Interaction model:
 
 | Action | How |
 | --- | --- |
+| Right-click a rule | Insert above/below, duplicate, delete, move up/down, enable/disable, rule properties, remove an object from a column, `Where used` |
+| Right-click empty space | Insert rule at end, fit columns to content, select all |
 | Add objects to a column | Drag from the object library, or double-click the cell |
 | Replace a column | Drop onto the cell (a drop replaces the `Any` wildcard) |
 | Remove one object | Cell context menu, `Remove object` |
@@ -80,9 +83,17 @@ Interaction model:
 | Filter | The filter box in the editor tool bar (matches name, objects, action, comment) |
 | Preview the output | Preview button: the generated ruleset with copy-to-clipboard |
 
-Object columns are painted as chips (icon plus name, elided, with `+n` overflow)
-by `ObjectChipsDelegate`. The underlying cell data is a list of object UUIDs —
-never rendered text — which is what makes drag and drop and "Where used" reliable.
+Object columns are painted as chips (icon plus name) by `ObjectChipsDelegate`. The
+delegate reports the width its chips actually need, so columns open wide enough to
+read full object names instead of a truncated fragment; only genuinely overflowing
+cells elide and add a `+n` counter. *Fit columns to content* is available from the
+context menu. The underlying cell data is a list of object UUIDs — never rendered
+text — which is what makes drag and drop and "Where used" reliable.
+
+A disabled rule is **struck through** and dimmed, and its chips are drawn at
+reduced opacity: the Forcepoint convention, and unambiguous at a glance. The action
+column is painted in one pass with the verdict colour (green allow, red deny, amber
+reject), so the label is crisp rather than doubled.
 
 Section headers span all columns, are painted as a full-width band with a
 collapse glyph, and their collapsed state is persisted per section.

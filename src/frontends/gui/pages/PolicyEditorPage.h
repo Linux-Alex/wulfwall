@@ -74,6 +74,13 @@ private:
     void showRuleProperties(int row);
     void showContextMenu(const QPoint &position);
     void insertRuleAtSelection(bool above);
+    [[nodiscard]] bool moveSelectedRules(int delta);
+
+public:
+    /// Size every column to its content, capped to keep the table readable.
+    void fitColumnsToContent();
+
+private:
     void applyObjectDropFromLibrary();
     void exportPreview();
 

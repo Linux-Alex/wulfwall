@@ -25,6 +25,12 @@ public:
     [[nodiscard]] QPixmap pixmap(const QString &name, const QColor &color, int logicalSize = 16,
                                 qreal devicePixelRatio = 1.0) const;
 
+    /// The application mark, rendered **untinted** so its own palette survives.
+    /// `darkSurface` selects the variant tuned for a dark background.
+    [[nodiscard]] QPixmap brandPixmap(int logicalSize = 32, bool darkSurface = true,
+                                     qreal devicePixelRatio = 1.0) const;
+    [[nodiscard]] QIcon brandIcon(int logicalSize = 32, bool darkSurface = true) const;
+
     /// Icon name for a network object type (from the object taxonomy).
     [[nodiscard]] static QString objectIconName(int objectType);
     [[nodiscard]] static QString navigationIconName(int navigationId);

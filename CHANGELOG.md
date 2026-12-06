@@ -56,6 +56,21 @@ All notable changes to Wulfwall are recorded here. The format follows
 - **Documentation** under `docs/`, MIT licence, CMake presets, sanitizer support and
   a `scripts/verify-build.sh` end-to-end check.
 
+### Added
+
+- The application mark: the operator's wolf-shield logo is now the window icon and
+  the sidebar brand header, with a dark-surface variant (`logo-wulfwall-dark.svg`).
+  Thirteen further logo concepts live in `ideas/` with a README describing each.
+- Right-click menus on policy rows and cells (insert above/below, duplicate, delete,
+  move up/down, enable/disable, properties, remove object, where used) and on object
+  library entries (new, duplicate, edit, where used, add to group, delete).
+- The object editor explains the selected type: what it matches, how the value is
+  written, an example, and which rule columns accept it, with live value validation.
+- Disabled rules are struck through and dimmed (Forcepoint convention).
+- Object columns size themselves to their chips, and *Fit columns to content* is in
+  the context menu, so object names are written out instead of being cut to
+  `HTTPS (tc...`.
+
 ### Fixed
 
 - Navigation labels were only assigned when the theme changed, so a first start in
@@ -69,6 +84,8 @@ All notable changes to Wulfwall are recorded here. The format follows
   drop with row and column set to -1 and the target cell in `parent`, which the
   model ignored. Object drops work again, and dropping onto a section header
   creates a rule.
+- The action column drew its label twice (once by the default delegate, once
+  overpainted), which looked blurry; it is now painted in a single pass.
 - The window crashed on exit because page models painted through the theme and icon
   providers, which were destroyed before the child widgets. The widget tree is now
   torn down first.

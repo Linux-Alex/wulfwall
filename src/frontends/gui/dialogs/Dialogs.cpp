@@ -40,6 +40,110 @@ QString joinNames(const application::Workspace &workspace, const QList<core::Uui
     return workspace.objectNames(ids).join(QStringLiteral(", "));
 }
 
+
+namespace {
+
+/// What each object type is for, how its value is written, and where it can be
+/// used. Shown in the object editor so nobody has to guess.
+struct TypeGuidance {
+    const char *what;
+    const char *value;
+    const char *example;
+    const char *usage;
+};
+
+TypeGuidance guidanceFor(domain::ObjectType type)
+{
+    using domain::ObjectType;
+    switch (type) {
+    case ObjectType::Ipv4Host:
+        return {"A single IPv4 address.", "Dotted quad, no mask.",
+                "10.20.30.40", "Source, Destination"};
+    case ObjectType::Ipv6Host:
+        return {"A single IPv6 address.", "Any RFC 4291 form; zone ids are ignored.",
+                "2001:db8:20::40", "Source, Destination"};
+    case ObjectType::Ipv4Subnet:
+        return {"An IPv4 network. Use it for whole offices or Docker bridges.",
+                "CIDR: address/prefix (0-32).", "10.20.30.0/24", "Source, Destination"};
+    case ObjectType::Ipv6Subnet:
+        return {"An IPv6 network.", "CIDR: address/prefix (0-128).", "2001:db8:20::/64",
+                "Source, Destination"};
+    case ObjectType::IpRange:
+        return {"A contiguous span of addresses, when a subnet would be too wide.",
+                "start-end, inclusive, same family.", "10.0.0.10-10.0.0.20",
+                "Source, Destination"};
+    case ObjectType::Fqdn:
+        return {"A DNS name resolved to addresses. Resolution is explicit: a running "
+                "policy is never rewritten when DNS changes.",
+                "A host name.", "intranet.example.com",
+                "Source, Destination (after resolution)"};
+    case ObjectType::MacAddress:
+        return {"A hardware address, for example a gateway that changes IPv6 privacy "
+                "addresses.", "Six hex octets, ':' or '-'.", "02:42:ac:11:00:02",
+                "Source, Destination"};
+    case ObjectType::Interface:
+        return {"A local network interface. Bind rules to it instead of to an address "
+                "when the address is dynamic.",
+                "Kernel interface name (max 15 chars).", "wg0", "Interface / Zone column"};
+    case ObjectType::SecurityZone:
+        return {"A named group of interfaces or networks; use it to keep policies "
+                "readable across hosts.",
+                "A label you choose.", "Internet-facing", "Interface / Zone column"};
+    case ObjectType::DockerContainer:
+        return {"A container discovered on a Docker host.",
+                "Container name as Docker reports it.", "poseidon-web-1",
+                "Source, Destination (resolved by discovery)"};
+    case ObjectType::DockerNetwork:
+        return {"A Docker network; matches its subnet as seen by the host.",
+                "CIDR of the network.", "172.20.0.0/16", "Source, Destination, Zone"};
+    case ObjectType::DockerLabelSelector:
+        return {"Containers carrying a label, so a compose project can be matched "
+                "without listing containers.",
+                "key or key=value.", "com.example.role=web",
+                "Source, Destination (resolved by discovery)"};
+    case ObjectType::VpnPeer:
+        return {"A WireGuard peer.", "Peer public key or its alias.", "peer-laptop",
+                "Source, Destination (resolved by discovery)"};
+    case ObjectType::VpnNetwork:
+        return {"The address space handed to VPN clients. Remember that masquerading "
+                "can hide the original client address.",
+                "CIDR with a prefix.", "10.90.0.0/24", "Source, Destination, Zone"};
+    case ObjectType::TcpService:
+        return {"A single TCP port.", "Port number 1-65535.", "443", "Service"};
+    case ObjectType::UdpService:
+        return {"A single UDP port.", "Port number 1-65535.", "51820", "Service"};
+    case ObjectType::IcmpService:
+        return {"An ICMP type, or all of ICMP.", "Empty means all; or type, type/code, or a "
+                "name such as echo-request.",
+                "echo-request", "Service"};
+    case ObjectType::PortRange:
+        return {"A span of ports, applied to both TCP and UDP.",
+                "start-end.", "32768-60999", "Service"};
+    case ObjectType::Protocol:
+        return {"A bare IP protocol, for rules that are not port based.",
+                "Protocol name or number 0-255.", "gre", "Service"};
+    case ObjectType::Schedule:
+        return {"When a rule is active. Rules with a schedule are validated but the "
+                "compiler does not emit time matches yet.",
+                "JSON: always, or days plus a time window.",
+                "{\"days\":[1,2,3,4,5],\"start\":\"08:00\",\"end\":\"18:00\"}",
+                "Rule schedule"};
+    case ObjectType::GroupStatic:
+        return {"A hand-picked group. Members are references, so editing a member "
+                "updates every rule and group that uses it.",
+                "No value: add members below.", "", "Every column"};
+    case ObjectType::GroupDynamic:
+        return {"A group resolved from DNS or Docker labels at discovery time.",
+                "Selector for the resolution mode.", "com.example.role=web", "Every column"};
+    case ObjectType::Any:
+        return {"Built-in wildcard that matches everything.", "No value.", "",
+                "Every column"};
+    }
+    return {"", "", "", ""};
+}
+
+} // namespace
+
 } // namespace
 
 ObjectPickerDialog::ObjectPickerDialog(application::Workspace &workspace, const ThemeManager &theme,
@@ -171,6 +275,22 @@ ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
     valueEdit->setPlaceholderText(domain::objectValuePlaceholder(m_object.type));
     form->addRow(QStringLiteral("Value"), valueEdit);
 
+    // Live feedback: the value is validated as it is typed, with the exact reason
+    // shown, so a rejected value never appears only at save time.
+    auto *validity = new QLabel;
+    validity->setWordWrap(true);
+    validity->setObjectName(QStringLiteral("ObjectValidity"));
+    form->addRow(QString(), validity);
+
+    // Guidance for the selected type: what it is, how to write the value, an
+    // example, and which rule columns accept it.
+    auto *guidance = new QLabel;
+    guidance->setWordWrap(true);
+    guidance->setTextFormat(Qt::RichText);
+    guidance->setObjectName(QStringLiteral("ObjectGuidance"));
+    guidance->setContentsMargins(0, 4, 0, 4);
+    form->addRow(guidance);
+
     auto *descriptionEdit = new QPlainTextEdit(m_object.description);
     descriptionEdit->setFixedHeight(64);
     form->addRow(QStringLiteral("Description"), descriptionEdit);
@@ -238,9 +358,59 @@ ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
     membersGroup->setVisible(m_object.isGroup());
     reloadMembers();
 
+    const auto refreshGuidance = [this, guidance, valueEdit] {
+        const TypeGuidance info = guidanceFor(m_object.type);
+        QStringList lines;
+        lines.append(QStringLiteral("<b>%1</b>").arg(domain::objectTypeLabel(m_object.type)
+                                                        .toHtmlEscaped()));
+        lines.append(QString::fromUtf8(info.what));
+        if (*info.value != '\0')
+            lines.append(QStringLiteral("<br><b>Value:</b> ") + QString::fromUtf8(info.value));
+        if (*info.example != '\0') {
+            lines.append(QStringLiteral("<br><b>Example:</b> <code>%1</code>")
+                             .arg(QString::fromUtf8(info.example).toHtmlEscaped()));
+        }
+        if (*info.usage != '\0')
+            lines.append(QStringLiteral("<br><b>Used in:</b> ") + QString::fromUtf8(info.usage));
+        if (guidance->objectName() == QStringLiteral("ObjectGuidance")) {
+            guidance->setText(lines.join(QStringLiteral("<br>")));
+        }
+        valueEdit->setPlaceholderText(
+            *info.example != '\0' ? QString::fromUtf8(info.example)
+                                   : domain::objectValuePlaceholder(m_object.type));
+    };
+
+    const auto refreshValidity = [this, validity, valueEdit] {
+        const domain::ObjectType type = m_object.type;
+        if (domain::objectTypeValueKind(type) == domain::ValueKind::None) {
+            validity->setText(QString());
+            return;
+        }
+        const auto status =
+            domain::validateObjectValue(type, domain::normaliseObjectValue(type, valueEdit->text()));
+        const ThemeTokens tokens;
+        Q_UNUSED(tokens);
+        if (status) {
+            validity->setText(valueEdit->text().trimmed().isEmpty()
+                                  ? QString()
+                                  : QStringLiteral("Value accepted"));
+            validity->setStyleSheet(QStringLiteral("color:#49b487;"));
+        } else {
+            validity->setText(status.error().message());
+            validity->setStyleSheet(QStringLiteral("color:#e0625e;"));
+        }
+    };
+
+    connect(valueEdit, &QLineEdit::textChanged, this, [refreshValidity](const QString &) {
+        refreshValidity();
+    });
+    refreshGuidance();
+    refreshValidity();
+
     connect(typeCombo, &QComboBox::currentIndexChanged, this, [this, typeCombo, valueEdit,
                                                              dynamicCombo, refreshSpin,
-                                                             membersGroup, reloadMembers] {
+                                                             membersGroup, reloadMembers,
+                                                             guidance] {
         m_object.type = static_cast<domain::ObjectType>(typeCombo->currentData().toInt());
         valueEdit->setPlaceholderText(domain::objectValuePlaceholder(m_object.type));
         membersGroup->setVisible(m_object.isGroup());
@@ -249,6 +419,23 @@ ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
                                  || m_object.type == domain::ObjectType::DockerNetwork);
         refreshSpin->setEnabled(m_object.isDynamic());
         reloadMembers();
+        m_object.value.clear();
+        m_object.modifiedAt = QDateTime::currentDateTimeUtc();
+        valueEdit->clear();
+        const TypeGuidance info = guidanceFor(m_object.type);
+        QStringList lines;
+        lines.append(QStringLiteral("<b>%1</b>")
+                         .arg(domain::objectTypeLabel(m_object.type).toHtmlEscaped()));
+        lines.append(QString::fromUtf8(info.what));
+        if (*info.value != '\0')
+            lines.append(QStringLiteral("<br><b>Value:</b> ") + QString::fromUtf8(info.value));
+        if (*info.example != '\0') {
+            lines.append(QStringLiteral("<br><b>Example:</b> <code>%1</code>")
+                             .arg(QString::fromUtf8(info.example).toHtmlEscaped()));
+        }
+        if (*info.usage != '\0')
+            lines.append(QStringLiteral("<br><b>Used in:</b> ") + QString::fromUtf8(info.usage));
+        guidance->setText(lines.join(QStringLiteral("<br>")));
     });
     connect(scopeCombo, &QComboBox::currentIndexChanged, this, [this, scopeCombo, nodeCombo] {
         m_object.scope = static_cast<domain::ObjectScope>(scopeCombo->currentData().toInt());

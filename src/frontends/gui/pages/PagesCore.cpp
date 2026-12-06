@@ -328,6 +328,30 @@ ObjectLibraryPage::ObjectLibraryPage(application::Workspace &workspace, ThemeMan
             return;
         m_tree->setCurrentIndex(index);
         QMenu contextMenu(this);
+        QAction *newEntry = contextMenu.addAction(QStringLiteral("New object..."));
+        connect(newEntry, &QAction::triggered, this, [this] { createObject(); });
+        QAction *duplicateEntry = contextMenu.addAction(QStringLiteral("Duplicate"));
+        connect(duplicateEntry, &QAction::triggered, this, [this] {
+            const auto indexes = m_tree->selectionModel()->selectedIndexes();
+            const QList<core::Uuid> ids = m_model->objectIdsFor(indexes);
+            if (ids.isEmpty())
+                return;
+            const domain::NetworkObject *source = m_workspace.findObject(ids.first());
+            if (source == nullptr)
+                return;
+            domain::NetworkObject copy = *source;
+            copy.id = core::newUuid();
+            copy.name = source->name + QStringLiteral(" (copy)");
+            copy.members.clear();
+            copy.createdAt = QDateTime::currentDateTimeUtc();
+            copy.modifiedAt = copy.createdAt;
+            if (m_undo.execute(std::make_unique<application::ObjectCommand>(
+                    m_workspace, application::ObjectCommand::Mode::Create,
+                    domain::NetworkObject{}, copy))) {
+                refresh();
+            }
+        });
+        contextMenu.addSeparator();
         QAction *editEntry = contextMenu.addAction(QStringLiteral("Edit object..."));
         connect(editEntry, &QAction::triggered, this, [this] { editSelected(); });
         QAction *usageEntry = contextMenu.addAction(QStringLiteral("Where used"));

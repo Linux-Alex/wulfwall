@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="t">
+<title id="t">Concept 07 — shield with traffic-flow chevrons</title>
+<path fill="#20364A" d="M24 24H72V40H104V24H152V40H184V24H232V119C232 175 191 215 128 244C65 215 24 175 24 119Z"/>
+<path fill="#E5EDF3" d="M68 108L128 148L188 108V140L128 180L68 140Z"/>
+<path fill="#527B98" d="M68 156L128 196L188 156V188L128 228L68 188Z" transform="translate(0,-16)"/>
+</svg>

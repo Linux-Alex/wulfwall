@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="t">
+<title id="t">Concept 01 — hexagonal shield with a wolf-eye slit</title>
+<rect width="256" height="256" fill="none"/>
+<path fill="#1F3B52" d="M128 16L216 64V160L128 240L40 160V64Z"/>
+<path fill="none" stroke="#6E9EBC" stroke-width="10" d="M128 34L198 74V152L128 220L58 152V74Z"/>
+<path fill="#E8F1F7" d="M78 96L128 118L178 96L166 150L128 186L90 150Z"/>
+<path fill="#1F3B52" d="M96 116L128 130L160 116L150 140L128 158L106 140Z"/>
+</svg>

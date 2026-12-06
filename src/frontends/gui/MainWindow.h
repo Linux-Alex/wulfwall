@@ -81,6 +81,7 @@ private:
     bool m_busy{false};
 
     QListWidget *m_navigation{nullptr};
+    QLabel *m_brandLogo{nullptr};
     QHash<int, int> m_pageIndices;                    ///< PageId -> stack index
     QList<QPair<QAction *, QString>> m_iconBindings;  ///< re-tinted on theme change
     QList<QDockWidget *> m_docks;

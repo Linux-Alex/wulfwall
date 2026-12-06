@@ -12,6 +12,7 @@
 #include "gui/Theme.h"
 #include "gui/UndoBridge.h"
 #include "gui/models/ObjectLibraryModel.h"
+#include "delegates/ObjectChipsDelegate.h"
 #include "gui/models/PolicyTableModel.h"
 #include "pages/Pages.h"
 #include "pages/PolicyEditorPage.h"
@@ -60,6 +61,8 @@ private slots:
     void objectLibraryShowsIcons();
     void dragFromLibraryDropsIntoRule();
     void dropOnSectionHeaderCreatesRule();
+    void disabledRulesAreStruckThrough();
+    void objectColumnsReportReadableWidth();
 
 private:
     std::unique_ptr<test::TempWorkspace> m_fixture;
@@ -294,6 +297,55 @@ void TestGuiShell::dropOnSectionHeaderCreatesRule()
     QVERIFY(bridge.stack()->canUndo());
     bridge.stack()->undo();
     QCOMPARE(workspace->policy().ruleCount(), before);
+}
+
+void TestGuiShell::disabledRulesAreStruckThrough()
+{
+    auto *workspace = m_fixture->workspace();
+    UndoBridge bridge;
+    PolicyTableModel policy(*workspace, bridge);
+    const int row = policy.ruleRows().first();
+    const QModelIndex nameCell = policy.index(row, PolicyTableModel::Name);
+
+    // An enabled rule is not struck through.
+    QVERIFY(!policy.data(nameCell, Qt::FontRole).value<QFont>().strikeOut());
+
+    QVERIFY(policy.setRulesEnabled({row}, false));
+    const QFont disabledFont = policy.data(nameCell, Qt::FontRole).value<QFont>();
+    QVERIFY2(disabledFont.strikeOut(),
+             "a disabled rule must be struck through, as in Forcepoint");
+
+    bridge.stack()->undo();
+    QVERIFY(!policy.data(nameCell, Qt::FontRole).value<QFont>().strikeOut());
+}
+
+void TestGuiShell::objectColumnsReportReadableWidth()
+{
+    auto *workspace = m_fixture->workspace();
+    UndoBridge bridge;
+    PolicyTableModel policy(*workspace, bridge);
+    ObjectChipsDelegate delegate(*new ThemeManager, *new IconProvider);
+
+    // The preferred width of an object column must leave room for the whole object
+    // name, not the few characters that fit in a fixed 210 px column.
+    for (const int row : policy.ruleRows()) {
+        const QModelIndex cell = policy.index(row, PolicyTableModel::Source);
+        const auto refs = policy.data(cell, PolicyTableModel::ObjectRefsRole)
+                              .value<QList<domain::ObjectRef>>();
+        if (refs.isEmpty())
+            continue;
+        const QSize hint = delegate.sizeHint(QStyleOptionViewItem{}, cell);
+        const QFontMetrics metrics(QApplication::font());
+        int expected = 10;
+        for (const domain::ObjectRef &ref : refs)
+            expected += metrics.horizontalAdvance(ref.name) + 30;
+        QVERIFY2(hint.width() >= std::min(expected, 400) - 40,
+                 qPrintable(QStringLiteral("object column reports only %1 px for %2 chips")
+                                .arg(hint.width())
+                                .arg(refs.size())));
+        return;
+    }
+    QFAIL("no rule with object references was found");
 }
 
 int main(int argc, char *argv[])

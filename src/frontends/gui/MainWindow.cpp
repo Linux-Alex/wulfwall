@@ -154,9 +154,41 @@ void MainWindow::buildUi()
     centralLayout->setContentsMargins(0, 0, 0, 0);
     centralLayout->setSpacing(0);
 
+    auto *sidebar = new QWidget;
+    sidebar->setObjectName(QStringLiteral("Sidebar"));
+    sidebar->setFixedWidth(224);
+    auto *sidebarLayout = new QVBoxLayout(sidebar);
+    sidebarLayout->setContentsMargins(0, 0, 0, 0);
+    sidebarLayout->setSpacing(0);
+
+    auto *brand = new QWidget;
+    brand->setObjectName(QStringLiteral("BrandHeader"));
+    auto *brandLayout = new QHBoxLayout(brand);
+    brandLayout->setContentsMargins(12, 11, 10, 11);
+    brandLayout->setSpacing(10);
+    auto *logo = new QLabel;
+    logo->setObjectName(QStringLiteral("BrandLogo"));
+    logo->setFixedSize(34, 34);
+    logo->setPixmap(m_icons.brandPixmap(34, m_theme.tokens().dark, devicePixelRatioF()));
+    logo->setScaledContents(true);
+    m_brandLogo = logo;
+    brandLayout->addWidget(logo, 0, Qt::AlignVCenter);
+    auto *brandText = new QWidget;
+    auto *brandTextLayout = new QVBoxLayout(brandText);
+    brandTextLayout->setContentsMargins(0, 0, 0, 0);
+    brandTextLayout->setSpacing(0);
+    auto *brandName = new QLabel(QStringLiteral("Wulfwall"));
+    brandName->setObjectName(QStringLiteral("BrandName"));
+    auto *brandTagline = new QLabel(QStringLiteral("Unified Network Security"));
+    brandTagline->setObjectName(QStringLiteral("BrandTagline"));
+    brandTextLayout->addWidget(brandName);
+    brandTextLayout->addWidget(brandTagline);
+    brandLayout->addWidget(brandText, 1);
+    sidebarLayout->addWidget(brand);
+
     m_navigation = new QListWidget;
     m_navigation->setObjectName(QStringLiteral("NavigationList"));
-    m_navigation->setFixedWidth(210);
+    m_navigation->setFixedWidth(224);
     m_navigation->setIconSize(QSize(18, 18));
     m_navigation->setFrameShape(QFrame::NoFrame);
     m_navigation->setUniformItemSizes(false);
@@ -171,7 +203,8 @@ void MainWindow::buildUi()
             item->setData(Qt::UserRole, QVariant::fromValue(static_cast<int>(entry.page)));
         }
     }
-    centralLayout->addWidget(m_navigation);
+    sidebarLayout->addWidget(m_navigation, 1);
+    centralLayout->addWidget(sidebar);
 
     m_pages = new QStackedWidget;
     centralLayout->addWidget(m_pages, 1);
@@ -193,6 +226,9 @@ void MainWindow::buildUi()
     buildStatusBar();
     refreshNavigation();
     refreshIcons();
+    // Window/task-bar icon: the mark is brand-coloured, so it is rendered untinted
+    // for both the window and the window manager.
+    setWindowIcon(m_icons.brandIcon(64, m_theme.tokens().dark));
 }
 
 void MainWindow::buildPages()
@@ -708,6 +744,11 @@ void MainWindow::bindIcon(QAction *action, const QString &iconName)
 
 void MainWindow::refreshIcons()
 {
+    if (m_brandLogo != nullptr) {
+        m_brandLogo->setPixmap(
+            m_icons.brandPixmap(34, m_theme.tokens().dark, devicePixelRatioF()));
+        setWindowIcon(m_icons.brandIcon(64, m_theme.tokens().dark));
+    }
     for (const auto &binding : m_iconBindings)
         binding.first->setIcon(m_icons.icon(binding.second, m_theme.tokens().text, 16));
     m_policyEditor->refreshIcons();

@@ -31,6 +31,7 @@
 #include <QScrollBar>
 #include <QSortFilterProxyModel>
 #include <QStatusBar>
+#include <QTimer>
 #include <QToolBar>
 #include <QVBoxLayout>
 
@@ -270,8 +271,22 @@ void PolicyEditorPage::buildUi()
     connect(m_view->horizontalHeader(), &QHeaderView::sectionResized, this,
             [this] { updateSectionSpans(); });
 
+    // Right-click anywhere in the table: on a rule, on a cell, or on empty space.
+    m_view->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_view, &QTableView::customContextMenuRequested, this,
+            [this](const QPoint &position) { showContextMenu(position); });
+    // Object columns advertise their contents in a tooltip; the chips are already
+    // click-through, so a double click opens the picker and a right click the menu.
+    m_view->setToolTip(QStringLiteral("Drag objects here from the object library, or "
+                                      "double-click a cell to pick them. Right-click for more."));
+
     buildToolBar(m_toolBar);
     refresh();
+    // Size the columns to the real content once, so object names are visible
+    // without the operator having to drag every separator.
+    QTimer::singleShot(0, this, [this] {
+        fitColumnsToContent();
+    });
 }
 
 void PolicyEditorPage::buildToolBar(QToolBar *toolBar)
@@ -497,11 +512,65 @@ void PolicyEditorPage::showRuleProperties(int row)
     (void)m_model->updateRule(*rule, dialog.result());
 }
 
+void PolicyEditorPage::fitColumnsToContent()
+{
+    m_view->resizeColumnsToContents();
+    for (int column = 0; column < PolicyTableModel::ColumnCount; ++column) {
+        if (m_view->columnWidth(column) > 460)
+            m_view->setColumnWidth(column, 460);
+        if (m_view->columnWidth(column) < 46)
+            m_view->setColumnWidth(column, 46);
+    }
+    updateSectionSpans();
+}
+
+bool PolicyEditorPage::moveSelectedRules(int delta)
+{
+    const QList<int> rows = selectedRows();
+    if (rows.isEmpty())
+        return false;
+    // Move one step at a time so the undo history stays comprehensible.
+    if (delta < 0) {
+        const domain::Rule *rule = m_model->ruleAt(rows.first());
+        if (rule == nullptr || rule->order <= 1)
+            return false;
+        application::MoveRulesCommand::Entry entry;
+        entry.ruleId = rule->id;
+        entry.sourceSectionId = m_model->sectionIdAt(rows.first());
+        entry.sourcePosition = rule->order;
+        entry.targetSectionId = entry.sourceSectionId;
+        entry.targetPosition = rule->order - 1;
+        QList<application::MoveRulesCommand::Entry> entries{entry};
+        const bool ok = m_undo.execute(std::make_unique<application::MoveRulesCommand>(
+            m_workspace, entries, QStringLiteral("Move rule up")));
+        if (ok)
+            m_model->refresh();
+        return ok;
+    }
+    const domain::Rule *rule = m_model->ruleAt(rows.last());
+    if (rule == nullptr)
+        return false;
+    QList<application::MoveRulesCommand::Entry> entries;
+    application::MoveRulesCommand::Entry entry;
+    entry.ruleId = rule->id;
+    entry.sourceSectionId = m_model->sectionIdAt(rows.last());
+    entry.sourcePosition = rule->order;
+    entry.targetSectionId = entry.sourceSectionId;
+    entry.targetPosition = rule->order + 2; // insert after the next rule
+    entries.append(entry);
+    const bool ok = m_undo.execute(std::make_unique<application::MoveRulesCommand>(
+        m_workspace, entries, QStringLiteral("Move rule down")));
+    if (ok)
+        m_model->refresh();
+    return ok;
+}
+
 void PolicyEditorPage::showContextMenu(const QPoint &position)
 {
     const QModelIndex index = m_view->indexAt(position);
     QMenu menu(this);
     const ThemeTokens &tokens = m_theme.tokens();
+    Q_UNUSED(tokens);
     if (index.isValid()) {
         if (m_model->isSectionRow(index.row())) {
             QAction *toggle = menu.addAction(QStringLiteral("Collapse or expand section"));
@@ -535,21 +604,35 @@ void PolicyEditorPage::showContextMenu(const QPoint &position)
                     [this, row = index.row()] { showRuleProperties(row); });
             menu.addSeparator();
             QAction *insertAbove = menu.addAction(QStringLiteral("Insert rule above"));
+            insertAbove->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+N")));
             connect(insertAbove, &QAction::triggered, this, [this, row = index.row()] {
                 const core::Uuid sectionId = m_model->sectionIdAt(row);
                 (void)m_model->insertRule(sectionId, row);
             });
+            QAction *insertBelow = menu.addAction(QStringLiteral("Insert rule below"));
+            connect(insertBelow, &QAction::triggered, this, [this, row = index.row()] {
+                const core::Uuid sectionId = m_model->sectionIdAt(row);
+                (void)m_model->insertRule(sectionId, row + 2);
+            });
+            menu.addSeparator();
             QAction *duplicate = menu.addAction(QStringLiteral("Duplicate"));
+            duplicate->setShortcut(QKeySequence(QStringLiteral("Ctrl+D")));
             connect(duplicate, &QAction::triggered, this,
                     [this] { (void)m_model->duplicateRules(selectedRows()); });
             QAction *remove = menu.addAction(QStringLiteral("Delete"));
+            remove->setShortcut(QKeySequence::Delete);
             connect(remove, &QAction::triggered, this,
                     [this] { (void)m_model->deleteRules(selectedRows()); });
+            menu.addSeparator();
+            QAction *moveUp = menu.addAction(QStringLiteral("Move up"));
+            connect(moveUp, &QAction::triggered, this, [this] { (void)moveSelectedRules(-1); });
+            QAction *moveDown = menu.addAction(QStringLiteral("Move down"));
+            connect(moveDown, &QAction::triggered, this, [this] { (void)moveSelectedRules(1); });
             menu.addSeparator();
             QAction *enable = menu.addAction(QStringLiteral("Enable"));
             connect(enable, &QAction::triggered, this,
                     [this] { (void)m_model->setRulesEnabled(selectedRows(), true); });
-            QAction *disable = menu.addAction(QStringLiteral("Disable"));
+            QAction *disable = menu.addAction(QStringLiteral("Disable (strike through)"));
             connect(disable, &QAction::triggered, this,
                     [this] { (void)m_model->setRulesEnabled(selectedRows(), false); });
         }
@@ -557,8 +640,12 @@ void PolicyEditorPage::showContextMenu(const QPoint &position)
         QAction *insert = menu.addAction(QStringLiteral("Insert rule at end"));
         connect(insert, &QAction::triggered, this,
                 [this] { insertRuleAtSelection(false); });
+        QAction *fit = menu.addAction(QStringLiteral("Fit columns to content"));
+        connect(fit, &QAction::triggered, this, [this] { fitColumnsToContent(); });
+        menu.addSeparator();
+        QAction *selectAll = menu.addAction(QStringLiteral("Select all rules"));
+        connect(selectAll, &QAction::triggered, this, [this] { m_view->selectAll(); });
     }
-    Q_UNUSED(tokens);
     menu.exec(m_view->viewport()->mapToGlobal(position));
 }
 

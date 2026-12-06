@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="t">
+<title id="t">Concept 04 — shield formed from a network ring</title>
+<circle cx="128" cy="128" r="88" fill="none" stroke="#20364A" stroke-width="16"/>
+<circle cx="128" cy="40" r="18" fill="#527B98"/>
+<circle cx="216" cy="128" r="18" fill="#527B98"/>
+<circle cx="128" cy="216" r="18" fill="#527B98"/>
+<circle cx="40" cy="128" r="18" fill="#527B98"/>
+<path fill="#20364A" d="M128 84L172 108V150C172 176 152 194 128 202C104 194 84 176 84 150V108Z"/>
+<path fill="#E5EDF3" d="M128 104L152 118V148C152 164 142 174 128 180C114 174 104 164 104 148V118Z"/>
+</svg>
