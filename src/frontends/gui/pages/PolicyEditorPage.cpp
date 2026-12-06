@@ -285,6 +285,21 @@ void PolicyEditorPage::buildToolBar(QToolBar *toolBar)
         return action;
     };
 
+    m_policySelector = new QComboBox;
+    m_policySelector->setMinimumWidth(220);
+    m_policySelector->setToolTip(QStringLiteral("Active policy"));
+    m_toolBar->addWidget(m_policySelector);
+    connect(m_policySelector, &QComboBox::activated, this, [this](int index) {
+        const core::Uuid id = core::uuidFromStringOrNil(m_policySelector->itemData(index).toString());
+        if (!id.isNull())
+            emit policyActivated(id);
+    });
+    QAction *newPolicy = m_toolBar->addAction(
+        m_icons.icon(QStringLiteral("action-add"), tokens.text, 16), QStringLiteral("New"));
+    newPolicy->setToolTip(QStringLiteral("Create a new policy"));
+    connect(newPolicy, &QAction::triggered, this, [this] { emit newPolicyRequested(); });
+    m_toolBar->addSeparator();
+
     QAction *insert = add(QStringLiteral("action-add"), QStringLiteral("Insert rule"),
                           QStringLiteral("Insert a rule above the selection (Ctrl+Shift+N)"));
     insert->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+N")));
@@ -369,7 +384,13 @@ void PolicyEditorPage::buildToolBar(QToolBar *toolBar)
     m_filter->setPlaceholderText(QStringLiteral("Filter rules"));
     m_filter->setClearButtonEnabled(true);
     m_filter->setMaximumWidth(240);
+    m_filter->setToolTip(QStringLiteral("Filter by rule name, object name, action or comment"));
     m_toolBar->addWidget(m_filter);
+    connect(m_filter, &QLineEdit::textChanged, this, [this](const QString &text) {
+        m_model->setFilterText(text);
+        updateSectionSpans();
+        updateActions();
+    });
 }
 
 void PolicyEditorPage::updateSectionSpans()
@@ -413,6 +434,17 @@ QList<int> PolicyEditorPage::selectedRows() const
 
 void PolicyEditorPage::refresh()
 {
+    if (m_policySelector != nullptr) {
+        const QSignalBlocker blocker(m_policySelector);
+        m_policySelector->clear();
+        int active = -1;
+        for (const db::PolicySummary &summary : m_workspace.policySummaries()) {
+            m_policySelector->addItem(summary.name, core::uuidToString(summary.id));
+            if (summary.id == m_workspace.policyId())
+                active = m_policySelector->count() - 1;
+        }
+        m_policySelector->setCurrentIndex(active);
+    }
     m_model->refresh();
     updateSectionSpans();
     updateActions();

@@ -16,10 +16,11 @@
 #include <QTableView>
 #include <QWidget>
 
+class QComboBox;
 class QLabel;
 class QLineEdit;
-class QVBoxLayout;
 class QToolBar;
+class QVBoxLayout;
 
 namespace ww::gui {
 
@@ -58,6 +59,10 @@ public:
 
 signals:
     void statusMessage(const QString &text);
+    /// The operator picked another policy in the selector.
+    void policyActivated(const core::Uuid &policyId);
+    /// The operator asked for a new policy.
+    void newPolicyRequested();
 
 private:
     void buildUi();
@@ -78,6 +83,7 @@ private:
     PolicyTableModel *m_model{nullptr};
     PolicyTableView *m_view{nullptr};
     QLineEdit *m_filter{nullptr};
+    QComboBox *m_policySelector{nullptr};
     QLabel *m_summary{nullptr};
     QLabel *m_emptyHint{nullptr};
     QToolBar *m_toolBar{nullptr};

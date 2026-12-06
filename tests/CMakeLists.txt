@@ -25,3 +25,29 @@ wulfwall_add_test(tst_discovery_parsers unit/tst_discovery_parsers.cpp)
 wulfwall_add_test(tst_deployment unit/tst_deployment.cpp)
 wulfwall_add_test(tst_commands unit/tst_commands.cpp)
 wulfwall_add_test(tst_validation unit/tst_validation.cpp)
+
+# GUI model test: links the real model and bridge sources so chips data, drag
+# payloads and undo integration are verified against the shipping code.
+if(WULFWALL_BUILD_GUI)
+    add_executable(tst_gui_model
+        unit/tst_gui_model.cpp
+        ${CMAKE_SOURCE_DIR}/src/frontends/gui/Theme.cpp
+        ${CMAKE_SOURCE_DIR}/src/frontends/gui/IconProvider.cpp
+        ${CMAKE_SOURCE_DIR}/src/frontends/gui/UndoBridge.cpp
+        ${CMAKE_SOURCE_DIR}/src/frontends/gui/models/PolicyTableModel.cpp
+        ${CMAKE_SOURCE_DIR}/src/frontends/gui/models/ObjectLibraryModel.cpp
+    )
+    target_include_directories(tst_gui_model PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_SOURCE_DIR}/src/frontends
+        ${CMAKE_SOURCE_DIR}/src/frontends/gui
+        ${CMAKE_CURRENT_SOURCE_DIR}
+    )
+    target_link_libraries(tst_gui_model PRIVATE
+        wulfwall_core Qt6::Widgets Qt6::Gui Qt6::Svg Qt6::Test
+        wulfwall_warnings wulfwall_sanitizers
+    )
+    set_target_properties(tst_gui_model PROPERTIES AUTOMOC ON)
+    add_test(NAME tst_gui_model COMMAND tst_gui_model)
+    set_tests_properties(tst_gui_model PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()

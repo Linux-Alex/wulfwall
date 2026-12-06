@@ -84,6 +84,10 @@ public:
 
     /// Rebuild the row index from the workspace (call after any change).
     void refresh();
+    /// Filter rules by a text needle (name, address names, action, comment).
+    /// Section headers stay visible while the section still has matching rules.
+    void setFilterText(const QString &text);
+    [[nodiscard]] QString filterText() const { return m_filter; }
     /// Toggle a section header's collapsed state (persisted).
     void toggleSectionCollapsed(int row);
     void setSectionsCollapsed(const QList<core::Uuid> &sectionIds, bool collapsed);
@@ -124,6 +128,8 @@ private:
     CommandSink &m_sink;
     QList<RowEntry> m_rows;
     QSet<core::Uuid> m_collapsedSections;
+    QString m_filter;
+    [[nodiscard]] bool matchesFilter(const domain::Rule &rule) const;
 };
 
 } // namespace ww::gui

@@ -16,6 +16,7 @@
 #include <QDir>
 #include <QDockWidget>
 #include <QFileDialog>
+#include <QInputDialog>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QListWidget>
@@ -139,6 +140,63 @@ void MainWindow::buildPages()
     m_policyEditor = new PolicyEditorPage(m_workspace, m_theme, m_icons, m_undo);
     connect(m_policyEditor, &PolicyEditorPage::statusMessage, this,
             [this](const QString &text) { statusBar()->showMessage(text, 2500); });
+    connect(m_policyEditor, &PolicyEditorPage::policyActivated, this,
+            [this](const core::Uuid &policyId) {
+                if (const auto status = m_workspace.selectPolicy(policyId); !status) {
+                    handleFailure(status.error());
+                    return;
+                }
+                m_undo.clear();
+                refreshAllPages();
+            });
+    connect(m_policyEditor, &PolicyEditorPage::newPolicyRequested, this, [this] {
+        bool ok = false;
+        const QString name = QInputDialog::getText(
+            this, QStringLiteral("New policy"), QStringLiteral("Policy name:"),
+            QLineEdit::Normal, QStringLiteral("Untitled policy"), &ok);
+        if (!ok || name.trimmed().isEmpty())
+            return;
+
+        domain::Policy policy;
+        policy.id = core::newUuid();
+        policy.name = name.trimmed();
+        policy.kind = domain::PolicyKind::Access;
+        policy.createdBy = m_workspace.actor();
+        policy.modifiedBy = policy.createdBy;
+        policy.createdAt = QDateTime::currentDateTimeUtc();
+        policy.modifiedAt = policy.createdAt;
+        domain::PolicySection section;
+        section.id = core::newUuid();
+        section.name = QStringLiteral("Rules");
+        section.order = 1;
+        policy.sections = {section};
+
+        db::Transaction transaction(m_workspace.database());
+        if (!transaction.startedSuccessfully()) {
+            handleFailure(transaction.startError());
+            return;
+        }
+        if (const auto status = m_workspace.policies().insertPolicy(policy); !status) {
+            handleFailure(status.error());
+            return;
+        }
+        if (const auto status = m_workspace.policies().insertSection(policy.id, section); !status) {
+            handleFailure(status.error());
+            return;
+        }
+        if (const auto status = transaction.commit(); !status) {
+            handleFailure(status.error());
+            return;
+        }
+        m_workspace.recordAudit(QStringLiteral("policy"), QStringLiteral("policy.create"),
+                                policy.name, QString::fromLatin1(domain::audit::OutcomeOk));
+        if (const auto status = m_workspace.reloadAll(); !status)
+            handleFailure(status.error());
+        if (const auto status = m_workspace.selectPolicy(policy.id); !status)
+            handleFailure(status.error());
+        m_undo.clear();
+        refreshAllPages();
+    });
     m_pages->addWidget(m_policyEditor);
 
     auto *natPage = new QWidget;

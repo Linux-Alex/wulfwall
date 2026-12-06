@@ -30,6 +30,17 @@ void PolicyTableModel::refresh()
     const domain::Policy &policy = m_workspace.policy();
     int number = 0;
     for (const domain::PolicySection &section : policy.sections) {
+        const bool visible = [&] {
+            if (m_filter.isEmpty())
+                return true;
+            for (const domain::Rule &rule : section.rules) {
+                if (matchesFilter(rule))
+                    return true;
+            }
+            return false;
+        }();
+        if (!visible)
+            continue;
         RowEntry header;
         header.section = true;
         header.sectionId = section.id;
@@ -38,6 +49,8 @@ void PolicyTableModel::refresh()
             continue;
         for (const domain::Rule &rule : section.rules) {
             ++number;
+            if (!m_filter.isEmpty() && !matchesFilter(rule))
+                continue;
             RowEntry entry;
             entry.section = false;
             entry.sectionId = section.id;
@@ -47,6 +60,27 @@ void PolicyTableModel::refresh()
         }
     }
     endResetModel();
+}
+
+void PolicyTableModel::setFilterText(const QString &text)
+{
+    const QString trimmed = text.trimmed();
+    if (m_filter == trimmed)
+        return;
+    m_filter = trimmed;
+    refresh();
+}
+
+bool PolicyTableModel::matchesFilter(const domain::Rule &rule) const
+{
+    if (m_filter.isEmpty())
+        return true;
+    const auto haystack = QStringLiteral("%1 %2 %3 %4 %5 %6")
+                              .arg(rule.name, rule.comment,
+                                   objectSummary(rule.sources), objectSummary(rule.destinations),
+                                   objectSummary(rule.services),
+                                   domain::ruleActionTable.labelOf(static_cast<int>(rule.action)));
+    return haystack.contains(m_filter, Qt::CaseInsensitive);
 }
 
 int PolicyTableModel::rowCount(const QModelIndex &parent) const
