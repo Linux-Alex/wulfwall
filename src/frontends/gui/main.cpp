@@ -1,0 +1,81 @@
+// Wulfwall — graphical frontend entry point.
+// SPDX-License-Identifier: MIT
+#include "MainWindow.h"
+
+#include "application/Workspace.h"
+#include "core/Logging.h"
+#include "core/Paths.h"
+
+#include <QApplication>
+#include <QCommandLineParser>
+#include <QTimer>
+#include <QMessageBox>
+#include <QSettings>
+
+int main(int argc, char *argv[])
+{
+    QApplication application(argc, argv);
+    QCoreApplication::setApplicationName(QStringLiteral("wulfwall-gui"));
+    QCoreApplication::setApplicationVersion(QStringLiteral(WULFWALL_VERSION));
+    QCoreApplication::setOrganizationName(QStringLiteral("Wulfwall"));
+    QGuiApplication::setApplicationDisplayName(QStringLiteral("Wulfwall"));
+
+    auto bus = std::make_unique<ww::core::LogBus>(4000);
+    ww::core::LogBus::setInstance(bus.get());
+    ww::core::installLogging();
+
+    QCommandLineParser parser;
+    parser.setApplicationDescription(QStringLiteral("Wulfwall — Unified Network Security Management"));
+    parser.addHelpOption();
+    parser.addVersionOption();
+    QCommandLineOption dbOption(QStringLiteral("db"),
+                                QStringLiteral("Configuration database to use."),
+                                QStringLiteral("path"));
+    parser.addOption(dbOption);
+    // Developer helper: render the window to a PNG and exit. Used by the build
+    // verification script and by the documentation screenshots.
+    QCommandLineOption screenshotOption(
+        QStringLiteral("screenshot"),
+        QStringLiteral("Render the main window to an image file and exit."),
+        QStringLiteral("path"));
+    parser.addOption(screenshotOption);
+    QCommandLineOption captureOption(
+        QStringLiteral("capture-pages"),
+        QStringLiteral("Render every navigation page into a directory and exit."),
+        QStringLiteral("directory"));
+    parser.addOption(captureOption);
+    parser.process(application);
+
+    ww::application::Workspace::Options options;
+    options.databasePath = parser.value(dbOption);
+    if (options.databasePath.isEmpty())
+        options.databasePath = ww::core::Paths::defaultDatabasePath();
+
+    auto workspace = ww::application::Workspace::open(options);
+    if (!workspace) {
+        QMessageBox::critical(
+            nullptr, QStringLiteral("Wulfwall"),
+            QStringLiteral("Cannot open the configuration database:\n%1\n\nPath: %2")
+                .arg(workspace.error().toString(), options.databasePath));
+        return 1;
+    }
+
+    ww::gui::MainWindow window(**workspace);
+    window.show();
+
+    const QString screenshot = parser.value(screenshotOption);
+    const QString captureDirectory = parser.value(captureOption);
+    if (!captureDirectory.isEmpty()) {
+        QTimer::singleShot(700, &window, [&window, captureDirectory] {
+            window.capturePages(captureDirectory);
+            QCoreApplication::quit();
+        });
+    } else if (!screenshot.isEmpty()) {
+        QTimer::singleShot(700, &window, [&window, screenshot] {
+            const bool ok = window.grab().save(screenshot);
+            qInfo("screenshot %s: %s", ok ? "written" : "failed", qPrintable(screenshot));
+            QCoreApplication::quit();
+        });
+    }
+    return application.exec();
+}

@@ -1,0 +1,394 @@
+// Wulfwall — logs, revisions, deployments and settings pages.
+// SPDX-License-Identifier: MIT
+#include "pages/Pages.h"
+
+#include "core/Logging.h"
+#include "core/Paths.h"
+#include "database/AuditRepository.h"
+#include "database/DeploymentRepository.h"
+#include "database/PolicyRepository.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDateTime>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QScrollBar>
+#include <QSplitter>
+#include <QTableWidget>
+#include <QTabWidget>
+#include <QVBoxLayout>
+
+namespace ww::gui {
+
+// ------------------------------------------------------------------- logs ---
+
+LogsPage::LogsPage(application::Workspace &workspace, ThemeManager &theme,
+                   const IconProvider &icons, QWidget *parent)
+    : QWidget(parent), m_workspace(workspace)
+{
+    Q_UNUSED(theme);
+    Q_UNUSED(icons);
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(16, 14, 16, 14);
+    layout->setSpacing(10);
+
+    auto *header = new QLabel(pageTitle(PageId::Logs));
+    header->setProperty("role", "pageTitle");
+    layout->addWidget(header);
+
+    auto *tabs = new QTabWidget;
+
+    auto *logTab = new QWidget;
+    auto *logLayout = new QVBoxLayout(logTab);
+    auto *controls = new QHBoxLayout;
+    auto *follow = new QCheckBox(QStringLiteral("Follow"));
+    follow->setChecked(true);
+    auto *clear = new QPushButton(QStringLiteral("Clear view"));
+    auto *copy = new QPushButton(QStringLiteral("Copy"));
+    controls->addWidget(follow);
+    controls->addStretch(1);
+    controls->addWidget(copy);
+    controls->addWidget(clear);
+    logLayout->addLayout(controls);
+    m_output = new QPlainTextEdit;
+    m_output->setReadOnly(true);
+    m_output->setMaximumBlockCount(5000);
+    m_output->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    logLayout->addWidget(m_output, 1);
+    tabs->addTab(logTab, QStringLiteral("Application log"));
+
+    auto *auditTab = new QWidget;
+    auto *auditLayout = new QVBoxLayout(auditTab);
+    m_audit = new QTableWidget(0, 6);
+    m_audit->setHorizontalHeaderLabels({QStringLiteral("Time"), QStringLiteral("Actor"),
+                                        QStringLiteral("Category"), QStringLiteral("Action"),
+                                        QStringLiteral("Target"), QStringLiteral("Outcome")});
+    m_audit->horizontalHeader()->setSectionResizeMode(4, QHeaderView::Stretch);
+    for (int column = 0; column < 4; ++column)
+        m_audit->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    m_audit->verticalHeader()->hide();
+    m_audit->setShowGrid(false);
+    m_audit->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    auditLayout->addWidget(m_audit);
+    tabs->addTab(auditTab, QStringLiteral("Audit trail"));
+
+    layout->addWidget(tabs, 1);
+
+    connect(follow, &QCheckBox::toggled, this, [this](bool checked) { m_follow = checked; });
+    connect(clear, &QPushButton::clicked, this, [this] { m_output->clear(); });
+    connect(copy, &QPushButton::clicked, this, [this, tabs] {
+        if (tabs->currentIndex() == 0) {
+            m_output->selectAll();
+            m_output->copy();
+        }
+    });
+
+    if (core::LogBus *bus = core::LogBus::instance()) {
+        connect(bus, &core::LogBus::entryLogged, this, &LogsPage::appendLogEntry);
+        for (const core::LogEntry &entry : bus->entries())
+            appendLogEntry(entry);
+    }
+    refresh();
+}
+
+void LogsPage::appendLogEntry(const core::LogEntry &entry)
+{
+    if (m_output == nullptr)
+        return;
+    m_output->appendPlainText(entry.toString());
+    if (m_follow)
+        m_output->verticalScrollBar()->setValue(m_output->verticalScrollBar()->maximum());
+}
+
+void LogsPage::refresh()
+{
+    db::AuditQuery filter;
+    filter.limit = 500;
+    const auto events = m_workspace.audit().query(filter);
+    m_audit->setRowCount(0);
+    if (!events)
+        return;
+    for (const domain::AuditEvent &event : *events) {
+        const int row = m_audit->rowCount();
+        m_audit->insertRow(row);
+        m_audit->setItem(row, 0,
+                         new QTableWidgetItem(event.timestamp.toLocalTime().toString(
+                             QStringLiteral("yyyy-MM-dd HH:mm:ss"))));
+        m_audit->setItem(row, 1, new QTableWidgetItem(event.actor));
+        m_audit->setItem(row, 2, new QTableWidgetItem(event.category));
+        m_audit->setItem(row, 3, new QTableWidgetItem(event.action));
+        m_audit->setItem(row, 4, new QTableWidgetItem(event.target));
+        m_audit->setItem(row, 5, new QTableWidgetItem(event.outcome));
+    }
+}
+
+// -------------------------------------------------------------- revisions ---
+
+RevisionsPage::RevisionsPage(application::Workspace &workspace, ThemeManager &theme,
+                             const IconProvider &icons, QWidget *parent)
+    : QWidget(parent), m_workspace(workspace)
+{
+    Q_UNUSED(theme);
+    Q_UNUSED(icons);
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(16, 14, 16, 14);
+    layout->setSpacing(10);
+    auto *header = new QLabel(pageTitle(PageId::Revisions));
+    header->setProperty("role", "pageTitle");
+    layout->addWidget(header);
+    auto *subtitle = new QLabel(pageSubtitle(PageId::Revisions));
+    subtitle->setProperty("role", "pageSubtitle");
+    layout->addWidget(subtitle);
+
+    auto *splitter = new QSplitter(Qt::Vertical);
+    m_table = new QTableWidget(0, 5);
+    m_table->setHorizontalHeaderLabels({QStringLiteral("Revision"), QStringLiteral("State"),
+                                        QStringLiteral("Summary"), QStringLiteral("Created"),
+                                        QStringLiteral("By")});
+    m_table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+    m_table->verticalHeader()->hide();
+    m_table->setShowGrid(false);
+    m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    splitter->addWidget(m_table);
+    m_detail = new QPlainTextEdit;
+    m_detail->setReadOnly(true);
+    m_detail->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    splitter->addWidget(m_detail);
+    splitter->setStretchFactor(0, 2);
+    splitter->setStretchFactor(1, 3);
+    layout->addWidget(splitter, 1);
+
+    connect(m_table, &QTableWidget::itemSelectionChanged, this, [this] {
+        const int row = m_table->currentRow();
+        if (row < 0)
+            return;
+        const auto revisionId =
+            core::uuidFromString(m_table->item(row, 0)->data(Qt::UserRole).toString());
+        if (!revisionId)
+            return;
+        const auto revision = m_workspace.policies().loadRevision(*revisionId);
+        if (!revision) {
+            m_detail->setPlainText(revision.error().toString());
+            return;
+        }
+        const auto policy = revision->policy();
+        m_detail->setPlainText(policy ? QString::fromUtf8(
+                                            QJsonDocument(policy->toJson()).toJson(
+                                                QJsonDocument::Indented))
+                                      : revision->content);
+    });
+    refresh();
+}
+
+void RevisionsPage::refresh()
+{
+    m_table->setRowCount(0);
+    if (m_workspace.policyId().isNull())
+        return;
+    const auto revisions = m_workspace.policies().listRevisions(m_workspace.policyId());
+    if (!revisions)
+        return;
+    for (const domain::RevisionSummary &revision : *revisions) {
+        const int row = m_table->rowCount();
+        m_table->insertRow(row);
+        auto *number = new QTableWidgetItem(QString::number(revision.number));
+        number->setData(Qt::UserRole, core::uuidToString(revision.id));
+        m_table->setItem(row, 0, number);
+        m_table->setItem(row, 1,
+                         new QTableWidgetItem(domain::revisionStateTable.labelOf(
+                             static_cast<int>(revision.state))));
+        m_table->setItem(row, 2, new QTableWidgetItem(revision.summary));
+        m_table->setItem(row, 3,
+                         new QTableWidgetItem(revision.createdAt.toLocalTime().toString(
+                             QStringLiteral("yyyy-MM-dd HH:mm"))));
+        m_table->setItem(row, 4, new QTableWidgetItem(revision.createdBy));
+    }
+}
+
+// ------------------------------------------------------------ deployments ---
+
+DeploymentsPage::DeploymentsPage(application::Workspace &workspace, ThemeManager &theme,
+                                 const IconProvider &icons, QWidget *parent)
+    : QWidget(parent), m_workspace(workspace)
+{
+    Q_UNUSED(theme);
+    Q_UNUSED(icons);
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(16, 14, 16, 14);
+    layout->setSpacing(10);
+    auto *header = new QLabel(pageTitle(PageId::Deployments));
+    header->setProperty("role", "pageTitle");
+    layout->addWidget(header);
+    auto *subtitle = new QLabel(pageSubtitle(PageId::Deployments));
+    subtitle->setProperty("role", "pageSubtitle");
+    layout->addWidget(subtitle);
+
+    auto *splitter = new QSplitter(Qt::Vertical);
+    m_table = new QTableWidget(0, 6);
+    m_table->setHorizontalHeaderLabels({QStringLiteral("Started"), QStringLiteral("Node"),
+                                        QStringLiteral("Outcome"), QStringLiteral("Stage"),
+                                        QStringLiteral("Rehearsal"), QStringLiteral("Message")});
+    m_table->horizontalHeader()->setSectionResizeMode(5, QHeaderView::Stretch);
+    for (int column = 0; column < 5; ++column)
+        m_table->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    m_table->verticalHeader()->hide();
+    m_table->setShowGrid(false);
+    m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    splitter->addWidget(m_table);
+    m_detail = new QPlainTextEdit;
+    m_detail->setReadOnly(true);
+    m_detail->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    splitter->addWidget(m_detail);
+    splitter->setStretchFactor(0, 2);
+    splitter->setStretchFactor(1, 3);
+    layout->addWidget(splitter, 1);
+
+    connect(m_table, &QTableWidget::itemSelectionChanged, this, [this] {
+        const int row = m_table->currentRow();
+        if (row < 0)
+            return;
+        const QString diff = m_table->item(row, 0)->data(Qt::UserRole + 1).toString();
+        m_detail->setPlainText(diff.isEmpty() ? QStringLiteral("No diff recorded.")
+                                              : diff);
+    });
+    refresh();
+}
+
+void DeploymentsPage::refresh()
+{
+    m_table->setRowCount(0);
+    db::DeploymentRepository repository(m_workspace.database());
+    const auto records = repository.recent(core::Uuid{}, 200);
+    if (!records)
+        return;
+    for (const db::DeploymentRecord &record : *records) {
+        const int row = m_table->rowCount();
+        m_table->insertRow(row);
+        auto *started = new QTableWidgetItem(record.startedAt.toLocalTime().toString(
+            QStringLiteral("yyyy-MM-dd HH:mm:ss")));
+        started->setData(Qt::UserRole + 1, record.diff);
+        m_table->setItem(row, 0, started);
+        m_table->setItem(row, 1, new QTableWidgetItem(record.nodeName));
+        m_table->setItem(row, 2,
+                         new QTableWidgetItem(domain::deploymentOutcomeTable.labelOf(
+                             static_cast<int>(record.outcome))));
+        m_table->setItem(row, 3, new QTableWidgetItem(record.stage));
+        m_table->setItem(row, 4,
+                         new QTableWidgetItem(record.dryRun ? QStringLiteral("dry run")
+                                                            : QStringLiteral("real")));
+        m_table->setItem(row, 5, new QTableWidgetItem(record.message));
+    }
+}
+
+// --------------------------------------------------------------- settings ---
+
+SettingsPage *SettingsPage::create(application::Workspace &workspace, ThemeManager &theme,
+                                      const IconProvider &icons, QWidget *parent)
+{
+    auto *page = new SettingsPage(workspace, theme, icons, parent);
+    return page;
+}
+
+SettingsPage::SettingsPage(application::Workspace &workspace, ThemeManager &theme,
+                           const IconProvider &icons, QWidget *parent)
+    : QWidget(parent), m_workspace(workspace), m_theme(theme)
+{
+    Q_UNUSED(icons);
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(16, 14, 16, 14);
+    layout->setSpacing(12);
+    auto *header = new QLabel(pageTitle(PageId::Settings));
+    header->setProperty("role", "pageTitle");
+    layout->addWidget(header);
+
+    auto *appearance = new QGroupBox(QStringLiteral("Appearance"));
+    auto *appearanceLayout = new QFormLayout(appearance);
+    auto *themeCombo = new QComboBox;
+    for (const ThemeMode mode : {ThemeMode::Dark, ThemeMode::Light, ThemeMode::System})
+        themeCombo->addItem(themeModeName(mode), static_cast<int>(mode));
+    themeCombo->setCurrentIndex(themeCombo->findData(static_cast<int>(m_theme.mode())));
+    appearanceLayout->addRow(QStringLiteral("Theme"), themeCombo);
+    auto *densityCombo = new QComboBox;
+    for (const Density density : {Density::Comfortable, Density::Compact})
+        densityCombo->addItem(densityName(density), static_cast<int>(density));
+    densityCombo->setCurrentIndex(densityCombo->findData(static_cast<int>(m_theme.density())));
+    appearanceLayout->addRow(QStringLiteral("Information density"), densityCombo);
+    layout->addWidget(appearance);
+
+    connect(themeCombo, &QComboBox::currentIndexChanged, this, [this, themeCombo] {
+        m_theme.setMode(static_cast<ThemeMode>(themeCombo->currentData().toInt()));
+    });
+    connect(densityCombo, &QComboBox::currentIndexChanged, this, [this, densityCombo] {
+        m_theme.setDensity(static_cast<Density>(densityCombo->currentData().toInt()));
+    });
+
+    auto *storage = new QGroupBox(QStringLiteral("Storage"));
+    auto *storageLayout = new QFormLayout(storage);
+    m_info = new QLabel;
+    m_info->setWordWrap(true);
+    m_info->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    storageLayout->addRow(QStringLiteral("Database"), m_info);
+    auto *backupRow = new QWidget;
+    auto *backupLayout = new QHBoxLayout(backupRow);
+    backupLayout->setContentsMargins(0, 0, 0, 0);
+    auto *backup = new QPushButton(QStringLiteral("Create backup..."));
+    backupLayout->addWidget(backup);
+    backupLayout->addStretch(1);
+    storageLayout->addRow(QStringLiteral("Maintenance"), backupRow);
+    layout->addWidget(storage);
+
+    connect(backup, &QPushButton::clicked, this, [this] {
+        const QString suggested =
+            core::Paths::artifactsDir() + QStringLiteral("/wulfwall-backup-")
+            + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss"))
+            + QStringLiteral(".wwdb");
+        const QString path = QFileDialog::getSaveFileName(
+            this, QStringLiteral("Back up configuration database"), suggested,
+            QStringLiteral("Wulfwall database (*.wwdb)"));
+        if (path.isEmpty())
+            return;
+        if (const auto status = m_workspace.database().backupTo(path); !status) {
+            QMessageBox::warning(this, QStringLiteral("Backup failed"), status.error().toString());
+            return;
+        }
+        QMessageBox::information(this, QStringLiteral("Backup created"),
+                                 QStringLiteral("Wulfwall database backed up to\n%1").arg(path));
+    });
+
+    auto *safety = new QGroupBox(QStringLiteral("Deployment safety"));
+    auto *safetyLayout = new QVBoxLayout(safety);
+    auto *note = new QLabel(QStringLiteral(
+        "This build ships the simulated nftables backend only: deployments rehearse the full "
+        "staged workflow (lock, drift check, backup, armed rollback, verification) without "
+        "touching the host firewall. Production targets additionally require typing the node "
+        "name. A real backend is the next milestone."));
+    note->setWordWrap(true);
+    note->setProperty("role", "dim");
+    safetyLayout->addWidget(note);
+    layout->addWidget(safety);
+    layout->addStretch(1);
+
+    refresh();
+}
+
+void SettingsPage::refresh()
+{
+    if (m_info != nullptr) {
+        m_info->setText(QStringLiteral("%1\nSchema version %2")
+                            .arg(m_workspace.databasePath())
+                            .arg(m_workspace.database().schemaVersion()));
+    }
+}
+
+} // namespace ww::gui

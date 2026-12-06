@@ -1,0 +1,126 @@
+// Wulfwall — SVG icon provider.
+// SPDX-License-Identifier: MIT
+#include "IconProvider.h"
+
+#include "domain/ObjectType.h"
+
+#include <QFile>
+#include <QGuiApplication>
+#include <QPainter>
+#include <QScreen>
+#include <QSvgRenderer>
+
+namespace ww::gui {
+namespace {
+
+QString resourcePath(const QString &name)
+{
+    return QStringLiteral(":/wulfwall/icons/%1.svg").arg(name);
+}
+
+QString cacheKey(const QString &name, const QColor &color, int size, qreal dpr)
+{
+    return QStringLiteral("%1|%2|%3|%4")
+        .arg(name, color.name(QColor::HexArgb), QString::number(size),
+             QString::number(dpr, 'f', 2));
+}
+
+} // namespace
+
+IconProvider::IconProvider() = default;
+
+bool IconProvider::exists(const QString &name)
+{
+    return QFile::exists(resourcePath(name));
+}
+
+QPixmap IconProvider::pixmap(const QString &name, const QColor &color, int logicalSize,
+                            qreal devicePixelRatio) const
+{
+    if (logicalSize <= 0)
+        return {};
+    const qreal dpr = devicePixelRatio > 0.0 ? devicePixelRatio : 1.0;
+    const QString key = cacheKey(name, color, logicalSize, dpr);
+    if (const auto it = m_pixmapCache.constFind(key); it != m_pixmapCache.constEnd())
+        return it.value();
+
+    const int pixelSize = qRound(logicalSize * dpr);
+    QPixmap result(pixelSize, pixelSize);
+    result.fill(Qt::transparent);
+
+    QSvgRenderer renderer(resourcePath(name));
+    if (!renderer.isValid())
+        return result;
+
+    {
+        QPainter painter(&result);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        renderer.render(&painter, QRectF(0, 0, pixelSize, pixelSize));
+    }
+    // Recolour: keep the rendered alpha channel and tint it with the requested
+    // colour, so a single monochrome SVG serves every theme.
+    {
+        QPainter painter(&result);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        painter.fillRect(result.rect(), color);
+    }
+    result.setDevicePixelRatio(dpr);
+    m_pixmapCache.insert(key, result);
+    return result;
+}
+
+QIcon IconProvider::icon(const QString &name, const QColor &color, int logicalSize) const
+{
+    const QString key = cacheKey(name, color, logicalSize, 0.0);
+    if (const auto it = m_iconCache.constFind(key); it != m_iconCache.constEnd())
+        return it.value();
+
+    QIcon icon;
+    const qreal dpr = QGuiApplication::primaryScreen() != nullptr
+        ? QGuiApplication::primaryScreen()->devicePixelRatio()
+        : 1.0;
+    for (const int scale : {1, 2}) {
+        icon.addPixmap(pixmap(name, color, logicalSize, dpr * static_cast<qreal>(scale) / dpr),
+                       QIcon::Normal);
+        QColor disabled = color;
+        disabled.setAlpha(90);
+        icon.addPixmap(pixmap(name, disabled, logicalSize, static_cast<qreal>(scale)),
+                       QIcon::Disabled);
+    }
+    m_iconCache.insert(key, icon);
+    return icon;
+}
+
+QString IconProvider::objectIconName(int objectType)
+{
+    return domain::objectTypeIconName(static_cast<domain::ObjectType>(objectType));
+}
+
+QString IconProvider::navigationIconName(int navigationId)
+{
+    static const char *const names[] = {
+        "nav-dashboard",
+        "nav-nodes",
+        "nav-access-policy",
+        "nav-nat-policy",
+        "nav-objects",
+        "nav-topology",
+        "nav-interfaces",
+        "nav-routing",
+        "nav-docker",
+        "nav-vpn",
+        "nav-proxy",
+        "nav-monitoring",
+        "nav-logs",
+        "nav-revisions",
+        "nav-deployments",
+        "nav-settings",
+    };
+    constexpr int count = static_cast<int>(sizeof(names) / sizeof(names[0]));
+    if (navigationId < 0 || navigationId >= count)
+        return QStringLiteral("nav-dashboard");
+    return QString::fromLatin1(names[navigationId]);
+}
+
+} // namespace ww::gui

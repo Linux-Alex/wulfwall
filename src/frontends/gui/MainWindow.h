@@ -1,0 +1,106 @@
+// Wulfwall — main application window.
+//
+// Owns the theme, the icon provider, the undo bridge and every page. The layout
+// is a dock-based shell: navigation on the left, the active page in the centre,
+// and object library / validation / log docks that the operator can rearrange.
+// Geometry and dock state persist between runs.
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "application/Workspace.h"
+#include "gui/IconProvider.h"
+#include "gui/Theme.h"
+#include "gui/UndoBridge.h"
+#include "pages/Pages.h"
+#include "pages/PolicyEditorPage.h"
+
+#include <QMainWindow>
+
+class QDockWidget;
+class QLabel;
+class QListWidget;
+class QStackedWidget;
+
+namespace ww::gui {
+
+class MainWindow : public QMainWindow {
+    Q_OBJECT
+
+public:
+    explicit MainWindow(application::Workspace &workspace, QWidget *parent = nullptr);
+    ~MainWindow() override;
+
+protected:
+    void closeEvent(QCloseEvent *event) override;
+
+private slots:
+    void onWorkspaceChanged(ww::application::WorkspaceChange change);
+    void onUndoStackChanged();
+    void onThemeChanged();
+
+private:
+    void buildUi();
+    void buildMenus();
+    void buildToolBar();
+    void buildDocks();
+    void buildStatusBar();
+    void buildPages();
+    void restoreLayout();
+    void saveLayout() const;
+    void showPage(PageId page);
+    void refreshAllPages();
+    void updateWindowTitle();
+    void handleFailure(const ww::core::Error &error);
+    void runLocalDiscovery(const core::Uuid &nodeId);
+    void deploySelectedPolicy();
+    void aboutDialog();
+    void showValidationDock();
+
+public:
+    /// Developer helper used by the build verification script: render every page.
+    void capturePages(const QString &directory);
+    void selectPageForCapture(int index);
+
+private:
+
+    application::Workspace &m_workspace;
+    ThemeManager m_theme;
+    IconProvider m_icons;
+    UndoBridge m_undo;
+    bool m_busy{false};
+
+    QListWidget *m_navigation{nullptr};
+    QStackedWidget *m_pages{nullptr};
+    PolicyEditorPage *m_policyEditor{nullptr};
+    ObjectLibraryPage *m_objectLibrary{nullptr};      ///< page instance
+    ObjectLibraryPage *m_objectLibraryDock{nullptr};  ///< dock instance
+    DashboardPage *m_dashboard{nullptr};
+    NodesPage *m_nodesPage{nullptr};
+    TopologyPage *m_topology{nullptr};
+    LogsPage *m_logs{nullptr};
+    RevisionsPage *m_revisions{nullptr};
+    DeploymentsPage *m_deployments{nullptr};
+    SettingsPage *m_settings{nullptr};
+    QList<QWidget *> m_discoveryPages;
+
+    QDockWidget *m_objectDock{nullptr};
+    QDockWidget *m_validationDock{nullptr};
+    QDockWidget *m_logDock{nullptr};
+    QDockWidget *m_inspectorDock{nullptr};
+
+    QListWidget *m_validationList{nullptr};
+    QLabel *m_validationSummary{nullptr};
+    QLabel *m_statusDatabase{nullptr};
+    QLabel *m_statusValidation{nullptr};
+    QLabel *m_statusMessage{nullptr};
+    QLabel *m_inspectorLabel{nullptr};
+
+    QAction *m_undoAction{nullptr};
+    QAction *m_redoAction{nullptr};
+    QAction *m_validateAction{nullptr};
+    QAction *m_previewAction{nullptr};
+    QAction *m_deployAction{nullptr};
+    QAction *m_themeAction{nullptr};
+};
+
+} // namespace ww::gui

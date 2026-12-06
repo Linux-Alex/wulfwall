@@ -1,0 +1,42 @@
+// Wulfwall — nftables compiler.
+//
+// The compiler emits a *scoped* ruleset: it creates and manages only its own
+// tables (one per address family group) and never flushes the global ruleset, so
+// Docker-managed and third-party rules are untouched. Every emitted line is
+// traceable back to the policy rule that produced it via a comment.
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "compiler/CompiledRuleset.h"
+#include "core/Error.h"
+#include "domain/ObjectIndex.h"
+#include "domain/Policy.h"
+
+namespace ww::compiler {
+
+struct CompileContext {
+    /// Node display name, used in the header comment.
+    QString nodeName;
+    /// Policy revision number being compiled (0 for an unsaved draft).
+    int revisionNumber{0};
+    /// Interfaces the managed chains should apply to. Empty means all.
+    QStringList interfaces;
+    /// Default verdict applied after the last rule.
+    domain::RuleAction defaultAction{domain::RuleAction::Deny};
+    /// Emit IPv6 rules as well as IPv4.
+    bool includeIpv6{true};
+    /// Prefix for log messages, so operators can filter Wulfwall events.
+    QString logPrefix{QStringLiteral("WULFWALL")};
+    /// Counter name prefix shared by all managed rules.
+    QString tableSuffix{QStringLiteral("wulfwall")};
+};
+
+class NftablesCompiler {
+public:
+    /// Compile an access policy to an nftables file.
+    [[nodiscard]] static core::Result<CompiledRuleset> compile(const domain::Policy &policy,
+                                                               const domain::ObjectIndex &index,
+                                                               const CompileContext &context);
+};
+
+} // namespace ww::compiler

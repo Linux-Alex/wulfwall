@@ -1,0 +1,423 @@
+// Wulfwall — policy analysis.
+// SPDX-License-Identifier: MIT
+#include "validation/PolicyValidator.h"
+
+#include "domain/BuiltinObjects.h"
+
+#include <QSet>
+
+#include <algorithm>
+
+namespace ww::validation {
+namespace {
+
+using domain::Severity;
+
+ValidationIssue makeIssue(Severity severity, QString code, QString message)
+{
+    ValidationIssue issue;
+    issue.severity = severity;
+    issue.code = std::move(code);
+    issue.message = std::move(message);
+    return issue;
+}
+
+bool isAnyRef(const QList<core::Uuid> &refs)
+{
+    return refs.isEmpty() || refs.contains(domain::anyObjectId());
+}
+
+/// Object references normalised into a comparable key set. "Any" becomes a
+/// wildcard marker so coverage checks stay simple.
+QSet<QString> keySet(const QList<core::Uuid> &refs)
+{
+    QSet<QString> keys;
+    for (const core::Uuid &id : refs)
+        keys.insert(core::uuidToString(id));
+    return keys;
+}
+
+bool covers(const QList<core::Uuid> &covering, const QList<core::Uuid> &covered)
+{
+    if (covering == covered)
+        return true;
+    if (isAnyRef(covering))
+        return true;
+    const QSet<QString> outer = keySet(covering);
+    for (const QString &key : keySet(covered)) {
+        if (!outer.contains(key))
+            return false;
+    }
+    return true;
+}
+
+struct RuleRefs {
+    const domain::Rule *rule{nullptr};
+    int number{0};
+};
+
+QString ruleLabel(int number, const domain::Rule &rule)
+{
+    const QString name = rule.name.trimmed();
+    return name.isEmpty() ? QStringLiteral("rule %1").arg(number)
+                          : QStringLiteral("rule %1 (\"%2\")").arg(number).arg(name);
+}
+
+} // namespace
+
+ValidationReport PolicyValidator::validateObjects(const domain::ObjectIndex &index)
+{
+    ValidationReport report;
+    for (const domain::NetworkObject &object : index.all()) {
+        const auto status = object.validate();
+        if (!status) {
+            auto issue = makeIssue(Severity::Error, codes::InvalidObjectValue,
+                                   QStringLiteral("\"%1\": %2").arg(object.name, status.error().message()));
+            issue.objectId = object.id;
+            issue.hint = QStringLiteral("Correct the object value so a backend can express it.");
+            report.add(std::move(issue));
+        }
+        if (object.isGroup()) {
+            if (object.members.isEmpty()) {
+                auto issue = makeIssue(Severity::Warning, codes::EmptyGroup,
+                                       QStringLiteral("group \"%1\" has no members").arg(object.name));
+                issue.objectId = object.id;
+                issue.hint = QStringLiteral("An empty group matches nothing; add members or delete it.");
+                report.add(std::move(issue));
+            }
+            for (const core::Uuid &memberId : object.members) {
+                if (!index.contains(memberId)) {
+                    auto issue = makeIssue(Severity::Error, codes::MissingObject,
+                                           QStringLiteral("group \"%1\" references a missing object")
+                                               .arg(object.name));
+                    issue.objectId = object.id;
+                    issue.hint = QStringLiteral("Remove the dangling reference or re-import the object.");
+                    report.add(std::move(issue));
+                }
+            }
+        }
+        if (object.isDynamic() && !object.resolution.resolved) {
+            auto issue = makeIssue(object.allowUnresolved ? Severity::Warning : Severity::Error,
+                                   codes::UnresolvedDynamic,
+                                   QStringLiteral("dynamic object \"%1\" has not been resolved")
+                                       .arg(object.name));
+            issue.objectId = object.id;
+            issue.hint = object.resolution.error.isEmpty()
+                ? QStringLiteral("Run discovery to resolve it before deploying.")
+                : object.resolution.error;
+            report.add(std::move(issue));
+        }
+    }
+    for (const core::Uuid &groupId : index.cyclicGroups()) {
+        const domain::NetworkObject *group = index.find(groupId);
+        auto issue = makeIssue(Severity::Error, codes::GroupCycle,
+                               QStringLiteral("group \"%1\" is part of a membership cycle")
+                                   .arg(group != nullptr ? group->name : core::uuidToString(groupId)));
+        issue.objectId = groupId;
+        issue.hint = QStringLiteral("Break the cycle; Wulfwall cannot expand it.");
+        report.add(std::move(issue));
+    }
+    return report;
+}
+
+ValidationReport PolicyValidator::validate(const domain::Policy &policy,
+                                             const domain::ObjectIndex &index)
+{
+    return validate(policy, index, Options{});
+}
+
+ValidationReport PolicyValidator::validate(const domain::Policy &policy,
+                                             const domain::ObjectIndex &index,
+                                             const Options &options)
+{
+    ValidationReport report = validateObjects(index);
+    const QList<const domain::Rule *> rules = policy.allRules();
+    QList<const domain::Rule *> activeRules;
+    for (const domain::Rule *rule : rules) {
+        if (rule->enabled)
+            activeRules.append(rule);
+    }
+
+    // Per-rule structural checks.
+    QList<RuleRefs> active;
+    int number = 0;
+    for (const domain::Rule *rule : rules) {
+        ++number;
+        if (rule->enabled)
+            active.append(RuleRefs{rule, number});
+
+        const auto checkColumn = [&](const QList<core::Uuid> &refs, const QString &column) {
+            for (const core::Uuid &ref : refs) {
+                if (ref == domain::anyObjectId())
+                    continue;
+                const domain::NetworkObject *object = index.find(ref);
+                if (object == nullptr) {
+                    auto issue = makeIssue(Severity::Error, codes::MissingObject,
+                                           QStringLiteral("%1 %2 references an object that no longer exists")
+                                               .arg(ruleLabel(number, *rule), column));
+                    issue.ruleId = rule->id;
+                    issue.ruleNumber = number;
+                    issue.policyId = policy.id;
+                    issue.hint = QStringLiteral("Re-select the object for this column.");
+                    report.add(std::move(issue));
+                    continue;
+                }
+                if (column == QStringLiteral("service")) {
+                    if (!domain::ObjectIndex::isServiceFieldCompatible(*object)) {
+                        auto issue = makeIssue(Severity::Error, codes::WrongFieldObject,
+                                               QStringLiteral("%1 uses \"%2\" (%3) in the service column")
+                                                   .arg(ruleLabel(number, *rule), object->name,
+                                                        domain::objectTypeLabel(object->type)));
+                        issue.ruleId = rule->id;
+                        issue.ruleNumber = number;
+                        report.add(std::move(issue));
+                    }
+                } else if (!domain::ObjectIndex::isAddressFieldCompatible(*object)
+                           && column != QStringLiteral("zone")) {
+                    auto issue = makeIssue(Severity::Error, codes::WrongFieldObject,
+                                           QStringLiteral("%1 uses \"%2\" (%3) in the %4 column")
+                                               .arg(ruleLabel(number, *rule), object->name,
+                                                    domain::objectTypeLabel(object->type), column));
+                    issue.ruleId = rule->id;
+                    issue.ruleNumber = number;
+                    report.add(std::move(issue));
+                }
+            }
+        };
+        checkColumn(rule->sources, QStringLiteral("source"));
+        checkColumn(rule->destinations, QStringLiteral("destination"));
+        checkColumn(rule->services, QStringLiteral("service"));
+        checkColumn(rule->zones, QStringLiteral("zone"));
+
+        if (rule->name.trimmed().isEmpty()) {
+            auto issue = makeIssue(Severity::Info, codes::UnnamedRule,
+                                   QStringLiteral("rule %1 has no name").arg(number));
+            issue.ruleId = rule->id;
+            issue.ruleNumber = number;
+            issue.hint = QStringLiteral("A name makes change review and audit far clearer.");
+            report.add(std::move(issue));
+        }
+
+        // Address family consistency: a rule whose sources are exclusively IPv4
+        // and destinations exclusively IPv6 can never match real traffic.
+        const auto familyOf = [&index](const QList<core::Uuid> &refs) -> core::IpFamily {
+            if (isAnyRef(refs))
+                return core::IpFamily::Invalid;
+            core::IpFamily family = core::IpFamily::Invalid;
+            for (const core::Uuid &ref : refs) {
+                const auto addresses = index.addressesOf(ref);
+                if (!addresses)
+                    continue;
+                for (const core::AddressExpression &expression : *addresses) {
+                    if (family == core::IpFamily::Invalid)
+                        family = expression.family();
+                    else if (family != expression.family())
+                        return core::IpFamily::Invalid;
+                }
+            }
+            return family;
+        };
+        const core::IpFamily sourceFamily = familyOf(rule->sources);
+        const core::IpFamily destinationFamily = familyOf(rule->destinations);
+        if (sourceFamily != core::IpFamily::Invalid && destinationFamily != core::IpFamily::Invalid
+            && sourceFamily != destinationFamily) {
+            auto issue = makeIssue(Severity::Error, codes::AddressFamilyMismatch,
+                                   QStringLiteral("%1 mixes %2 sources with %3 destinations")
+                                       .arg(ruleLabel(number, *rule),
+                                            core::ipFamilyName(sourceFamily),
+                                            core::ipFamilyName(destinationFamily)));
+            issue.ruleId = rule->id;
+            issue.ruleNumber = number;
+            issue.hint = QStringLiteral("No packet can match this rule; split it per address family.");
+            report.add(std::move(issue));
+        }
+    }
+
+    if (policy.enabledRuleCount() == 0 && policy.ruleCount() > 0) {
+        auto issue = makeIssue(Severity::Warning, codes::NoLoggedDeny,
+                               QStringLiteral("every rule in this policy is disabled"));
+        issue.policyId = policy.id;
+        report.add(std::move(issue));
+    }
+
+    // Duplicate and shadowed rules among enabled rules.
+    for (qsizetype i = 0; i < active.size(); ++i) {
+        for (qsizetype j = i + 1; j < active.size(); ++j) {
+            const domain::Rule &earlier = *active.at(i).rule;
+            const domain::Rule &later = *active.at(j).rule;
+            const bool sameAction = earlier.action == later.action;
+            if (!sameAction)
+                continue;
+            if (earlier.signature() == later.signature()) {
+                auto issue = makeIssue(Severity::Warning, codes::DuplicateRule,
+                                       QStringLiteral("%1 repeats %2 exactly")
+                                           .arg(ruleLabel(active.at(j).number, later),
+                                                ruleLabel(active.at(i).number, earlier)));
+                issue.ruleId = later.id;
+                issue.ruleNumber = active.at(j).number;
+                issue.hint = QStringLiteral("Delete or merge the duplicate rule.");
+                report.add(std::move(issue));
+                continue;
+            }
+            const bool sourcesCover = covers(earlier.sources, later.sources);
+            const bool destinationsCover = covers(earlier.destinations, later.destinations);
+            const bool servicesCover = covers(earlier.services, later.services);
+            if (sourcesCover && destinationsCover && servicesCover) {
+                auto issue = makeIssue(Severity::Warning, codes::ShadowedRule,
+                                       QStringLiteral("%1 is fully covered by earlier %2")
+                                           .arg(ruleLabel(active.at(j).number, later),
+                                                ruleLabel(active.at(i).number, earlier)));
+                issue.ruleId = later.id;
+                issue.ruleNumber = active.at(j).number;
+                issue.hint = QStringLiteral("Move the rule above, narrow the earlier rule, or remove it.");
+                report.add(std::move(issue));
+            }
+        }
+    }
+
+    // Unreachable tail after a terminal deny/reject of everything.
+    bool terminated = false;
+    int terminatedAt = 0;
+    for (int i = 0; i < static_cast<int>(active.size()); ++i) {
+        const domain::Rule &rule = *active.at(i).rule;
+        if (terminated) {
+            auto issue = makeIssue(Severity::Warning, codes::UnreachableRule,
+                                   QStringLiteral("%1 can never match: rule %2 already handles all traffic")
+                                       .arg(ruleLabel(active.at(i).number, rule),
+                                            QString::number(terminatedAt)));
+            issue.ruleId = rule.id;
+            issue.ruleNumber = active.at(i).number;
+            issue.hint = QStringLiteral("Re-order the rules or narrow the terminal rule.");
+            report.add(std::move(issue));
+            break;
+        }
+        if (rule.action != domain::RuleAction::Allow && isAnyRef(rule.sources)
+            && isAnyRef(rule.destinations) && isAnyRef(rule.services)) {
+            terminated = true;
+            terminatedAt = active.at(i).number;
+        }
+    }
+
+    // Backend capability checks.
+    if (options.backend == domain::FirewallBackendKind::Ufw
+        || options.backend == domain::FirewallBackendKind::Firewalld) {
+        auto issue = makeIssue(Severity::Warning, codes::BackendUnsupported,
+                               QStringLiteral("target uses %1, which Wulfwall manages only after "
+                                              "converting to a native ruleset")
+                                   .arg(domain::firewallBackendTable.labelOf(
+                                       static_cast<int>(options.backend))));
+        issue.policyId = policy.id;
+        issue.hint = QStringLiteral("Deploy through the native nftables backend or disable %1 first.")
+                         .arg(domain::firewallBackendTable.labelOf(static_cast<int>(options.backend)));
+        report.add(std::move(issue));
+    }
+
+    // Docker published-port bypass: a host INPUT rule cannot protect a port that
+    // Docker DNATs straight to a container.
+    if (options.dockerPresent) {
+        auto issue = makeIssue(Severity::Warning, codes::DockerBypass,
+                               QStringLiteral("Docker is present on the target: published container "
+                                              "ports are DNATed in the FORWARD path and are not "
+                                              "governed by host INPUT rules"));
+        issue.policyId = policy.id;
+        issue.hint = QStringLiteral("Model published ports explicitly, or place the service behind "
+                                    "the reverse proxy.");
+        report.add(std::move(issue));
+    }
+
+    // SSH protection analysis. This is advisory: Wulfwall refuses to deploy an
+    // SSH restriction without an armed rollback, so a warning here is a prompt to
+    // review, not a silent policy change.
+    for (const int port : options.managementPorts) {
+        const auto ruleCoversPort = [&index, port](const domain::Rule &rule) {
+            if (isAnyRef(rule.services))
+                return true;
+            for (const core::Uuid &serviceRef : rule.services) {
+                const auto services = index.servicesOf(serviceRef);
+                if (!services)
+                    continue;
+                const bool hit = std::any_of(services->cbegin(), services->cend(),
+                                             [port](const domain::ServiceSpec &spec) {
+                                                 return spec.isPortless()
+                                                     || (spec.firstPort <= port
+                                                         && spec.lastPort >= port);
+                                             });
+                if (hit)
+                    return true;
+            }
+            return false;
+        };
+
+        // Ordering matters: a rule that terminates all traffic *before* the
+        // management allow makes that allow unreachable, which is the lockout.
+        bool managementAllowed = false;
+        bool terminatedFirst = false;
+        for (const domain::Rule *rule : activeRules) {
+            if (rule->action == domain::RuleAction::Allow) {
+                if (ruleCoversPort(*rule) && !rule->sources.isEmpty())
+                    managementAllowed = true;
+                continue;
+            }
+            if (isAnyRef(rule->sources) && isAnyRef(rule->destinations) && isAnyRef(rule->services)) {
+                if (!managementAllowed)
+                    terminatedFirst = true;
+                break;
+            }
+            if (ruleCoversPort(*rule) && isAnyRef(rule->sources) && !managementAllowed)
+                terminatedFirst = true;
+        }
+
+        if (terminatedFirst) {
+            auto issue = makeIssue(Severity::Critical, codes::SshLockout,
+                                   QStringLiteral("management port %1 is denied before any rule "
+                                                  "allows it; deploying would lock you out")
+                                       .arg(port));
+            issue.policyId = policy.id;
+            issue.hint = QStringLiteral("Move the management allow above the deny, or restrict the "
+                                        "deny's sources. Wulfwall also arms a rollback timer.");
+            report.add(std::move(issue));
+        } else if (!managementAllowed) {
+            auto issue = makeIssue(Severity::Warning, codes::SshExposure,
+                                   QStringLiteral("no enabled rule allows management port %1 from a "
+                                                  "defined source set")
+                                       .arg(port));
+            issue.policyId = policy.id;
+            issue.hint = QStringLiteral("Add an explicit allow for your trusted management sources.");
+            report.add(std::move(issue));
+        }
+    }
+    for (const int port : options.sensitivePorts) {
+        for (const domain::Rule *rule : activeRules) {
+            if (rule->action != domain::RuleAction::Allow || !isAnyRef(rule->sources))
+                continue;
+            bool exposes = isAnyRef(rule->services);
+            for (const core::Uuid &serviceRef : rule->services) {
+                if (exposes)
+                    break;
+                const auto services = index.servicesOf(serviceRef);
+                if (!services)
+                    continue;
+                exposes = std::any_of(services->cbegin(), services->cend(),
+                                      [port](const domain::ServiceSpec &spec) {
+                                          return spec.isPortless()
+                                              || (spec.firstPort <= port && spec.lastPort >= port);
+                                      });
+            }
+            if (!exposes)
+                continue;
+            auto issue = makeIssue(Severity::Warning, codes::PublicExposure,
+                                   QStringLiteral("%1 allows port %2 from any source")
+                                       .arg(ruleLabel(policy.globalRuleNumber(rule->id), *rule))
+                                       .arg(port));
+            issue.ruleId = rule->id;
+            issue.ruleNumber = policy.globalRuleNumber(rule->id);
+            issue.policyId = policy.id;
+            issue.hint = QStringLiteral("If this port is not meant to be public, restrict its sources.");
+            report.add(std::move(issue));
+        }
+    }
+
+    return report;
+}
+
+} // namespace ww::validation

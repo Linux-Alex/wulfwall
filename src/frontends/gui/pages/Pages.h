@@ -1,0 +1,199 @@
+// Wulfwall — main navigation pages.
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "application/Workspace.h"
+#include "core/Logging.h"
+#include "gui/IconProvider.h"
+#include "gui/Theme.h"
+#include "gui/UndoBridge.h"
+#include "models/ObjectLibraryModel.h"
+
+#include <QWidget>
+
+class QGraphicsScene;
+class QGraphicsView;
+class QLabel;
+class QListWidget;
+class QPlainTextEdit;
+class QTableWidget;
+class QTreeView;
+
+namespace ww::gui {
+
+/// Navigation identifiers, also used to look up icons.
+enum class PageId : int {
+    Dashboard = 0,
+    Nodes = 1,
+    AccessPolicies = 2,
+    NatPolicies = 3,
+    Objects = 4,
+    Topology = 5,
+    Interfaces = 6,
+    Routing = 7,
+    Docker = 8,
+    Vpn = 9,
+    Proxies = 10,
+    Monitoring = 11,
+    Logs = 12,
+    Revisions = 13,
+    Deployments = 14,
+    Settings = 15,
+};
+
+[[nodiscard]] QString pageTitle(PageId id);
+[[nodiscard]] QString pageSubtitle(PageId id);
+
+class DashboardPage : public QWidget {
+    Q_OBJECT
+public:
+    DashboardPage(application::Workspace &workspace, ThemeManager &theme,
+                  const IconProvider &icons, QWidget *parent = nullptr);
+    void refresh();
+
+private:
+    application::Workspace &m_workspace;
+    ThemeManager &m_theme;
+    const IconProvider &m_icons;
+    QList<QLabel *> m_metricValues;
+    QTableWidget *m_nodeTable{nullptr};
+    QListWidget *m_activity{nullptr};
+    QLabel *m_validation{nullptr};
+};
+
+class ObjectLibraryPage : public QWidget {
+    Q_OBJECT
+public:
+    ObjectLibraryPage(application::Workspace &workspace, ThemeManager &theme,
+                      const IconProvider &icons, UndoBridge &undo, QWidget *parent = nullptr);
+    void refresh();
+    [[nodiscard]] QTreeView *treeView() const { return m_tree; }
+
+private:
+    void createObject();
+    void editSelected();
+    void deleteSelected();
+    void showUsage();
+    void addToSelectedGroup();
+
+    application::Workspace &m_workspace;
+    ThemeManager &m_theme;
+    const IconProvider &m_icons;
+    UndoBridge &m_undo;
+    ObjectLibraryModel *m_model{nullptr};
+    QTreeView *m_tree{nullptr};
+    QLabel *m_details{nullptr};
+};
+
+class NodesPage : public QWidget {
+    Q_OBJECT
+public:
+    NodesPage(application::Workspace &workspace, ThemeManager &theme, const IconProvider &icons,
+              QWidget *parent = nullptr);
+    void refresh();
+
+signals:
+    void discoverRequested(const core::Uuid &nodeId);
+
+private:
+    application::Workspace &m_workspace;
+    ThemeManager &m_theme;
+    const IconProvider &m_icons;
+    QTableWidget *m_table{nullptr};
+    QLabel *m_detail{nullptr};
+};
+
+class TopologyPage : public QWidget {
+    Q_OBJECT
+public:
+    TopologyPage(application::Workspace &workspace, ThemeManager &theme,
+                 const IconProvider &icons, QWidget *parent = nullptr);
+    void refresh();
+
+private:
+    void rebuildScene();
+
+    application::Workspace &m_workspace;
+    ThemeManager &m_theme;
+    const IconProvider &m_icons;
+    QGraphicsScene *m_scene{nullptr};
+    QGraphicsView *m_view{nullptr};
+};
+
+class LogsPage : public QWidget {
+    Q_OBJECT
+public:
+    LogsPage(application::Workspace &workspace, ThemeManager &theme, const IconProvider &icons,
+             QWidget *parent = nullptr);
+    void refresh();
+
+public slots:
+    void appendLogEntry(const ww::core::LogEntry &entry);
+
+private:
+    application::Workspace &m_workspace;
+    QPlainTextEdit *m_output{nullptr};
+    QTableWidget *m_audit{nullptr};
+    bool m_follow{true};
+};
+
+class RevisionsPage : public QWidget {
+    Q_OBJECT
+public:
+    RevisionsPage(application::Workspace &workspace, ThemeManager &theme,
+                  const IconProvider &icons, QWidget *parent = nullptr);
+    void refresh();
+
+private:
+    application::Workspace &m_workspace;
+    QTableWidget *m_table{nullptr};
+    QPlainTextEdit *m_detail{nullptr};
+};
+
+class DeploymentsPage : public QWidget {
+    Q_OBJECT
+public:
+    DeploymentsPage(application::Workspace &workspace, ThemeManager &theme,
+                    const IconProvider &icons, QWidget *parent = nullptr);
+    void refresh();
+
+private:
+    application::Workspace &m_workspace;
+    QTableWidget *m_table{nullptr};
+    QPlainTextEdit *m_detail{nullptr};
+};
+
+class DiscoveryPage : public QWidget {
+    Q_OBJECT
+public:
+    DiscoveryPage(application::Workspace &workspace, ThemeManager &theme,
+                  const IconProvider &icons, PageId section, QWidget *parent = nullptr);
+    void refresh();
+
+private:
+    application::Workspace &m_workspace;
+    ThemeManager &m_theme;
+    const IconProvider &m_icons;
+    PageId m_section;
+    QTableWidget *m_table{nullptr};
+    QLabel *m_hint{nullptr};
+};
+
+class SettingsPage : public QWidget {
+    Q_OBJECT
+public:
+    SettingsPage(application::Workspace &workspace, ThemeManager &theme,
+                 const IconProvider &icons, QWidget *parent = nullptr);
+    /// Convenience overload used by MainWindow (icons before parent).
+    [[nodiscard]] static SettingsPage *create(application::Workspace &workspace,
+                                              ThemeManager &theme, const IconProvider &icons,
+                                              QWidget *parent);
+    void refresh();
+
+private:
+    application::Workspace &m_workspace;
+    ThemeManager &m_theme;
+    QLabel *m_info{nullptr};
+};
+
+} // namespace ww::gui

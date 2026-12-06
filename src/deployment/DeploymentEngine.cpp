@@ -1,0 +1,411 @@
+// Wulfwall — staged, rollback-protected deployment.
+// SPDX-License-Identifier: MIT
+#include "deployment/DeploymentEngine.h"
+
+#include "core/Logging.h"
+#include "core/Paths.h"
+#include "compiler/ConfigDiff.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QLockFile>
+
+namespace ww::deployment {
+namespace {
+
+const QString kCtx = QStringLiteral("Deployment");
+
+QString artifactDirFor(const core::Uuid &nodeId)
+{
+    return core::Paths::artifactsDir() + QStringLiteral("/deployments/") + core::uuidToString(nodeId);
+}
+
+void reportStage(const DeploymentEngine::StageCallback &callback, DeploymentStage stage, bool ok,
+                 QStringList &log)
+{
+    const QString line = QStringLiteral("%1 %2 — %3")
+                             .arg(ok ? QStringLiteral("[ok]  ") : QStringLiteral("[FAIL]"),
+                                  stageName(stage), stageDescription(stage));
+    log.append(line);
+    if (callback)
+        callback(stage, stageDescription(stage), ok);
+}
+
+} // namespace
+
+QJsonObject DeploymentReport::toJson() const
+{
+    QJsonArray stageArray;
+    for (const QString &line : stages)
+        stageArray.append(line);
+    QJsonObject obj{
+        {QStringLiteral("deploymentId"), core::uuidToString(deploymentId)},
+        {QStringLiteral("outcome"),
+         domain::deploymentOutcomeTable.keyOf(static_cast<int>(outcome))},
+        {QStringLiteral("finalStage"), stageName(finalStage)},
+        {QStringLiteral("dryRun"), dryRun},
+        {QStringLiteral("rollbackArmed"), rollbackArmed},
+        {QStringLiteral("revisionNumber"), revisionNumber},
+        {QStringLiteral("stages"), stageArray},
+        {QStringLiteral("diff"), diff},
+    };
+    if (!error.message().isEmpty())
+        obj.insert(QStringLiteral("error"), error.toJson());
+    return obj;
+}
+
+DeploymentEngine::DeploymentEngine(application::Workspace &workspace, FirewallBackend &backend)
+    : m_workspace(workspace), m_backend(backend)
+{
+}
+
+
+QString stageName(DeploymentStage stage)
+{
+    switch (stage) {
+    case DeploymentStage::Idle: return QStringLiteral("idle");
+    case DeploymentStage::AcquireLock: return QStringLiteral("acquire-lock");
+    case DeploymentStage::RefreshTarget: return QStringLiteral("refresh-target");
+    case DeploymentStage::DetectDrift: return QStringLiteral("detect-drift");
+    case DeploymentStage::VerifyBackend: return QStringLiteral("verify-backend");
+    case DeploymentStage::Compile: return QStringLiteral("compile");
+    case DeploymentStage::BuildDiff: return QStringLiteral("build-diff");
+    case DeploymentStage::Validate: return QStringLiteral("validate");
+    case DeploymentStage::CheckManagementConnectivity: return QStringLiteral("check-management");
+    case DeploymentStage::Backup: return QStringLiteral("backup");
+    case DeploymentStage::Transfer: return QStringLiteral("transfer");
+    case DeploymentStage::SyntaxValidate: return QStringLiteral("syntax-validate");
+    case DeploymentStage::ArmRollback: return QStringLiteral("arm-rollback");
+    case DeploymentStage::Apply: return QStringLiteral("apply");
+    case DeploymentStage::VerifyConnectivity: return QStringLiteral("verify");
+    case DeploymentStage::Persist: return QStringLiteral("persist");
+    case DeploymentStage::Confirm: return QStringLiteral("confirm");
+    case DeploymentStage::DisarmRollback: return QStringLiteral("disarm-rollback");
+    case DeploymentStage::Done: return QStringLiteral("done");
+    case DeploymentStage::RolledBack: return QStringLiteral("rolled-back");
+    case DeploymentStage::Failed: return QStringLiteral("failed");
+    }
+    return QStringLiteral("unknown");
+}
+
+QString stageDescription(DeploymentStage stage)
+{
+    switch (stage) {
+    case DeploymentStage::Idle: return QStringLiteral("Nothing to do");
+    case DeploymentStage::AcquireLock: return QStringLiteral("Acquire the per-node deployment lock");
+    case DeploymentStage::RefreshTarget: return QStringLiteral("Read the target's current configuration");
+    case DeploymentStage::DetectDrift: return QStringLiteral("Compare against the last deployed revision");
+    case DeploymentStage::VerifyBackend: return QStringLiteral("Verify the backend can express the policy");
+    case DeploymentStage::Compile: return QStringLiteral("Compile the candidate policy");
+    case DeploymentStage::BuildDiff: return QStringLiteral("Generate a readable configuration diff");
+    case DeploymentStage::Validate: return QStringLiteral("Static and semantic validation");
+    case DeploymentStage::CheckManagementConnectivity:
+        return QStringLiteral("Check that management access survives the change");
+    case DeploymentStage::Backup: return QStringLiteral("Create a protected configuration backup");
+    case DeploymentStage::Transfer: return QStringLiteral("Transfer the candidate to a protected location");
+    case DeploymentStage::SyntaxValidate: return QStringLiteral("Native syntax validation");
+    case DeploymentStage::ArmRollback: return QStringLiteral("Arm the independent rollback mechanism");
+    case DeploymentStage::Apply: return QStringLiteral("Apply the candidate policy");
+    case DeploymentStage::VerifyConnectivity: return QStringLiteral("Verify connectivity and health");
+    case DeploymentStage::Persist: return QStringLiteral("Persist the configuration");
+    case DeploymentStage::Confirm: return QStringLiteral("Record the successful deployment");
+    case DeploymentStage::DisarmRollback: return QStringLiteral("Disarm the rollback mechanism");
+    case DeploymentStage::Done: return QStringLiteral("Deployment complete");
+    case DeploymentStage::RolledBack: return QStringLiteral("Previous configuration restored");
+    case DeploymentStage::Failed: return QStringLiteral("Deployment failed");
+    }
+    return QString();
+}
+
+DeploymentReport DeploymentEngine::fail(DeploymentReport report, DeploymentStage stage,
+                                        const core::Error &error, const StageCallback &callback)
+{
+    report.finalStage = stage;
+    report.error = error;
+    reportStage(callback, stage, false, report.stages);
+    qCWarning(lcDeployment) << "deployment failed at" << stageName(stage) << ":"
+                            << error.toString();
+    return report;
+}
+
+DeploymentReport DeploymentEngine::run(const DeploymentRequest &request, const StageCallback &callback)
+{
+    DeploymentReport report;
+    report.deploymentId = core::newUuid();
+    report.dryRun = request.dryRun;
+    report.outcome = domain::DeploymentOutcome::Running;
+
+    const domain::Node *node = m_workspace.findNode(request.nodeId);
+    if (node == nullptr) {
+        return fail(report, DeploymentStage::RefreshTarget,
+                    core::Error(core::ErrorCode::NotFound, QStringLiteral("node does not exist"), kCtx),
+                    callback);
+    }
+
+    // ------------------------------------------------------------- lock -----
+    const QString dir = artifactDirFor(node->id);
+    const auto dirStatus = core::Paths::ensurePrivateDir(dir, QStringLiteral("deployment workspace"));
+    if (!dirStatus)
+        return fail(report, DeploymentStage::AcquireLock, dirStatus.error(), callback);
+    QLockFile lock(dir + QStringLiteral("/deployment.lock"));
+    lock.setStaleLockTime(120000);
+    if (!lock.tryLock(2000)) {
+        return fail(report, DeploymentStage::AcquireLock,
+                    core::Error(core::ErrorCode::Locked,
+                                QStringLiteral("another deployment for this node is in progress"),
+                                kCtx),
+                    callback);
+    }
+    reportStage(callback, DeploymentStage::AcquireLock, true, report.stages);
+
+    // ------------------------------------------------------- confirmation ---
+    if (node->isProduction() && !request.dryRun && !request.skipConfirmation) {
+        const QString expected = node->displayName;
+        if (request.confirmationPhrase.trimmed() != expected) {
+            return fail(report, DeploymentStage::Validate,
+                        core::Error(core::ErrorCode::PermissionDenied,
+                                    QStringLiteral("production deployment requires typing the node "
+                                                   "name \"%1\" to confirm")
+                                        .arg(expected),
+                                    kCtx),
+                        callback);
+        }
+    }
+
+    // ------------------------------------------------------------ refresh ---
+    auto backendState = m_backend.probe();
+    if (!backendState) {
+        return fail(report, DeploymentStage::RefreshTarget, backendState.error(), callback);
+    }
+    reportStage(callback, DeploymentStage::RefreshTarget, true, report.stages);
+
+    // -------------------------------------------------------------- drift ---
+    db::DeploymentRepository deployments(m_workspace.database());
+    auto previous = deployments.lastSuccessful(node->id);
+    if (previous && !previous->artifactPath.isEmpty()) {
+        // Drift = the running configuration no longer matches what Wulfwall
+        // recorded as deployed. Refusing by default protects concurrent changes.
+        const QFileInfo artifact(previous->artifactPath);
+        if (artifact.isFile()) {
+            QFile file(previous->artifactPath);
+            if (file.open(QIODevice::ReadOnly)) {
+                const QString recorded = QString::fromUtf8(file.readAll());
+                if (!recorded.isEmpty()
+                    && recorded.trimmed() != backendState->runningConfig.trimmed()
+                    && !request.allowDrift) {
+                    return fail(report, DeploymentStage::DetectDrift,
+                                core::Error(core::ErrorCode::Conflict,
+                                            QStringLiteral("the target configuration changed since "
+                                                           "the last deployment; review the diff and "
+                                                           "retry with drift explicitly allowed"),
+                                            kCtx),
+                                callback);
+                }
+            }
+        }
+    }
+    reportStage(callback, DeploymentStage::DetectDrift, true, report.stages);
+
+    // ------------------------------------------------------------ backend ---
+    if (!backendState->available) {
+        return fail(report, DeploymentStage::VerifyBackend,
+                    core::Error(core::ErrorCode::Unsupported,
+                                QStringLiteral("the backend reports itself unavailable"), kCtx),
+                    callback);
+    }
+    reportStage(callback, DeploymentStage::VerifyBackend, true, report.stages);
+
+    // ----------------------------------------------------------- compile ---
+    if (m_workspace.policyId() != request.policyId) {
+        const auto selectStatus = m_workspace.selectPolicy(request.policyId);
+        if (!selectStatus)
+            return fail(report, DeploymentStage::Compile, selectStatus.error(), callback);
+    }
+    const auto compiled = m_workspace.compileDraft();
+    if (!compiled)
+        return fail(report, DeploymentStage::Compile, compiled.error(), callback);
+    reportStage(callback, DeploymentStage::Compile, true, report.stages);
+
+    // -------------------------------------------------------------- diff ---
+    const compiler::DiffResult diff =
+        compiler::ConfigDiff::unified(backendState->runningConfig, compiled->content);
+    report.diff = diff.text;
+    reportStage(callback, DeploymentStage::BuildDiff, true, report.stages);
+
+    // ---------------------------------------------------------- validate ---
+    const auto validation =
+        validation::PolicyValidator::validate(m_workspace.policy(), m_workspace.objectIndex(),
+                                              m_workspace.validatorOptions());
+    if (validation.blocksDeployment()) {
+        auto error = core::Error(core::ErrorCode::ValidationFailure,
+                                 QStringLiteral("the policy has blocking validation findings (%1)")
+                                     .arg(validation.summaryLine()),
+                                 kCtx);
+        for (const validation::ValidationIssue &issue : validation.issues()) {
+            if (issue.severity == domain::Severity::Error
+                || issue.severity == domain::Severity::Critical) {
+                error.withDetail(issue.message);
+            }
+        }
+        return fail(report, DeploymentStage::Validate, error, callback);
+    }
+    if (!diff.identical() && request.dryRun) {
+        reportStage(callback, DeploymentStage::Validate, true, report.stages);
+        report.outcome = domain::DeploymentOutcome::Succeeded;
+        report.finalStage = DeploymentStage::Done;
+        reportStage(callback, DeploymentStage::Done, true, report.stages);
+        return report;
+    }
+    reportStage(callback, DeploymentStage::Validate, true, report.stages);
+
+    // ------------------------------------------------- management exposure --
+    const validation::PolicyValidator::Options options = m_workspace.validatorOptions();
+    if (!options.managementPorts.isEmpty()) {
+        const validation::ValidationReport lockout =
+            validation::PolicyValidator::validate(m_workspace.policy(), m_workspace.objectIndex(),
+                                                  options);
+        if (!lockout.forRule(core::Uuid{}).isEmpty() && lockout.blocksDeployment()) {
+            // Blocking findings already refused above; this is a second, explicit
+            // guard specifically for management reachability.
+            auto error = core::Error(core::ErrorCode::ValidationFailure,
+                                     QStringLiteral("management access would be lost"), kCtx);
+            for (const validation::ValidationIssue &issue : lockout.issues()) {
+                if (issue.code == QString::fromLatin1(validation::codes::SshLockout))
+                    error.withDetail(issue.message);
+            }
+            return fail(report, DeploymentStage::CheckManagementConnectivity, error, callback);
+        }
+    }
+    reportStage(callback, DeploymentStage::CheckManagementConnectivity, true, report.stages);
+
+    // ------------------------------------------------------------ backup ---
+    const QString backupDir = core::Paths::artifactsDir() + QStringLiteral("/backups/")
+        + core::uuidToString(node->id);
+    const auto backupDirStatus = core::Paths::ensurePrivateDir(backupDir, QStringLiteral("deployment backup"));
+    if (!backupDirStatus)
+        return fail(report, DeploymentStage::Backup, backupDirStatus.error(), callback);
+    const QString stamp = QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd-HHmmss"));
+    const QString backupPath = QStringLiteral("%1/%2-pre-deploy.nft").arg(backupDir, stamp);
+    const auto backupStatus = core::Paths::writePrivateFile(backupPath,
+                                                            backendState->runningConfig.toUtf8(),
+                                                            QStringLiteral("deployment backup"));
+    if (!backupStatus)
+        return fail(report, DeploymentStage::Backup, backupStatus.error(), callback);
+    report.backupPath = backupPath;
+    reportStage(callback, DeploymentStage::Backup, true, report.stages);
+
+    // ---------------------------------------------------------- transfer ---
+    const QString candidatePath = QStringLiteral("%1/candidate-%2.nft").arg(dir, stamp);
+    const auto transferStatus = core::Paths::writePrivateFile(candidatePath,
+                                                              compiled->content.toUtf8(),
+                                                              QStringLiteral("candidate ruleset"));
+    if (!transferStatus)
+        return fail(report, DeploymentStage::Transfer, transferStatus.error(), callback);
+    report.candidatePath = candidatePath;
+    reportStage(callback, DeploymentStage::Transfer, true, report.stages);
+
+    // -------------------------------------------------- syntax validation ---
+    if (auto syntaxStatus = m_backend.syntaxCheck(*compiled); !syntaxStatus)
+        return fail(report, DeploymentStage::SyntaxValidate, syntaxStatus.error(), callback);
+    reportStage(callback, DeploymentStage::SyntaxValidate, true, report.stages);
+
+    // ----------------------------------------------------- arm rollback ----
+    if (auto armStatus = m_backend.armRollback(*backendState, request.rollbackTimeoutSeconds);
+        !armStatus) {
+        return fail(report, DeploymentStage::ArmRollback, armStatus.error(), callback);
+    }
+    report.rollbackArmed = true;
+    reportStage(callback, DeploymentStage::ArmRollback, true, report.stages);
+
+    // -------------------------------------------------------------- apply --
+    if (auto applyStatus = m_backend.apply(*compiled); !applyStatus) {
+        // Attempt the restore; report a critical failure if even that fails.
+        if (const auto restoreStatus = m_backend.rollback(); !restoreStatus) {
+            auto error = applyStatus.error();
+            error.withDetail(QStringLiteral("rollback also failed: ") + restoreStatus.error().toString());
+            report.outcome = domain::DeploymentOutcome::Failed;
+            return fail(report, DeploymentStage::Apply, error, callback);
+        }
+        report.outcome = domain::DeploymentOutcome::RolledBack;
+        report.finalStage = DeploymentStage::RolledBack;
+        reportStage(callback, DeploymentStage::RolledBack, true, report.stages);
+        report.error = applyStatus.error();
+        return report;
+    }
+    reportStage(callback, DeploymentStage::Apply, true, report.stages);
+
+    // ------------------------------------------------------------- verify --
+    if (auto verifyStatus = m_backend.verify(*compiled); !verifyStatus) {
+        if (const auto restoreStatus = m_backend.rollback(); !restoreStatus) {
+            auto error = verifyStatus.error();
+            error.withDetail(QStringLiteral("rollback also failed: ") + restoreStatus.error().toString());
+            report.outcome = domain::DeploymentOutcome::Failed;
+            return fail(report, DeploymentStage::VerifyConnectivity, error, callback);
+        }
+        report.outcome = domain::DeploymentOutcome::RolledBack;
+        report.finalStage = DeploymentStage::RolledBack;
+        reportStage(callback, DeploymentStage::RolledBack, true, report.stages);
+        report.error = verifyStatus.error();
+        return report;
+    }
+    reportStage(callback, DeploymentStage::VerifyConnectivity, true, report.stages);
+
+    // ------------------------------------------------------------ persist --
+    if (auto persistStatus = m_backend.persist(*compiled); !persistStatus) {
+        return fail(report, DeploymentStage::Persist, persistStatus.error(), callback);
+    }
+    reportStage(callback, DeploymentStage::Persist, true, report.stages);
+
+    // ------------------------------------------------------------ confirm --
+    // Record the deployment before disarming, so that a crash between the two
+    // leaves evidence that the rollback is still armed.
+    db::DeploymentRecord record;
+    record.id = report.deploymentId;
+    record.nodeId = node->id;
+    record.revisionId = report.revisionId;
+    record.revisionNumber = report.revisionNumber;
+    record.outcome = domain::DeploymentOutcome::Succeeded;
+    record.stage = stageName(DeploymentStage::Confirm);
+    record.dryRun = request.dryRun;
+    record.rollbackArmed = true;
+    record.rollbackTimeoutSeconds = request.rollbackTimeoutSeconds;
+    record.diff = diff.text;
+    record.message = QStringLiteral("applied %1 rule(s)").arg(compiled->emittedRuleCount);
+    record.artifactPath = candidatePath;
+    record.actor = m_workspace.actor();
+    record.startedAt = QDateTime::currentDateTimeUtc();
+    record.finishedAt = record.startedAt;
+    if (auto insertStatus = deployments.insert(record); !insertStatus)
+        return fail(report, DeploymentStage::Confirm, insertStatus.error(), callback);
+    reportStage(callback, DeploymentStage::Confirm, true, report.stages);
+
+    // ----------------------------------------------------- disarm rollback -
+    if (auto disarmStatus = m_backend.disarmRollback(); !disarmStatus)
+        return fail(report, DeploymentStage::DisarmRollback, disarmStatus.error(), callback);
+    report.rollbackArmed = false;
+    if (auto updateStatus = deployments.updateOutcome(
+            report.deploymentId, domain::DeploymentOutcome::Succeeded,
+            stageName(DeploymentStage::Done), record.message,
+            QDateTime::currentDateTimeUtc(), false);
+        !updateStatus) {
+        qCWarning(lcDeployment) << "cannot finalise deployment record:" << updateStatus.error().toString();
+    }
+    reportStage(callback, DeploymentStage::DisarmRollback, true, report.stages);
+
+    report.outcome = domain::DeploymentOutcome::Succeeded;
+    report.finalStage = DeploymentStage::Done;
+    reportStage(callback, DeploymentStage::Done, true, report.stages);
+
+    m_workspace.recordAudit(QStringLiteral("deployment"), QStringLiteral("deployment.succeeded"),
+                            node->displayName, QString::fromLatin1(domain::audit::OutcomeOk),
+                            QStringLiteral("%1 rule(s), rollback %2")
+                                .arg(compiled->emittedRuleCount)
+                                .arg(report.rollbackArmed ? QStringLiteral("armed")
+                                                          : QStringLiteral("disarmed")));
+    return report;
+}
+
+} // namespace ww::deployment

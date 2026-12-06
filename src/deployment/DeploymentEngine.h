@@ -1,0 +1,93 @@
+// Wulfwall — staged, rollback-protected deployment.
+//
+// The engine implements the safety workflow as an explicit state machine. Every
+// stage is reported, every failure is classified, and any failure after the
+// rollback is armed triggers an automatic restore.
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "application/Workspace.h"
+#include "core/Error.h"
+#include "database/DeploymentRepository.h"
+#include "deployment/FirewallBackend.h"
+
+#include <functional>
+
+namespace ww::deployment {
+
+enum class DeploymentStage : int {
+    Idle = 0,
+    AcquireLock,
+    RefreshTarget,
+    DetectDrift,
+    VerifyBackend,
+    Compile,
+    BuildDiff,
+    Validate,
+    CheckManagementConnectivity,
+    Backup,
+    Transfer,
+    SyntaxValidate,
+    ArmRollback,
+    Apply,
+    VerifyConnectivity,
+    Persist,
+    Confirm,
+    DisarmRollback,
+    Done,
+    RolledBack,
+    Failed,
+};
+
+[[nodiscard]] QString stageName(DeploymentStage stage);
+[[nodiscard]] QString stageDescription(DeploymentStage stage);
+
+struct DeploymentRequest {
+    core::Uuid nodeId;
+    core::Uuid policyId;
+    bool dryRun{false};
+    bool allowDrift{false};
+    int rollbackTimeoutSeconds{120};
+    QString confirmationPhrase;
+    bool skipConfirmation{false};
+};
+
+struct DeploymentReport {
+    core::Uuid deploymentId;
+    domain::DeploymentOutcome outcome{domain::DeploymentOutcome::Pending};
+    DeploymentStage finalStage{DeploymentStage::Idle};
+    QStringList stages;
+    QString diff;
+    QString candidatePath;
+    QString backupPath;
+    bool rollbackArmed{false};
+    bool dryRun{false};
+    core::Uuid revisionId;
+    int revisionNumber{0};
+    core::Error error;
+
+    [[nodiscard]] bool succeeded() const
+    {
+        return outcome == domain::DeploymentOutcome::Succeeded;
+    }
+    [[nodiscard]] QJsonObject toJson() const;
+};
+
+class DeploymentEngine {
+public:
+    using StageCallback = std::function<void(DeploymentStage, const QString &, bool)>;
+
+    DeploymentEngine(application::Workspace &workspace, FirewallBackend &backend);
+
+    [[nodiscard]] DeploymentReport run(const DeploymentRequest &request,
+                                       const StageCallback &callback = {});
+
+private:
+    [[nodiscard]] DeploymentReport fail(DeploymentReport report, DeploymentStage stage,
+                                        const core::Error &error, const StageCallback &callback);
+
+    application::Workspace &m_workspace;
+    FirewallBackend &m_backend;
+};
+
+} // namespace ww::deployment

@@ -1,0 +1,888 @@
+// Wulfwall — command line frontend.
+// SPDX-License-Identifier: MIT
+#include "CliRunner.h"
+
+#include "application/SeedData.h"
+#include "application/Workspace.h"
+#include "compiler/ConfigDiff.h"
+#include "core/Logging.h"
+#include "core/Paths.h"
+#include "database/AuditRepository.h"
+#include "database/DeploymentRepository.h"
+#include "database/DiscoveryRepository.h"
+#include "discovery/LocalDiscovery.h"
+#include "deployment/DeploymentEngine.h"
+#include "deployment/MockNftablesBackend.h"
+
+#include <QCommandLineParser>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QProcess>
+#include <QStandardPaths>
+#include <QTextStream>
+
+#include <algorithm>
+
+namespace ww::cli {
+namespace {
+
+QTextStream &out()
+{
+    static QTextStream stream(stdout);
+    return stream;
+}
+
+QTextStream &err()
+{
+    static QTextStream stream(stderr);
+    return stream;
+}
+
+QString describeNodeRow(const domain::Node &node)
+{
+    return QStringLiteral("%1  %2  %3  %4")
+        .arg(node.displayName.leftJustified(22),
+             domain::nodeEnvironmentTable.labelOf(static_cast<int>(node.environment))
+                 .leftJustified(12),
+             domain::connectionStateTable.labelOf(static_cast<int>(node.connection)).leftJustified(12),
+             node.connectionSummary());
+}
+
+} // namespace
+
+CliRunner::CliRunner() = default;
+
+CliRunner::~CliRunner() = default;
+
+void CliRunner::printLine(const QString &line) const
+{
+    if (m_settings.quiet)
+        return;
+    out() << line << '\n';
+    out().flush();
+}
+
+void CliRunner::printJson(const QJsonObject &object) const
+{
+    const QByteArray json = QJsonDocument(object).toJson(QJsonDocument::Indented);
+    out() << QString::fromUtf8(json);
+    out().flush();
+}
+
+void CliRunner::printError(const core::Error &error) const
+{
+    if (m_settings.json) {
+        QJsonObject wrapper{{QStringLiteral("ok"), false},
+                            {QStringLiteral("error"), error.toJson()}};
+        printJson(wrapper);
+        return;
+    }
+    err() << "error: " << error.toString() << '\n';
+    for (const QString &detail : error.details())
+        err() << "  - " << detail << '\n';
+    err().flush();
+}
+
+int CliRunner::failure(const core::Error &error) const
+{
+    printError(error);
+    switch (error.code()) {
+    case core::ErrorCode::NotFound: return static_cast<int>(ExitCode::NotFound);
+    case core::ErrorCode::ValidationFailure:
+    case core::ErrorCode::InvalidArgument: return static_cast<int>(ExitCode::ValidationFailed);
+    case core::ErrorCode::Conflict:
+    case core::ErrorCode::Locked:
+    case core::ErrorCode::AlreadyExists: return static_cast<int>(ExitCode::Conflict);
+    case core::ErrorCode::PermissionDenied:
+    case core::ErrorCode::HostKeyFailure: return static_cast<int>(ExitCode::Refused);
+    default: return static_cast<int>(ExitCode::Failure);
+    }
+}
+
+core::Status CliRunner::openWorkspace()
+{
+    application::Workspace::Options options;
+    options.databasePath = m_settings.databasePath;
+    options.actor = m_settings.actor;
+    options.seedDemoData = !m_settings.noSeed;
+    auto workspace = application::Workspace::open(options);
+    if (!workspace)
+        return std::unexpected(workspace.error());
+    m_workspace = std::move(*workspace);
+    if (m_settings.verbose) {
+        QObject::connect(m_workspace.get(), &application::Workspace::auditRecorded,
+                         m_workspace.get(), [](const domain::AuditEvent &event) {
+                             err() << "audit: " << event.category << '/' << event.action << ' '
+                                   << event.target << '\n';
+                             err().flush();
+                         });
+    }
+    return core::okStatus();
+}
+
+void CliRunner::closeWorkspace()
+{
+    m_workspace.reset();
+}
+
+int CliRunner::run()
+{
+    QCommandLineParser parser;
+    parser.setApplicationDescription(
+        QStringLiteral("Wulfwall — Unified Network Security Management\n"
+                       "Manage Linux firewall objects, policies, discovery and deployments."));
+    parser.addHelpOption();
+    parser.addVersionOption();
+
+    const QCommandLineOption dbOption(
+        QStringLiteral("db"),
+        QStringLiteral("Configuration database to use (default: %1).")
+            .arg(core::Paths::defaultDatabasePath()),
+        QStringLiteral("path"));
+    const QCommandLineOption jsonOption(QStringLiteral("json"),
+                                        QStringLiteral("Emit machine readable JSON."));
+    const QCommandLineOption verboseOption(QStringLiteral("verbose"),
+                                           QStringLiteral("Verbose diagnostics on stderr."));
+    const QCommandLineOption quietOption(QStringLiteral("quiet"),
+                                         QStringLiteral("Suppress informational output."));
+    const QCommandLineOption dryRunOption(QStringLiteral("dry-run"),
+                                          QStringLiteral("Plan only; change nothing."));
+    const QCommandLineOption yesOption(QStringLiteral("yes"),
+                                       QStringLiteral("Confirm dangerous operations non-interactively."));
+    const QCommandLineOption noSeedOption(
+        QStringLiteral("no-seed"), QStringLiteral("Do not create the demonstration environment."));
+    const QCommandLineOption nodeOption(QStringLiteral("node"),
+                                        QStringLiteral("Target node name or UUID."),
+                                        QStringLiteral("name"));
+    const QCommandLineOption actorOption(QStringLiteral("actor"),
+                                         QStringLiteral("Identity recorded in the audit trail."),
+                                         QStringLiteral("name"));
+
+    parser.addOptions({dbOption, jsonOption, verboseOption, quietOption, dryRunOption, yesOption,
+                       noSeedOption, nodeOption, actorOption});
+    parser.addPositionalArgument(QStringLiteral("command"),
+                                 QStringLiteral("Command to run (see --help)."));
+
+    // Unknown options after the command belong to the command itself, so only the
+    // leading global options are parsed here.
+    parser.parse(QCoreApplication::arguments());
+
+    m_settings.databasePath = parser.value(dbOption);
+    if (m_settings.databasePath.isEmpty())
+        m_settings.databasePath = core::Paths::defaultDatabasePath();
+    m_settings.json = parser.isSet(jsonOption);
+    m_settings.verbose = parser.isSet(verboseOption);
+    m_settings.quiet = parser.isSet(quietOption);
+    m_settings.dryRun = parser.isSet(dryRunOption);
+    m_settings.yes = parser.isSet(yesOption);
+    m_settings.noSeed = parser.isSet(noSeedOption);
+    m_settings.actor = parser.value(actorOption);
+
+    QStringList positional = parser.positionalArguments();
+    if (positional.isEmpty()) {
+        out() << parser.helpText();
+        out().flush();
+        return static_cast<int>(ExitCode::Usage);
+    }
+    // The --node value is also needed by several commands.
+    if (parser.isSet(nodeOption))
+        positional.append(QStringLiteral("--node=") + parser.value(nodeOption));
+
+    const QString command = positional.takeFirst();
+    const auto openStatus = openWorkspace();
+    if (!openStatus) {
+        return failure(openStatus.error());
+    }
+    const int result = [&]() -> int {
+        if (command == QStringLiteral("status"))
+            return handleStatus();
+        if (command == QStringLiteral("nodes"))
+            return handleNodes(positional);
+        if (command == QStringLiteral("objects"))
+            return handleObjects(positional);
+        if (command == QStringLiteral("groups"))
+            return handleGroups(positional);
+        if (command == QStringLiteral("policy"))
+            return handlePolicy(positional);
+        if (command == QStringLiteral("discover"))
+            return handleDiscover(positional);
+        if (command == QStringLiteral("deploy"))
+            return handleDeploy(positional);
+        if (command == QStringLiteral("logs"))
+            return handleLogs(positional);
+        if (command == QStringLiteral("export"))
+            return handleExport(positional);
+        if (command == QStringLiteral("import"))
+            return handleImport(positional);
+        if (command == QStringLiteral("database"))
+            return handleDatabase(positional);
+        if (command == QStringLiteral("gui"))
+            return handleGui();
+        if (command == QStringLiteral("tui")) {
+            printError(core::Error(core::ErrorCode::Unsupported,
+                                   QStringLiteral("the terminal frontend is not built in this "
+                                                  "configuration; rebuild with "
+                                                  "-DWULFWALL_BUILD_TUI=ON and FTXUI installed"),
+                                   QStringLiteral("tui")));
+            return static_cast<int>(ExitCode::Refused);
+        }
+        printError(core::Error(core::ErrorCode::InvalidArgument,
+                              QStringLiteral("unknown command \"%1\"").arg(command),
+                              QStringLiteral("cli")));
+        return static_cast<int>(ExitCode::Usage);
+    }();
+    closeWorkspace();
+    return result;
+}
+
+
+namespace {
+
+QString argumentValue(const QStringList &args, const QString &name)
+{
+    const QString prefix = name + QLatin1Char('=');
+    for (const QString &argument : args) {
+        if (argument.startsWith(prefix))
+            return argument.mid(prefix.size());
+    }
+    return {};
+}
+
+} // namespace
+
+int CliRunner::handleStatus()
+{
+    application::Workspace &workspace = *m_workspace;
+    const int auditCount = workspace.audit().count().value_or(-1);
+    if (m_settings.json) {
+        QJsonArray nodeArray;
+        for (const domain::Node &node : workspace.nodeList()) {
+            nodeArray.append(QJsonObject{
+                {QStringLiteral("name"), node.displayName},
+                {QStringLiteral("environment"),
+                 domain::nodeEnvironmentTable.keyOf(static_cast<int>(node.environment))},
+                {QStringLiteral("connection"),
+                 domain::connectionStateTable.keyOf(static_cast<int>(node.connection))},
+                {QStringLiteral("isLocal"), node.isLocal},
+            });
+        }
+        printJson(QJsonObject{
+            {QStringLiteral("ok"), true},
+            {QStringLiteral("database"), workspace.databasePath()},
+            {QStringLiteral("objects"), static_cast<int>(workspace.objectList().size())},
+            {QStringLiteral("nodes"), nodeArray},
+            {QStringLiteral("policies"), static_cast<int>(workspace.policySummaries().size())},
+            {QStringLiteral("auditEvents"), auditCount},
+            {QStringLiteral("selectedPolicy"), workspace.policy().name},
+            {QStringLiteral("validation"), workspace.validation().summaryLine()},
+        });
+        return static_cast<int>(ExitCode::Success);
+    }
+    printLine(QStringLiteral("Wulfwall %1").arg(QStringLiteral(WULFWALL_VERSION)));
+    printLine(QStringLiteral("Database ........ %1").arg(workspace.databasePath()));
+    printLine(QStringLiteral("Objects ......... %1").arg(workspace.objectList().size()));
+    printLine(QStringLiteral("Nodes ........... %1").arg(workspace.nodeList().size()));
+    printLine(QStringLiteral("Policies ........ %1").arg(workspace.policySummaries().size()));
+    printLine(QStringLiteral("Audit events .... %1").arg(auditCount));
+    printLine(QStringLiteral("Active policy ... %1").arg(workspace.policy().name));
+    printLine(QStringLiteral("Validation ...... %1").arg(workspace.validation().summaryLine()));
+    return static_cast<int>(ExitCode::Success);
+}
+
+int CliRunner::handleNodes(const QStringList &args)
+{
+    const QString action = args.isEmpty() ? QStringLiteral("list") : args.first();
+    application::Workspace &workspace = *m_workspace;
+
+    if (action == QStringLiteral("list")) {
+        if (m_settings.json) {
+            QJsonArray array;
+            for (const domain::Node &node : workspace.nodeList())
+                array.append(node.toJson());
+            printJson(QJsonObject{{QStringLiteral("ok"), true}, {QStringLiteral("nodes"), array}});
+            return static_cast<int>(ExitCode::Success);
+        }
+        printLine(QStringLiteral("%1  %2  %3  %4")
+                      .arg(QStringLiteral("NAME").leftJustified(22),
+                           QStringLiteral("ENVIRONMENT").leftJustified(12),
+                           QStringLiteral("CONNECTION").leftJustified(12), QStringLiteral("TARGET")));
+        for (const domain::Node &node : workspace.nodeList())
+            printLine(describeNodeRow(node));
+        return static_cast<int>(ExitCode::Success);
+    }
+
+    if (action == QStringLiteral("inspect")) {
+        const QString name = argumentValue(args, QStringLiteral("--node"));
+        if (name.isEmpty()) {
+            printError(core::Error(core::ErrorCode::InvalidArgument,
+                                   QStringLiteral("nodes inspect requires --node <name>")));
+            return static_cast<int>(ExitCode::Usage);
+        }
+        for (const domain::Node &node : workspace.nodeList()) {
+            if (node.displayName.compare(name, Qt::CaseInsensitive) != 0
+                && core::uuidToString(node.id) != name) {
+                continue;
+            }
+            if (m_settings.json) {
+                printJson(node.toJson());
+                return static_cast<int>(ExitCode::Success);
+            }
+            printLine(QStringLiteral("Node ............. %1").arg(node.displayName));
+            printLine(QStringLiteral("Hostname ......... %1").arg(node.hostname));
+            printLine(QStringLiteral("Target ........... %1").arg(node.connectionSummary()));
+            printLine(QStringLiteral("Environment ...... %1")
+                          .arg(domain::nodeEnvironmentTable.labelOf(
+                              static_cast<int>(node.environment))));
+            printLine(QStringLiteral("Backend .......... %1")
+                          .arg(domain::firewallBackendTable.labelOf(static_cast<int>(node.backend))));
+            printLine(QStringLiteral("Kernel ........... %1").arg(node.kernelVersion));
+            printLine(QStringLiteral("Last discovery ... %1")
+                          .arg(node.lastDiscoveryAt.isValid()
+                                   ? node.lastDiscoveryAt.toString(Qt::ISODate)
+                                   : QStringLiteral("never")));
+            printLine(QStringLiteral("Last deployment .. %1")
+                          .arg(node.lastDeploymentAt.isValid()
+                                   ? node.lastDeploymentAt.toString(Qt::ISODate)
+                                   : QStringLiteral("never")));
+            printLine(QStringLiteral("Capabilities ..... nftables=%1 iptables-nft=%2 docker=%3 "
+                                     "wireguard=%4")
+                          .arg(node.capabilities.nftables ? QStringLiteral("yes")
+                                                          : QStringLiteral("no"),
+                               node.capabilities.iptablesNft ? QStringLiteral("yes")
+                                                             : QStringLiteral("no"),
+                               node.capabilities.docker ? QStringLiteral("yes")
+                                                        : QStringLiteral("no"),
+                               node.capabilities.wireguard ? QStringLiteral("yes")
+                                                           : QStringLiteral("no")));
+            return static_cast<int>(ExitCode::Success);
+        }
+        return failure(core::Error(core::ErrorCode::NotFound,
+                                   QStringLiteral("no node named \"%1\"").arg(name)));
+    }
+
+    if (action == QStringLiteral("add")) {
+        const QString name = argumentValue(args, QStringLiteral("--name"));
+        const QString address = argumentValue(args, QStringLiteral("--address"));
+        const QString user = argumentValue(args, QStringLiteral("--user"));
+        const QString environment = argumentValue(args, QStringLiteral("--environment"));
+        if (name.isEmpty()) {
+            printError(core::Error(core::ErrorCode::InvalidArgument,
+                                   QStringLiteral("nodes add requires --name=<display name>")));
+            return static_cast<int>(ExitCode::Usage);
+        }
+        domain::Node node;
+        node.id = core::newUuid();
+        node.displayName = name;
+        node.address = address;
+        node.sshUser = user.isEmpty() ? QStringLiteral("root") : user;
+        node.environment = static_cast<domain::NodeEnvironment>(
+            domain::nodeEnvironmentTable.valueOf(environment,
+                                                 static_cast<int>(domain::NodeEnvironment::Development)));
+        node.createdAt = QDateTime::currentDateTimeUtc();
+        node.modifiedAt = node.createdAt;
+        if (m_settings.dryRun) {
+            printLine(QStringLiteral("would add node %1 (%2)").arg(name, node.connectionSummary()));
+            return static_cast<int>(ExitCode::Success);
+        }
+        const auto status = workspace.nodes().insert(node);
+        if (!status)
+            return failure(status.error());
+        m_workspace->recordAudit(QStringLiteral("node"), QStringLiteral("node.create"), name,
+                                 QString::fromLatin1(domain::audit::OutcomeOk));
+        printLine(QStringLiteral("added node %1 (%2)").arg(name, node.connectionSummary()));
+        return static_cast<int>(ExitCode::Success);
+    }
+
+    printError(core::Error(core::ErrorCode::InvalidArgument,
+                           QStringLiteral("unknown nodes action \"%1\"").arg(action)));
+    return static_cast<int>(ExitCode::Usage);
+}
+
+int CliRunner::handleObjects(const QStringList &args)
+{
+    Q_UNUSED(args);
+    application::Workspace &workspace = *m_workspace;
+    if (m_settings.json) {
+        QJsonArray array;
+        for (const domain::NetworkObject &object : workspace.objectList())
+            array.append(object.toJson());
+        printJson(QJsonObject{{QStringLiteral("ok"), true}, {QStringLiteral("objects"), array}});
+        return static_cast<int>(ExitCode::Success);
+    }
+    printLine(QStringLiteral("%1  %2  %3")
+                  .arg(QStringLiteral("TYPE").leftJustified(18),
+                       QStringLiteral("NAME").leftJustified(34), QStringLiteral("VALUE")));
+    for (const domain::NetworkObject &object : workspace.objectList()) {
+        printLine(QStringLiteral("%1  %2  %3")
+                      .arg(domain::objectTypeLabel(object.type).leftJustified(18),
+                           object.name.leftJustified(34), object.displayValue()));
+    }
+    return static_cast<int>(ExitCode::Success);
+}
+
+int CliRunner::handleGroups(const QStringList &args)
+{
+    Q_UNUSED(args);
+    application::Workspace &workspace = *m_workspace;
+    for (const domain::NetworkObject &object : workspace.objectList()) {
+        if (!object.isGroup())
+            continue;
+        printLine(QStringLiteral("%1 [%2] %3 member(s)")
+                      .arg(object.name,
+                           domain::objectTypeLabel(object.type),
+                           QString::number(object.members.size())));
+        for (const core::Uuid &memberId : object.members)
+            printLine(QStringLiteral("    - %1").arg(workspace.objectName(memberId)));
+    }
+    return static_cast<int>(ExitCode::Success);
+}
+
+int CliRunner::handlePolicy(const QStringList &args)
+{
+    const QString action = args.isEmpty() ? QStringLiteral("list") : args.first();
+    application::Workspace &workspace = *m_workspace;
+
+    if (action == QStringLiteral("list")) {
+        if (m_settings.json) {
+            QJsonArray array;
+            for (const db::PolicySummary &summary : workspace.policySummaries()) {
+                array.append(QJsonObject{
+                    {QStringLiteral("id"), core::uuidToString(summary.id)},
+                    {QStringLiteral("name"), summary.name},
+                    {QStringLiteral("kind"),
+                     domain::policyKindTable.keyOf(static_cast<int>(summary.kind))},
+                    {QStringLiteral("node"), summary.nodeName},
+                    {QStringLiteral("state"),
+                     domain::revisionStateTable.keyOf(static_cast<int>(summary.state))},
+                    {QStringLiteral("rules"), summary.ruleCount},
+                });
+            }
+            printJson(QJsonObject{{QStringLiteral("ok"), true}, {QStringLiteral("policies"), array}});
+            return static_cast<int>(ExitCode::Success);
+        }
+        printLine(QStringLiteral("%1  %2  %3  %4")
+                      .arg(QStringLiteral("NAME").leftJustified(30),
+                           QStringLiteral("NODE").leftJustified(18),
+                           QStringLiteral("RULES").leftJustified(6), QStringLiteral("STATE")));
+        for (const db::PolicySummary &summary : workspace.policySummaries()) {
+            printLine(QStringLiteral("%1  %2  %3  %4")
+                          .arg(summary.name.leftJustified(30),
+                               (summary.nodeName.isEmpty() ? QStringLiteral("-") : summary.nodeName)
+                                   .leftJustified(18),
+                               QString::number(summary.ruleCount).leftJustified(6),
+                               domain::revisionStateTable.labelOf(
+                                   static_cast<int>(summary.state))));
+        }
+        return static_cast<int>(ExitCode::Success);
+    }
+
+    const QString policyName = argumentValue(args, QStringLiteral("--policy"));
+    if (!policyName.isEmpty()) {
+        QString target;
+        for (const db::PolicySummary &summary : workspace.policySummaries()) {
+            if (summary.name.compare(policyName, Qt::CaseInsensitive) == 0
+                || core::uuidToString(summary.id) == policyName) {
+                target = core::uuidToString(summary.id);
+            }
+        }
+        if (target.isEmpty())
+            return failure(core::Error(core::ErrorCode::NotFound,
+                                       QStringLiteral("no policy named \"%1\"").arg(policyName)));
+        if (const auto status = workspace.selectPolicy(core::uuidFromStringOrNil(target)); !status)
+            return failure(status.error());
+    }
+
+    if (action == QStringLiteral("validate")) {
+        const auto report = validation::PolicyValidator::validate(
+            workspace.policy(), workspace.objectIndex(), workspace.validatorOptions());
+        if (m_settings.json) {
+            QJsonObject json = report.toJson();
+            json.insert(QStringLiteral("ok"), !report.blocksDeployment());
+            printJson(json);
+        } else {
+            printLine(QStringLiteral("Policy: %1").arg(workspace.policy().name));
+            printLine(report.summaryLine());
+            for (const validation::ValidationIssue &issue : report.issues()) {
+                printLine(QStringLiteral("  [%1] %2")
+                              .arg(domain::severityTable.labelOf(
+                                       static_cast<int>(issue.severity))
+                                       .leftJustified(8),
+                                   issue.message));
+            }
+        }
+        return report.blocksDeployment() ? static_cast<int>(ExitCode::ValidationFailed)
+                                         : static_cast<int>(ExitCode::Success);
+    }
+
+    if (action == QStringLiteral("diff")) {
+        const auto compiled = workspace.compileDraft();
+        if (!compiled)
+            return failure(compiled.error());
+        // Compare against the last successfully deployed artifact, so the diff
+        // shows what would actually change on the target.
+        QString previousConfig;
+        const auto lastDeployment = db::DeploymentRepository(workspace.database())
+                                        .lastSuccessful(workspace.policy().nodeId);
+        if (lastDeployment && !lastDeployment->artifactPath.isEmpty()) {
+            QFile artifact(lastDeployment->artifactPath);
+            if (artifact.open(QIODevice::ReadOnly))
+                previousConfig = QString::fromUtf8(artifact.readAll());
+        }
+        const auto diff = compiler::ConfigDiff::unified(previousConfig, compiled->content);
+        if (m_settings.json) {
+            printJson(QJsonObject{{QStringLiteral("ok"), true},
+                                  {QStringLiteral("diff"), diff.text},
+                                  {QStringLiteral("added"), diff.addedLines},
+                                  {QStringLiteral("removed"), diff.removedLines}});
+            return static_cast<int>(ExitCode::Success);
+        }
+        printLine(QStringLiteral("Candidate for policy \"%1\": %2 rule(s), %3")
+                      .arg(workspace.policy().name,
+                           QString::number(compiled->emittedRuleCount), diff.summary()));
+        if (!diff.text.isEmpty()) {
+            printLine(diff.text);
+        } else if (previousConfig.isEmpty()) {
+            printLine(QStringLiteral("-- candidate ruleset (nothing deployed yet) --"));
+            printLine(compiled->content);
+        }
+        return static_cast<int>(ExitCode::Success);
+    }
+
+    printError(core::Error(core::ErrorCode::InvalidArgument,
+                           QStringLiteral("unknown policy action \"%1\"").arg(action)));
+    return static_cast<int>(ExitCode::Usage);
+}
+
+int CliRunner::handleDiscover(const QStringList &args)
+{
+    const QString nodeName = argumentValue(args, QStringLiteral("--node"));
+    application::Workspace &workspace = *m_workspace;
+
+    core::Uuid nodeId;
+    for (const domain::Node &node : workspace.nodeList()) {
+        if (nodeName.isEmpty() || node.displayName.compare(nodeName, Qt::CaseInsensitive) == 0
+            || core::uuidToString(node.id) == nodeName) {
+            nodeId = node.id;
+            break;
+        }
+    }
+    if (nodeId.isNull()) {
+        return failure(core::Error(core::ErrorCode::NotFound,
+                                   QStringLiteral("no matching node for \"%1\"").arg(nodeName)));
+    }
+    const domain::Node *node = workspace.findNode(nodeId);
+    if (node != nullptr && !node->isLocal) {
+        return failure(core::Error(
+            core::ErrorCode::Unsupported,
+            QStringLiteral("remote discovery requires the SSH transport, which is not enabled yet; "
+                           "only the local system can be discovered in this build"),
+            node->displayName));
+    }
+
+    discovery::LocalDiscovery collector(nodeId);
+    const domain::DiscoverySnapshot snapshot = collector.collect();
+
+    if (m_settings.json) {
+        printJson(snapshot.toJson());
+    } else {
+        printLine(QStringLiteral("Discovery of %1 at %2")
+                      .arg(snapshot.hostname, snapshot.capturedAt.toString(Qt::ISODate)));
+        printLine(QStringLiteral("Distribution ..... %1 %2").arg(snapshot.distribution,
+                                                                 snapshot.osVersion));
+        printLine(QStringLiteral("Kernel ........... %1 (%2)").arg(snapshot.kernel,
+                                                                   snapshot.architecture));
+        printLine(QStringLiteral("Interfaces ....... %1").arg(snapshot.interfaces.size()));
+        for (const domain::DiscoveredInterface &iface : snapshot.interfaces) {
+            QStringList addresses;
+            for (const domain::DiscoveredAddress &address : iface.addresses)
+                addresses.append(QStringLiteral("%1/%2").arg(address.address,
+                                                             QString::number(address.prefixLength)));
+            printLine(QStringLiteral("  %1 %2 %3")
+                          .arg(iface.name.leftJustified(16), iface.kind.leftJustified(12),
+                               addresses.join(QStringLiteral(", "))));
+        }
+        printLine(QStringLiteral("Routes ........... %1").arg(snapshot.routes.size()));
+        printLine(QStringLiteral("Containers ....... %1").arg(snapshot.containers.size()));
+        printLine(QStringLiteral("VPN interfaces ... %1").arg(snapshot.vpnInterfaces.size()));
+        printLine(QStringLiteral("Listening ........ %1").arg(snapshot.sockets.size()));
+        printLine(QStringLiteral("Proxies .......... %1").arg(snapshot.proxies.size()));
+        printLine(QStringLiteral("Firewall backend . %1")
+                      .arg(domain::firewallBackendTable.labelOf(
+                          static_cast<int>(snapshot.firewall.backend))));
+        for (const QString &warning : snapshot.warnings)
+            printLine(QStringLiteral("warning: %1").arg(warning));
+    }
+
+    if (m_settings.dryRun) {
+        printLine(QStringLiteral("dry run: nothing was stored"));
+        return static_cast<int>(ExitCode::Success);
+    }
+
+    db::Transaction transaction(workspace.database());
+    if (!transaction.startedSuccessfully())
+        return failure(transaction.startError());
+    if (auto status = workspace.discovery().saveRun(snapshot, true, QString()); !status)
+        return failure(status.error());
+    if (auto status = workspace.discovery().replaceInterfaces(nodeId, snapshot.interfaces); !status)
+        return failure(status.error());
+    if (auto status = workspace.discovery().replaceContainers(nodeId, snapshot.containers); !status)
+        return failure(status.error());
+
+    domain::Node updated = *workspace.findNode(nodeId);
+    updated.hostname = snapshot.hostname;
+    updated.distribution = snapshot.distribution;
+    updated.osVersion = snapshot.osVersion;
+    updated.kernelVersion = snapshot.kernel;
+    updated.architecture = snapshot.architecture;
+    updated.backend = snapshot.firewall.backend;
+    updated.capabilities.nftables = !snapshot.firewall.nftRulesetJson.isEmpty();
+    updated.capabilities.iptablesNft = !snapshot.firewall.iptablesSave.isEmpty();
+    updated.capabilities.iptablesLegacy = !snapshot.firewall.iptablesLegacySave.isEmpty();
+    updated.capabilities.ufw = !snapshot.firewall.ufwStatus.isEmpty();
+    updated.capabilities.docker = !snapshot.containers.isEmpty();
+    updated.capabilities.wireguard = !snapshot.vpnInterfaces.isEmpty();
+    updated.capabilities.nginx = std::any_of(snapshot.proxies.cbegin(), snapshot.proxies.cend(),
+                                            [](const domain::DiscoveredProxy &proxy) {
+                                                return proxy.software == QStringLiteral("nginx");
+                                            });
+    updated.capabilities.apache = std::any_of(snapshot.proxies.cbegin(), snapshot.proxies.cend(),
+                                             [](const domain::DiscoveredProxy &proxy) {
+                                                 return proxy.software == QStringLiteral("apache2");
+                                             });
+    updated.capabilities.caddy = std::any_of(snapshot.proxies.cbegin(), snapshot.proxies.cend(),
+                                            [](const domain::DiscoveredProxy &proxy) {
+                                                return proxy.software == QStringLiteral("caddy");
+                                            });
+    updated.capabilities.ipv6Configured = snapshot.ipv6Enabled;
+    updated.capabilities.ipForwarding = snapshot.ipForwarding;
+    updated.capabilities.notes = snapshot.warnings;
+    updated.lastDiscoveryAt = snapshot.capturedAt;
+    updated.connection = domain::ConnectionState::Reachable;
+    if (auto status = workspace.nodes().updateDiscoveryResult(updated); !status)
+        return failure(status.error());
+    if (auto status = transaction.commit(); !status)
+        return failure(status.error());
+
+    workspace.recordAudit(QStringLiteral("discovery"), QStringLiteral("discovery.run"),
+                          updated.displayName, QString::fromLatin1(domain::audit::OutcomeOk),
+                          QStringLiteral("%1 interface(s), %2 container(s)")
+                              .arg(snapshot.interfaces.size())
+                              .arg(snapshot.containers.size()));
+    printLine(QStringLiteral("discovery stored for %1").arg(updated.displayName));
+    return static_cast<int>(ExitCode::Success);
+}
+
+int CliRunner::handleDeploy(const QStringList &args)
+{
+    const QString nodeName = argumentValue(args, QStringLiteral("--node"));
+    const QString rollbackText = argumentValue(args, QStringLiteral("--rollback"));
+    int rollbackSeconds = 120;
+    if (!rollbackText.isEmpty()) {
+        bool ok = false;
+        const int parsed = rollbackText.toInt(&ok);
+        if (!ok || parsed < 30 || parsed > 3600) {
+            return failure(core::Error(core::ErrorCode::InvalidArgument,
+                                       QStringLiteral("--rollback must be between 30 and 3600 seconds")));
+        }
+        rollbackSeconds = parsed;
+    }
+
+    application::Workspace &workspace = *m_workspace;
+    core::Uuid nodeId;
+    for (const domain::Node &node : workspace.nodeList()) {
+        if (node.displayName.compare(nodeName, Qt::CaseInsensitive) == 0
+            || core::uuidToString(node.id) == nodeName) {
+            nodeId = node.id;
+            break;
+        }
+    }
+    if (nodeId.isNull())
+        return failure(core::Error(core::ErrorCode::NotFound,
+                                   QStringLiteral("no node matching \"%1\"").arg(nodeName)));
+
+    // This build only ships the simulated backend, so a real deployment cannot
+    // happen by accident. The engine, stages, backups and rollback are real.
+    const QString workDir = core::Paths::artifactsDir() + QStringLiteral("/deployments/")
+        + core::uuidToString(nodeId);
+    deployment::MockNftablesBackend backend(workDir);
+    deployment::DeploymentEngine engine(workspace, backend);
+
+    deployment::DeploymentRequest request;
+    request.nodeId = nodeId;
+    request.policyId = workspace.policyId();
+    request.dryRun = m_settings.dryRun;
+    request.rollbackTimeoutSeconds = rollbackSeconds;
+    request.skipConfirmation = m_settings.yes;
+
+    const domain::Node *node = workspace.findNode(nodeId);
+    if (node != nullptr && node->isProduction() && !m_settings.dryRun && !m_settings.yes) {
+        err() << "target \"" << node->displayName
+              << "\" is classified as production. Re-run with --yes to confirm, or use --dry-run "
+                 "to preview.\n";
+        err().flush();
+        return static_cast<int>(ExitCode::Refused);
+    }
+
+    const auto report = engine.run(request, [this](deployment::DeploymentStage stage,
+                                                  const QString &description, bool ok) {
+        if (m_settings.verbose)
+            printLine(QStringLiteral("  %1 stage %2 — %3")
+                          .arg(ok ? QStringLiteral("ok") : QStringLiteral("fail"),
+                               deployment::stageName(stage), description));
+    });
+
+    if (m_settings.json) {
+        printJson(report.toJson());
+    } else {
+        printLine(report.stages.join(QLatin1Char('\n')));
+        if (!report.diff.isEmpty())
+            printLine(QStringLiteral("\n-- diff --\n") + report.diff);
+        printLine(QStringLiteral("\noutcome: %1 (stage %2)")
+                      .arg(domain::deploymentOutcomeTable.labelOf(
+                               static_cast<int>(report.outcome)),
+                           deployment::stageName(report.finalStage)));
+    }
+    if (report.outcome == domain::DeploymentOutcome::Succeeded)
+        return static_cast<int>(ExitCode::Success);
+    if (report.outcome == domain::DeploymentOutcome::RolledBack) {
+        printError(core::Error(core::ErrorCode::DeploymentFailure,
+                               QStringLiteral("deployment failed and the previous configuration was "
+                                              "restored"),
+                               QStringLiteral("deploy")));
+        return static_cast<int>(ExitCode::Failure);
+    }
+    return failure(report.error);
+}
+
+int CliRunner::handleLogs(const QStringList &args)
+{
+    Q_UNUSED(args);
+    db::AuditQuery filter;
+    filter.limit = 200;
+    const auto events = m_workspace->audit().query(filter);
+    if (!events)
+        return failure(events.error());
+    if (m_settings.json) {
+        QJsonArray array;
+        for (const domain::AuditEvent &event : *events)
+            array.append(event.toJson());
+        printJson(QJsonObject{{QStringLiteral("ok"), true}, {QStringLiteral("events"), array}});
+        return static_cast<int>(ExitCode::Success);
+    }
+    for (const domain::AuditEvent &event : *events) {
+        printLine(QStringLiteral("%1 %2 %3.%4 %5 (%6)")
+                      .arg(event.timestamp.toString(Qt::ISODate), event.outcome,
+                           event.category, event.action, event.target, event.actor));
+    }
+    return static_cast<int>(ExitCode::Success);
+}
+
+int CliRunner::handleExport(const QStringList &args)
+{
+    const QString format = argumentValue(args, QStringLiteral("--format"));
+    application::Workspace &workspace = *m_workspace;
+    QJsonArray objects;
+    for (const domain::NetworkObject &object : workspace.objectList())
+        objects.append(object.toJson());
+    QJsonArray policies;
+    for (const db::PolicySummary &summary : workspace.policySummaries()) {
+        const auto policy = workspace.policies().load(summary.id);
+        if (policy)
+            policies.append(policy->toJson());
+    }
+    QJsonArray nodes;
+    for (const domain::Node &node : workspace.nodeList())
+        nodes.append(node.toJson());
+
+    const QJsonObject root{
+        {QStringLiteral("format"), QStringLiteral("wulfwall-configuration")},
+        {QStringLiteral("version"), 1},
+        {QStringLiteral("exportedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+        {QStringLiteral("objects"), objects},
+        {QStringLiteral("policies"), policies},
+        {QStringLiteral("nodes"), nodes},
+    };
+    Q_UNUSED(format);
+    out() << QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    out().flush();
+    return static_cast<int>(ExitCode::Success);
+}
+
+int CliRunner::handleImport(const QStringList &args)
+{
+    const QString path = args.isEmpty() ? QString() : args.first();
+    if (path.isEmpty())
+        return failure(core::Error(core::ErrorCode::InvalidArgument,
+                                   QStringLiteral("import requires a file path")));
+    const auto verified = core::Paths::verifyPrivateFile(path, QStringLiteral("import"));
+    if (!verified)
+        return failure(verified.error());
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return failure(core::Error(core::ErrorCode::IoFailure, file.errorString(), path));
+
+    return failure(core::Error(
+        core::ErrorCode::Unsupported,
+        QStringLiteral("configuration import is validated but not enabled in this build; the "
+                       "importer is scheduled for the next milestone"),
+        path));
+}
+
+int CliRunner::handleDatabase(const QStringList &args)
+{
+    const QString action = args.isEmpty() ? QStringLiteral("backup") : args.first();
+    if (action == QStringLiteral("backup")) {
+        const QString target = core::Paths::artifactsDir() + QStringLiteral("/database-")
+            + QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyyMMdd-HHmmss"))
+            + QStringLiteral(".wwdb");
+        if (m_settings.dryRun) {
+            printLine(QStringLiteral("would back up to %1").arg(target));
+            return static_cast<int>(ExitCode::Success);
+        }
+        if (const auto status = m_workspace->database().backupTo(target); !status)
+            return failure(status.error());
+        printLine(QStringLiteral("database backed up to %1").arg(target));
+        return static_cast<int>(ExitCode::Success);
+    }
+    if (action == QStringLiteral("check")) {
+        if (const auto status = m_workspace->database().integrityCheck(); !status)
+            return failure(status.error());
+        printLine(QStringLiteral("integrity check: ok (schema version %1)")
+                      .arg(m_workspace->database().schemaVersion()));
+        return static_cast<int>(ExitCode::Success);
+    }
+    if (action == QStringLiteral("reset-demo")) {
+        if (m_settings.dryRun) {
+            printLine(QStringLiteral("would remove the demonstration environment"));
+            return static_cast<int>(ExitCode::Success);
+        }
+        if (const auto status = application::seed::removeDemoData(*m_workspace); !status)
+            return failure(status.error());
+        printLine(QStringLiteral("demonstration environment removed"));
+        return static_cast<int>(ExitCode::Success);
+    }
+    return failure(core::Error(core::ErrorCode::InvalidArgument,
+                               QStringLiteral("unknown database action \"%1\"").arg(action)));
+}
+
+int CliRunner::handleGui()
+{
+    const QString executable = QStandardPaths::findExecutable(QStringLiteral("wulfwall-gui"));
+    if (executable.isEmpty()) {
+        return failure(core::Error(core::ErrorCode::NotFound,
+                                   QStringLiteral("wulfwall-gui was not found in PATH; build with "
+                                                  "-DWULFWALL_BUILD_GUI=ON")));
+    }
+    QStringList arguments;
+    arguments << QStringLiteral("--db") << m_settings.databasePath;
+    if (!QProcess::startDetached(executable, arguments)) {
+        return failure(core::Error(core::ErrorCode::TransportFailure,
+                                   QStringLiteral("cannot start the graphical frontend")));
+    }
+    printLine(QStringLiteral("started wulfwall-gui"));
+    return static_cast<int>(ExitCode::Success);
+}
+
+} // namespace ww::cli

@@ -1,0 +1,86 @@
+// Wulfwall — Forcepoint-style policy editor.
+//
+// A single table view that supports chip rendering, multi-select, inline editing,
+// drag and drop of objects into columns, drag reordering of rules, duplication
+// (Ctrl+D or Ctrl+drag), copy/paste, section collapsing and keyboard operation.
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "application/Workspace.h"
+#include "delegates/ObjectChipsDelegate.h"
+#include "gui/IconProvider.h"
+#include "gui/Theme.h"
+#include "gui/UndoBridge.h"
+#include "models/PolicyTableModel.h"
+
+#include <QTableView>
+#include <QWidget>
+
+class QLabel;
+class QLineEdit;
+class QVBoxLayout;
+class QToolBar;
+
+namespace ww::gui {
+
+/// Table view with a drop indicator line and keyboard shortcuts.
+class PolicyTableView : public QTableView {
+    Q_OBJECT
+
+public:
+    explicit PolicyTableView(QWidget *parent = nullptr);
+    [[nodiscard]] int dropIndicatorRow() const { return m_dropRow; }
+
+protected:
+    void dragMoveEvent(QDragMoveEvent *event) override;
+    void dragLeaveEvent(QDragLeaveEvent *event) override;
+    void dropEvent(QDropEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
+    void keyPressEvent(QKeyEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
+
+private:
+    int m_dropRow{-1};
+};
+
+class PolicyEditorPage : public QWidget {
+    Q_OBJECT
+
+public:
+    PolicyEditorPage(application::Workspace &workspace, ThemeManager &theme,
+                     const IconProvider &icons, UndoBridge &undo, QWidget *parent = nullptr);
+
+    void refresh();
+    void focusFilter();
+    [[nodiscard]] QList<int> selectedRows() const;
+    [[nodiscard]] PolicyTableModel *model() const { return m_model; }
+    [[nodiscard]] QTableView *view() const { return m_view; }
+
+signals:
+    void statusMessage(const QString &text);
+
+private:
+    void buildUi();
+    void buildToolBar(QToolBar *toolBar);
+    void updateSectionSpans();
+    void updateActions();
+    void showRuleProperties(int row);
+    void showContextMenu(const QPoint &position);
+    void insertRuleAtSelection(bool above);
+    void applyObjectDropFromLibrary();
+    void exportPreview();
+
+    application::Workspace &m_workspace;
+    ThemeManager &m_theme;
+    const IconProvider &m_icons;
+    UndoBridge &m_undo;
+
+    PolicyTableModel *m_model{nullptr};
+    PolicyTableView *m_view{nullptr};
+    QLineEdit *m_filter{nullptr};
+    QLabel *m_summary{nullptr};
+    QLabel *m_emptyHint{nullptr};
+    QToolBar *m_toolBar{nullptr};
+};
+
+} // namespace ww::gui

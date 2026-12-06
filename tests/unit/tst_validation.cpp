@@ -1,0 +1,218 @@
+// Wulfwall — policy validation findings.
+// SPDX-License-Identifier: MIT
+#include "TestSupport.h"
+
+#include "validation/PolicyValidator.h"
+
+#include <QTest>
+
+using namespace ww;
+
+class TestValidation : public QObject {
+    Q_OBJECT
+
+private slots:
+    void seededPolicyHasNoErrors();
+    void emptyGroupIsReported();
+    void duplicateRuleIsReported();
+    void shadowedRuleIsReported();
+    void addressFamilyMismatchIsReported();
+    void sshLockoutIsCritical();
+    void dockerPresenceWarns();
+    void reportJsonIsWellFormed();
+};
+
+void TestValidation::seededPolicyHasNoErrors()
+{
+    ww::test::TempWorkspace fixture(true);
+    QVERIFY(fixture.isValid());
+    const auto report = validation::PolicyValidator::validate(
+        fixture.workspace()->policy(), fixture.workspace()->objectIndex(),
+        fixture.workspace()->validatorOptions());
+    QCOMPARE(report.errorCount(), 0);
+    // The demo environment deliberately contains an unresolved dynamic group, so
+    // warnings are expected - but nothing that blocks deployment except that.
+    QVERIFY(report.warningCount() > 0);
+}
+
+void TestValidation::emptyGroupIsReported()
+{
+    ww::test::TempWorkspace fixture(true);
+    const auto objectsReport =
+        validation::PolicyValidator::validateObjects(fixture.workspace()->objectIndex());
+    bool emptyGroupFound = false;
+    for (const validation::ValidationIssue &issue : objectsReport.issues()) {
+        if (issue.code == QString::fromLatin1(validation::codes::EmptyGroup)
+            || issue.code == QString::fromLatin1(validation::codes::UnresolvedDynamic)) {
+            emptyGroupFound = true;
+        }
+    }
+    QVERIFY(emptyGroupFound);
+}
+
+void TestValidation::duplicateRuleIsReported()
+{
+    ww::test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+    const domain::Policy policy = workspace->policy();
+    const domain::PolicySection &section = policy.sections.first();
+    const domain::Rule original = section.rules.first();
+
+    domain::Rule duplicate = original;
+    duplicate.id = core::newUuid();
+    db::Transaction transaction(workspace->database());
+    QVERIFY(workspace->policies().insertRule(section.id, duplicate, 2).has_value());
+    QVERIFY(transaction.commit().has_value());
+    QVERIFY(workspace->reloadPolicy().has_value());
+
+    const auto report = validation::PolicyValidator::validate(
+        workspace->policy(), workspace->objectIndex(), workspace->validatorOptions());
+    bool found = false;
+    for (const validation::ValidationIssue &issue : report.issues()) {
+        if (issue.code == QString::fromLatin1(validation::codes::DuplicateRule))
+            found = true;
+    }
+    QVERIFY(found);
+}
+
+void TestValidation::shadowedRuleIsReported()
+{
+    ww::test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+    const domain::Policy policy = workspace->policy();
+    const domain::PolicySection &section = policy.sections.first();
+
+    // A deny-all placed first shadows every later rule.
+    domain::Rule denyAll;
+    denyAll.id = core::newUuid();
+    denyAll.name = QStringLiteral("Blanket deny");
+    denyAll.action = domain::RuleAction::Deny;
+    denyAll.sources = {domain::anyObjectId()};
+    denyAll.destinations = {domain::anyObjectId()};
+    denyAll.services = {domain::anyObjectId()};
+
+    db::Transaction transaction(workspace->database());
+    QVERIFY(workspace->policies().insertRule(section.id, denyAll, 1).has_value());
+    QVERIFY(transaction.commit().has_value());
+    QVERIFY(workspace->reloadPolicy().has_value());
+
+    const auto report = validation::PolicyValidator::validate(
+        workspace->policy(), workspace->objectIndex(), workspace->validatorOptions());
+    bool shadowed = false;
+    bool unreachable = false;
+    for (const validation::ValidationIssue &issue : report.issues()) {
+        if (issue.code == QString::fromLatin1(validation::codes::ShadowedRule))
+            shadowed = true;
+        if (issue.code == QString::fromLatin1(validation::codes::UnreachableRule))
+            unreachable = true;
+    }
+    QVERIFY(shadowed || unreachable);
+}
+
+void TestValidation::addressFamilyMismatchIsReported()
+{
+    ww::test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+
+    domain::NetworkObject v6Host;
+    v6Host.id = core::newUuid();
+    v6Host.type = domain::ObjectType::Ipv6Host;
+    v6Host.name = QStringLiteral("IPv6 only host");
+    v6Host.value = QStringLiteral("2001:db8::99");
+    {
+        db::Transaction transaction(workspace->database());
+        QVERIFY(workspace->objects().insert(v6Host).has_value());
+        QVERIFY(transaction.commit().has_value());
+    }
+    QVERIFY(workspace->reloadAll().has_value());
+
+    const domain::Policy policy = workspace->policy();
+    domain::Rule mixed;
+    mixed.id = core::newUuid();
+    mixed.name = QStringLiteral("Impossible rule");
+    mixed.action = domain::RuleAction::Allow;
+    mixed.sources = {v6Host.id};                     // IPv6 source
+    mixed.destinations = {domain::anyObjectId()};
+    mixed.services = {domain::anyObjectId()};
+
+    // Destination restricted to an IPv4 subnet creates a rule that can never fire.
+    for (const domain::NetworkObject &object : workspace->objectList()) {
+        if (object.name == QStringLiteral("DMZ web tier")) {
+            mixed.destinations = {object.id};
+            break;
+        }
+    }
+    db::Transaction transaction(workspace->database());
+    QVERIFY(workspace->policies().insertRule(policy.sections.first().id, mixed, 1).has_value());
+    QVERIFY(transaction.commit().has_value());
+    QVERIFY(workspace->reloadPolicy().has_value());
+
+    const auto report = validation::PolicyValidator::validate(
+        workspace->policy(), workspace->objectIndex(), workspace->validatorOptions());
+    bool found = false;
+    for (const validation::ValidationIssue &issue : report.issues()) {
+        if (issue.code == QString::fromLatin1(validation::codes::AddressFamilyMismatch))
+            found = true;
+    }
+    QVERIFY(found);
+}
+
+void TestValidation::sshLockoutIsCritical()
+{
+    ww::test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+    const domain::Policy policy = workspace->policy();
+
+    domain::Rule denyAll;
+    denyAll.id = core::newUuid();
+    denyAll.name = QStringLiteral("Deny everything first");
+    denyAll.action = domain::RuleAction::Deny;
+    denyAll.sources = {domain::anyObjectId()};
+    denyAll.destinations = {domain::anyObjectId()};
+    denyAll.services = {domain::anyObjectId()};
+
+    db::Transaction transaction(workspace->database());
+    QVERIFY(workspace->policies().insertRule(policy.sections.first().id, denyAll, 1).has_value());
+    QVERIFY(transaction.commit().has_value());
+    QVERIFY(workspace->reloadPolicy().has_value());
+
+    const auto report = validation::PolicyValidator::validate(
+        workspace->policy(), workspace->objectIndex(), workspace->validatorOptions());
+    bool critical = false;
+    for (const validation::ValidationIssue &issue : report.issues()) {
+        if (issue.code == QString::fromLatin1(validation::codes::SshLockout))
+            critical = issue.severity == domain::Severity::Critical;
+    }
+    QVERIFY(critical);
+    QVERIFY(report.blocksDeployment());
+}
+
+void TestValidation::dockerPresenceWarns()
+{
+    ww::test::TempWorkspace fixture(true);
+    validation::PolicyValidator::Options options = fixture.workspace()->validatorOptions();
+    options.dockerPresent = true;
+    const auto report = validation::PolicyValidator::validate(
+        fixture.workspace()->policy(), fixture.workspace()->objectIndex(), options);
+    bool found = false;
+    for (const validation::ValidationIssue &issue : report.issues()) {
+        if (issue.code == QString::fromLatin1(validation::codes::DockerBypass))
+            found = true;
+    }
+    QVERIFY(found);
+}
+
+void TestValidation::reportJsonIsWellFormed()
+{
+    ww::test::TempWorkspace fixture(true);
+    const auto report = validation::PolicyValidator::validate(
+        fixture.workspace()->policy(), fixture.workspace()->objectIndex(),
+        fixture.workspace()->validatorOptions());
+    const QJsonObject json = report.toJson();
+    QVERIFY(json.contains(QStringLiteral("issues")));
+    QVERIFY(json.value(QStringLiteral("errors")).toInt() >= 0);
+    QVERIFY(json.value(QStringLiteral("blocksDeployment")).isBool());
+}
+
+QTEST_MAIN(TestValidation)
+#include "tst_validation.moc"

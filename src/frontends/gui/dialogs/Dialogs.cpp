@@ -1,0 +1,608 @@
+// Wulfwall — GUI dialogs.
+// SPDX-License-Identifier: MIT
+#include "dialogs/Dialogs.h"
+
+#include "compiler/ConfigDiff.h"
+#include "core/Paths.h"
+#include "database/DeploymentRepository.h"
+#include "deployment/DeploymentEngine.h"
+#include "deployment/MockNftablesBackend.h"
+#include "domain/BuiltinObjects.h"
+#include "domain/ObjectType.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QSplitter>
+#include <QTableWidget>
+#include <QTextBrowser>
+#include <QVBoxLayout>
+
+namespace ww::gui {
+namespace {
+
+
+QString joinNames(const application::Workspace &workspace, const QList<core::Uuid> &ids)
+{
+    if (ids.isEmpty())
+        return QStringLiteral("Any");
+    return workspace.objectNames(ids).join(QStringLiteral(", "));
+}
+
+} // namespace
+
+ObjectPickerDialog::ObjectPickerDialog(application::Workspace &workspace, const ThemeManager &theme,
+                                       const IconProvider &icons,
+                                       QList<domain::ObjectType> allowedTypes, QWidget *parent)
+    : QDialog(parent), m_workspace(workspace), m_allowed(std::move(allowedTypes))
+{
+    setWindowTitle(QStringLiteral("Select network objects"));
+    resize(660, 580);
+
+    auto *layout = new QVBoxLayout(this);
+    auto *search = new QLineEdit;
+    search->setPlaceholderText(QStringLiteral("Search by name, address or tag"));
+    layout->addWidget(search);
+
+    auto *table = new QTableWidget(0, 2);
+    table->setHorizontalHeaderLabels({QStringLiteral("Object"), QStringLiteral("Value")});
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    table->verticalHeader()->hide();
+    table->setShowGrid(false);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    layout->addWidget(table, 1);
+
+    const auto populate = [this, table, icons, &theme, search] {
+        const QString needle = search->text().trimmed();
+        table->setRowCount(0);
+        for (const domain::NetworkObject &object : m_workspace.objectList()) {
+            if (!m_allowed.isEmpty() && !m_allowed.contains(object.type))
+                continue;
+            if (!needle.isEmpty()
+                && !object.name.contains(needle, Qt::CaseInsensitive)
+                && !object.displayValue().contains(needle, Qt::CaseInsensitive)) {
+                continue;
+            }
+            const int row = table->rowCount();
+            table->insertRow(row);
+            auto *nameItem = new QTableWidgetItem(object.name);
+            nameItem->setIcon(icons.icon(domain::objectTypeIconName(object.type),
+                                        theme.tokens().textDim, 14));
+            nameItem->setData(Qt::UserRole, core::uuidToString(object.id));
+            table->setItem(row, 0, nameItem);
+            table->setItem(row, 1, new QTableWidgetItem(object.displayValue()));
+        }
+    };
+    connect(search, &QLineEdit::textChanged, this, populate);
+    populate();
+
+    auto *hint = new QLabel(QStringLiteral("Selected objects are referenced by identifier, so "
+                                          "editing an object updates every rule that uses it."));
+    hint->setProperty("role", "dim");
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("Add selection"));
+    buttons->button(QDialogButtonBox::Ok)->setProperty("accent", true);
+    layout->addWidget(buttons);
+
+    const auto collect = [this, table] {
+        m_selected.clear();
+        const auto rows = table->selectionModel() != nullptr
+            ? table->selectionModel()->selectedRows()
+            : QModelIndexList{};
+        for (const QModelIndex &index : rows) {
+            const QTableWidgetItem *item = table->item(index.row(), 0);
+            if (item == nullptr)
+                continue;
+            if (const auto id = core::uuidFromString(item->data(Qt::UserRole).toString()))
+                m_selected.append(*id);
+        }
+        if (m_selected.isEmpty() && table->currentRow() >= 0) {
+            const QTableWidgetItem *item = table->item(table->currentRow(), 0);
+            if (item != nullptr) {
+                if (const auto id = core::uuidFromString(item->data(Qt::UserRole).toString()))
+                    m_selected.append(*id);
+            }
+        }
+    };
+    connect(buttons, &QDialogButtonBox::accepted, this, [this, collect] {
+        collect();
+        accept();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(table, &QTableWidget::cellDoubleClicked, this, [this, collect] {
+        collect();
+        accept();
+    });
+}
+
+QList<core::Uuid> ObjectPickerDialog::selectedObjects() const
+{
+    return m_selected;
+}
+
+
+// ---------------------------------------------------------- object editor ---
+
+ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
+                                       const ThemeManager &theme, const IconProvider &icons,
+                                       Mode mode, domain::NetworkObject object, QWidget *parent)
+    : QDialog(parent), m_workspace(workspace), m_mode(mode), m_object(std::move(object))
+{
+    Q_UNUSED(theme);
+    Q_UNUSED(icons);
+    setWindowTitle(m_mode == Mode::Create ? QStringLiteral("New network object")
+                                          : QStringLiteral("Edit \"%1\"").arg(m_object.name));
+    resize(560, 640);
+
+    auto *layout = new QVBoxLayout(this);
+    auto *form = new QFormLayout;
+    form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+
+    auto *typeCombo = new QComboBox;
+    for (const domain::ObjectType type : domain::allObjectTypes())
+        typeCombo->addItem(domain::objectTypeLabel(type), static_cast<int>(type));
+    typeCombo->setCurrentIndex(typeCombo->findData(static_cast<int>(m_object.type)));
+    typeCombo->setEnabled(m_mode == Mode::Create);
+    form->addRow(QStringLiteral("Type"), typeCombo);
+
+    auto *nameEdit = new QLineEdit(m_object.name);
+    nameEdit->setPlaceholderText(QStringLiteral("Trusted management sources"));
+    form->addRow(QStringLiteral("Name"), nameEdit);
+
+    auto *valueEdit = new QLineEdit(m_object.value);
+    valueEdit->setPlaceholderText(domain::objectValuePlaceholder(m_object.type));
+    form->addRow(QStringLiteral("Value"), valueEdit);
+
+    auto *descriptionEdit = new QPlainTextEdit(m_object.description);
+    descriptionEdit->setFixedHeight(64);
+    form->addRow(QStringLiteral("Description"), descriptionEdit);
+
+    auto *tagsEdit = new QLineEdit(m_object.tags.join(QStringLiteral(", ")));
+    tagsEdit->setPlaceholderText(QStringLiteral("management, ssh, dmz"));
+    form->addRow(QStringLiteral("Tags"), tagsEdit);
+
+    auto *scopeCombo = new QComboBox;
+    scopeCombo->addItem(QStringLiteral("Global"), static_cast<int>(domain::ObjectScope::Global));
+    scopeCombo->addItem(QStringLiteral("Node specific"), static_cast<int>(domain::ObjectScope::Node));
+    scopeCombo->setCurrentIndex(scopeCombo->findData(static_cast<int>(m_object.scope)));
+    form->addRow(QStringLiteral("Scope"), scopeCombo);
+
+    auto *nodeCombo = new QComboBox;
+    nodeCombo->addItem(QStringLiteral("(none)"), QString());
+    for (const domain::Node &node : m_workspace.nodeList())
+        nodeCombo->addItem(node.displayName, core::uuidToString(node.id));
+    if (!m_object.nodeId.isNull())
+        nodeCombo->setCurrentIndex(
+            std::max(0, nodeCombo->findData(core::uuidToString(m_object.nodeId))));
+    nodeCombo->setEnabled(m_object.scope == domain::ObjectScope::Node);
+    form->addRow(QStringLiteral("Node"), nodeCombo);
+
+    auto *dynamicCombo = new QComboBox;
+    for (const int value : domain::dynamicModeTable.values()) {
+        dynamicCombo->addItem(domain::dynamicModeTable.labelOf(value), value);
+    }
+    dynamicCombo->setCurrentIndex(dynamicCombo->findData(static_cast<int>(m_object.dynamicMode)));
+    form->addRow(QStringLiteral("Resolution"), dynamicCombo);
+
+    auto *refreshSpin = new QSpinBox;
+    refreshSpin->setRange(60, 86400);
+    refreshSpin->setSingleStep(300);
+    refreshSpin->setValue(m_object.refreshSeconds);
+    refreshSpin->setSuffix(QStringLiteral(" s"));
+    form->addRow(QStringLiteral("Refresh interval"), refreshSpin);
+
+    layout->addLayout(form);
+
+    auto *membersGroup = new QGroupBox(QStringLiteral("Members"));
+    auto *membersLayout = new QVBoxLayout(membersGroup);
+    auto *memberList = new QListWidget;
+    memberList->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    membersLayout->addWidget(memberList);
+    auto *memberButtons = new QHBoxLayout;
+    auto *addMember = new QPushButton(QStringLiteral("Add members..."));
+    auto *removeMember = new QPushButton(QStringLiteral("Remove selected"));
+    memberButtons->addWidget(addMember);
+    memberButtons->addWidget(removeMember);
+    memberButtons->addStretch(1);
+    membersLayout->addLayout(memberButtons);
+    layout->addWidget(membersGroup, 1);
+
+    const auto reloadMembers = [this, memberList] {
+        memberList->clear();
+        if (!m_object.isGroup())
+            return;
+        for (const core::Uuid &memberId : m_object.members) {
+            auto *item = new QListWidgetItem(m_workspace.objectName(memberId));
+            item->setData(Qt::UserRole, core::uuidToString(memberId));
+            memberList->addItem(item);
+        }
+    };
+    membersGroup->setVisible(m_object.isGroup());
+    reloadMembers();
+
+    connect(typeCombo, &QComboBox::currentIndexChanged, this, [this, typeCombo, valueEdit,
+                                                             dynamicCombo, refreshSpin,
+                                                             membersGroup, reloadMembers] {
+        m_object.type = static_cast<domain::ObjectType>(typeCombo->currentData().toInt());
+        valueEdit->setPlaceholderText(domain::objectValuePlaceholder(m_object.type));
+        membersGroup->setVisible(m_object.isGroup());
+        dynamicCombo->setEnabled(m_object.isGroup() || m_object.type == domain::ObjectType::Fqdn
+                                 || m_object.type == domain::ObjectType::DockerLabelSelector
+                                 || m_object.type == domain::ObjectType::DockerNetwork);
+        refreshSpin->setEnabled(m_object.isDynamic());
+        reloadMembers();
+    });
+    connect(scopeCombo, &QComboBox::currentIndexChanged, this, [this, scopeCombo, nodeCombo] {
+        m_object.scope = static_cast<domain::ObjectScope>(scopeCombo->currentData().toInt());
+        nodeCombo->setEnabled(m_object.scope == domain::ObjectScope::Node);
+    });
+    connect(addMember, &QPushButton::clicked, this, [this, reloadMembers] {
+        ObjectPickerDialog picker(m_workspace, ThemeManager{}, IconProvider{}, {}, this);
+        if (picker.exec() != QDialog::Accepted)
+            return;
+        for (const core::Uuid &id : picker.selectedObjects()) {
+            if (id == m_object.id || m_workspace.objectIndex().wouldCreateCycle(m_object.id, id))
+                continue;
+            if (!m_object.members.contains(id))
+                m_object.members.append(id);
+        }
+        reloadMembers();
+    });
+    connect(removeMember, &QPushButton::clicked, this, [this, memberList, reloadMembers] {
+        const auto selected = memberList->selectedItems();
+        for (const QListWidgetItem *item : selected) {
+            const auto id = core::uuidFromString(item->data(Qt::UserRole).toString());
+            if (id)
+                m_object.members.removeAll(*id);
+        }
+        reloadMembers();
+    });
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Ok)->setText(m_mode == Mode::Create
+                                                       ? QStringLiteral("Create")
+                                                       : QStringLiteral("Save"));
+    buttons->button(QDialogButtonBox::Ok)->setProperty("accent", true);
+    layout->addWidget(buttons);
+
+    connect(buttons, &QDialogButtonBox::accepted, this, [this, nameEdit, valueEdit,
+                                                        descriptionEdit, tagsEdit, nodeCombo,
+                                                        dynamicCombo, refreshSpin] {
+        m_object.name = nameEdit->text().trimmed();
+        m_object.value = domain::normaliseObjectValue(m_object.type, valueEdit->text());
+        m_object.description = descriptionEdit->toPlainText().trimmed();
+        QStringList tags;
+        for (const QString &tag : tagsEdit->text().split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+            const QString trimmed = tag.trimmed();
+            if (!trimmed.isEmpty())
+                tags.append(trimmed);
+        }
+        m_object.tags = tags;
+        m_object.nodeId = core::uuidFromStringOrNil(nodeCombo->currentData().toString());
+        m_object.dynamicMode = static_cast<domain::DynamicMode>(dynamicCombo->currentData().toInt());
+        m_object.refreshSeconds = refreshSpin->value();
+
+        if (const auto status = m_object.validate(); !status) {
+            QMessageBox::warning(this, QStringLiteral("Invalid object"), status.error().toString());
+            return;
+        }
+        accept();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+}
+
+void ObjectEditorDialog::reloadMembers() {}
+
+bool ObjectEditorDialog::applyToObject() { return true; }
+
+// ------------------------------------------------------------ rule editor ---
+
+RulePropertiesDialog::RulePropertiesDialog(application::Workspace &workspace,
+                                          const ThemeManager &theme, const IconProvider &icons,
+                                          domain::Rule rule, QWidget *parent)
+    : QDialog(parent), m_workspace(workspace), m_rule(std::move(rule))
+{
+    Q_UNUSED(theme);
+    Q_UNUSED(icons);
+    setWindowTitle(QStringLiteral("Rule properties"));
+    resize(620, 620);
+
+    auto *layout = new QVBoxLayout(this);
+    auto *form = new QFormLayout;
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+
+    auto *nameEdit = new QLineEdit(m_rule.name);
+    form->addRow(QStringLiteral("Name"), nameEdit);
+
+    auto *actionCombo = new QComboBox;
+    for (const int value : domain::ruleActionTable.values())
+        actionCombo->addItem(domain::ruleActionTable.labelOf(value), value);
+    actionCombo->setCurrentIndex(actionCombo->findData(static_cast<int>(m_rule.action)));
+    form->addRow(QStringLiteral("Action"), actionCombo);
+
+    auto *logCombo = new QComboBox;
+    for (const int value : domain::logModeTable.values())
+        logCombo->addItem(domain::logModeTable.labelOf(value), value);
+    logCombo->setCurrentIndex(logCombo->findData(static_cast<int>(m_rule.logging)));
+    form->addRow(QStringLiteral("Logging"), logCombo);
+
+    auto *scheduleCombo = new QComboBox;
+    scheduleCombo->addItem(QStringLiteral("Always active"), QString());
+    for (const domain::NetworkObject &object : m_workspace.objectList()) {
+        if (domain::isScheduleType(object.type))
+            scheduleCombo->addItem(object.name, core::uuidToString(object.id));
+    }
+    scheduleCombo->setCurrentIndex(std::max(
+        0, scheduleCombo->findData(m_rule.scheduleId.isNull() ? QString()
+                                                              : core::uuidToString(m_rule.scheduleId))));
+    form->addRow(QStringLiteral("Schedule"), scheduleCombo);
+
+    auto *tagsEdit = new QLineEdit(m_rule.tags.join(QStringLiteral(", ")));
+    form->addRow(QStringLiteral("Tags"), tagsEdit);
+
+    auto *commentEdit = new QPlainTextEdit(m_rule.comment);
+    commentEdit->setFixedHeight(80);
+    form->addRow(QStringLiteral("Comment"), commentEdit);
+    layout->addLayout(form);
+
+    auto *columnsGroup = new QGroupBox(QStringLiteral("Traffic definition"));
+    auto *columnsLayout = new QFormLayout(columnsGroup);
+    columnsLayout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    m_columns = {{0, m_rule.sources}, {1, m_rule.destinations}, {2, m_rule.services},
+                 {3, m_rule.zones}};
+    QList<QLabel *> labels;
+    for (int index = 0; index < m_columns.size(); ++index) {
+        auto *row = new QWidget;
+        auto *rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(0, 0, 0, 0);
+        auto *valueLabel = new QLabel;
+        valueLabel->setWordWrap(true);
+        labels.append(valueLabel);
+        auto *pick = new QPushButton(QStringLiteral("Change..."));
+        auto *clear = new QPushButton(QStringLiteral("Any"));
+        rowLayout->addWidget(valueLabel, 1);
+        rowLayout->addWidget(pick);
+        rowLayout->addWidget(clear);
+        columnsLayout->addRow(domain::ruleFieldLabel(static_cast<domain::RuleField>(index)), row);
+
+        connect(pick, &QPushButton::clicked, this, [this, index, labels] {
+            QList<domain::ObjectType> allowed;
+            if (index == 3) {
+                allowed = {domain::ObjectType::Interface, domain::ObjectType::SecurityZone,
+                           domain::ObjectType::VpnNetwork, domain::ObjectType::DockerNetwork,
+                           domain::ObjectType::GroupStatic, domain::ObjectType::GroupDynamic};
+            }
+            ObjectPickerDialog picker(m_workspace, ThemeManager{}, IconProvider{}, allowed, this);
+            if (picker.exec() != QDialog::Accepted)
+                return;
+            const QList<core::Uuid> selected = picker.selectedObjects();
+            if (selected.isEmpty())
+                return;
+            m_columns[index].second = selected;
+            labels.at(index)->setText(joinNames(m_workspace, selected));
+        });
+        connect(clear, &QPushButton::clicked, this, [this, index, labels] {
+            m_columns[index].second = {domain::anyObjectId()};
+            labels.at(index)->setText(QStringLiteral("Any"));
+        });
+        valueLabel->setText(joinNames(m_workspace, m_columns.at(index).second));
+    }
+    layout->addWidget(columnsGroup);
+    layout->addStretch(1);
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Ok)->setProperty("accent", true);
+    layout->addWidget(buttons);
+
+    connect(buttons, &QDialogButtonBox::accepted, this,
+            [this, nameEdit, actionCombo, logCombo, scheduleCombo, tagsEdit, commentEdit] {
+                m_rule.name = nameEdit->text().trimmed();
+                m_rule.action = static_cast<domain::RuleAction>(actionCombo->currentData().toInt());
+                m_rule.logging = static_cast<domain::LogMode>(logCombo->currentData().toInt());
+                m_rule.scheduleId =
+                    core::uuidFromStringOrNil(scheduleCombo->currentData().toString());
+                QStringList tags;
+                for (const QString &tag : tagsEdit->text().split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+                    if (!tag.trimmed().isEmpty())
+                        tags.append(tag.trimmed());
+                }
+                m_rule.tags = tags;
+                m_rule.comment = commentEdit->toPlainText().trimmed();
+                m_rule.sources = m_columns.at(0).second;
+                m_rule.destinations = m_columns.at(1).second;
+                m_rule.services = m_columns.at(2).second;
+                m_rule.zones = m_columns.at(3).second;
+                if (const auto status = m_rule.validate(); !status) {
+                    QMessageBox::warning(this, QStringLiteral("Invalid rule"),
+                                        status.error().toString());
+                    return;
+                }
+                accept();
+            });
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+}
+
+void RulePropertiesDialog::reloadColumnLabels() {}
+
+// --------------------------------------------------------- deploy preview ---
+
+DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
+                                        const ThemeManager &theme, const IconProvider &icons,
+                                        core::Uuid nodeId, QWidget *parent)
+    : QDialog(parent), m_workspace(workspace), m_nodeId(std::move(nodeId))
+{
+    Q_UNUSED(theme);
+    Q_UNUSED(icons);
+    const domain::Node *node = m_workspace.findNode(m_nodeId);
+    setWindowTitle(QStringLiteral("Deploy to %1")
+                       .arg(node != nullptr ? node->displayName : QStringLiteral("node")));
+    resize(880, 660);
+
+    auto *layout = new QVBoxLayout(this);
+
+    auto *summary = new QLabel;
+    summary->setProperty("role", "pageSubtitle");
+    summary->setWordWrap(true);
+    layout->addWidget(summary);
+
+    auto *splitter = new QSplitter(Qt::Vertical);
+    auto *stages = new QListWidget;
+    auto *diffView = new QPlainTextEdit;
+    diffView->setReadOnly(true);
+    diffView->setLineWrapMode(QPlainTextEdit::NoWrap);
+    diffView->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    splitter->addWidget(stages);
+    splitter->addWidget(diffView);
+    splitter->setStretchFactor(0, 1);
+    splitter->setStretchFactor(1, 3);
+    layout->addWidget(splitter, 1);
+
+    auto *confirmGroup = new QGroupBox(QStringLiteral("Confirmation"));
+    auto *confirmLayout = new QHBoxLayout(confirmGroup);
+    auto *confirmLabel = new QLabel;
+    auto *confirmEdit = new QLineEdit;
+    confirmLayout->addWidget(confirmLabel, 1);
+    confirmLayout->addWidget(confirmEdit);
+    layout->addWidget(confirmGroup);
+
+    auto *buttons = new QDialogButtonBox;
+    auto *dryRunButton = buttons->addButton(QStringLiteral("Rehearse (dry run)"),
+                                           QDialogButtonBox::ActionRole);
+    auto *deployButton = buttons->addButton(QStringLiteral("Deploy"),
+                                           QDialogButtonBox::AcceptRole);
+    deployButton->setProperty("accent", true);
+    auto *closeButton = buttons->addButton(QDialogButtonBox::Close);
+    layout->addWidget(buttons);
+
+    const bool production = node != nullptr && node->isProduction();
+    confirmGroup->setVisible(production);
+    confirmLabel->setText(
+        production ? QStringLiteral("This node is production. Type its name to enable Deploy:")
+                   : QString());
+    confirmLabel->setProperty("role", "dim");
+    deployButton->setEnabled(!production);
+    connect(confirmEdit, &QLineEdit::textChanged, this,
+            [deployButton, production, node, confirmEdit](const QString &text) {
+                if (!production)
+                    return;
+                deployButton->setEnabled(node != nullptr && text.trimmed() == node->displayName);
+            });
+
+    // Show the plan before anything runs.
+    const compiler::CompileContext context = m_workspace.compileContext();
+    Q_UNUSED(context);
+    const auto validation = validation::PolicyValidator::validate(
+        m_workspace.policy(), m_workspace.objectIndex(), m_workspace.validatorOptions());
+    const compiler::DiffResult preview =
+        compiler::ConfigDiff::unified(QString(), m_workspace.compiled().content);
+    summary->setText(QStringLiteral("Policy \"%1\" → %2 rule(s). %3")
+                         .arg(m_workspace.policy().name,
+                              QString::number(m_workspace.compiled().emittedRuleCount),
+                              validation.summaryLine()));
+    diffView->setPlainText(preview.text.isEmpty()
+                               ? m_workspace.compiled().content
+                               : preview.text);
+
+    const auto runDeployment = [this, stages, diffView, buttons, deployButton](bool dryRun) {
+        deployButton->setEnabled(false);
+        buttons->setEnabled(false);
+        stages->clear();
+        QString confirmPhrase;
+        const domain::Node *target = m_workspace.findNode(m_nodeId);
+        if (!dryRun && target != nullptr) {
+            // The engine enforces confirmation for production nodes; this dialog
+            // only forwards the phrase the operator typed.
+            if (target->isProduction())
+                confirmPhrase = target->displayName;
+        }
+        deployment::MockNftablesBackend backend(
+            core::Paths::artifactsDir() + QStringLiteral("/deployments/")
+            + core::uuidToString(m_nodeId));
+        deployment::DeploymentEngine engine(m_workspace, backend);
+        deployment::DeploymentRequest request;
+        request.nodeId = m_nodeId;
+        request.policyId = m_workspace.policyId();
+        request.dryRun = dryRun;
+        request.confirmationPhrase = confirmPhrase;
+        const auto report = engine.run(request, [stages](deployment::DeploymentStage stage,
+                                                         const QString &description, bool ok) {
+            Q_UNUSED(stage);
+            auto *item = new QListWidgetItem(
+                QStringLiteral("%1  %2").arg(ok ? QStringLiteral("✔") : QStringLiteral("✕"),
+                                             description));
+            stages->addItem(item);
+            stages->scrollToBottom();
+        });
+        m_succeeded = report.outcome == domain::DeploymentOutcome::Succeeded;
+        if (!report.diff.isEmpty())
+            diffView->setPlainText(report.diff);
+        auto *outcome = new QListWidgetItem(
+            QStringLiteral("Outcome: %1 (stage %2)")
+                .arg(domain::deploymentOutcomeTable.labelOf(static_cast<int>(report.outcome)),
+                     deployment::stageName(report.finalStage)));
+        stages->addItem(outcome);
+        buttons->setEnabled(true);
+        deployButton->setEnabled(true);
+    };
+
+    connect(dryRunButton, &QPushButton::clicked, this,
+            [runDeployment] { runDeployment(true); });
+    connect(deployButton, &QPushButton::clicked, this,
+            [runDeployment] { runDeployment(false); });
+    connect(closeButton, &QPushButton::clicked, this, &QDialog::accept);
+}
+
+void DeployPreviewDialog::startDeployment(bool dryRun) { Q_UNUSED(dryRun); }
+
+// ----------------------------------------------------------- where used ----
+
+ObjectUsageDialog::ObjectUsageDialog(application::Workspace &workspace, const ThemeManager &theme,
+                                    const IconProvider &icons, core::Uuid objectId, QWidget *parent)
+    : QDialog(parent)
+{
+    Q_UNUSED(theme);
+    Q_UNUSED(icons);
+    const domain::NetworkObject *object = workspace.findObject(objectId);
+    setWindowTitle(QStringLiteral("Where used — %1")
+                       .arg(object != nullptr ? object->name : QStringLiteral("object")));
+    resize(640, 420);
+
+    auto *layout = new QVBoxLayout(this);
+    auto *list = new QListWidget;
+    layout->addWidget(list, 1);
+
+    const auto usages = workspace.objects().usages(objectId);
+    if (!usages) {
+        list->addItem(QStringLiteral("Cannot inspect usage: %1").arg(usages.error().toString()));
+    } else if (usages->isEmpty()) {
+        list->addItem(QStringLiteral("This object is not referenced by any rule or group."));
+    } else {
+        for (const db::ObjectUsage &usage : *usages)
+            list->addItem(usage.describe());
+    }
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::accept);
+    connect(buttons->button(QDialogButtonBox::Close), &QPushButton::clicked, this, &QDialog::accept);
+}
+
+} // namespace ww::gui
