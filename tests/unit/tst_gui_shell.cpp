@@ -13,6 +13,7 @@
 #include "gui/UndoBridge.h"
 #include "gui/models/ObjectLibraryModel.h"
 #include "delegates/ObjectChipsDelegate.h"
+#include "dialogs/Dialogs.h"
 #include "gui/models/PolicyTableModel.h"
 #include "pages/Pages.h"
 #include "pages/PolicyEditorPage.h"
@@ -20,6 +21,7 @@
 #include <QAbstractButton>
 #include <QApplication>
 #include <QDockWidget>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMimeData>
@@ -63,6 +65,8 @@ private slots:
     void dropOnSectionHeaderCreatesRule();
     void disabledRulesAreStruckThrough();
     void objectColumnsReportReadableWidth();
+    void policyTableInvitesContextMenu();
+    void objectEditorExplainsEveryType();
 
 private:
     std::unique_ptr<test::TempWorkspace> m_fixture;
@@ -346,6 +350,47 @@ void TestGuiShell::objectColumnsReportReadableWidth()
         return;
     }
     QFAIL("no rule with object references was found");
+}
+
+void TestGuiShell::policyTableInvitesContextMenu()
+{
+    // A right-click menu on rules and cells is a stated requirement, and the
+    // handler is only reachable when the view asks for custom menus.
+    QCOMPARE(m_editor->view()->contextMenuPolicy(), Qt::CustomContextMenu);
+    QVERIFY(m_editor->view()->acceptDrops());
+}
+
+void TestGuiShell::objectEditorExplainsEveryType()
+{
+    IconProvider icons;
+    ThemeManager theme;
+    int checked = 0;
+    for (const domain::ObjectType type : domain::allObjectTypes()) {
+        domain::NetworkObject object;
+        object.id = core::newUuid();
+        object.type = type;
+        object.name = QStringLiteral("Test %1").arg(domain::objectTypeLabel(type));
+        object.value = domain::objectValuePlaceholder(type);
+
+        ObjectEditorDialog dialog(*m_fixture->workspace(), theme, icons,
+                                  ObjectEditorDialog::Mode::Create, object);
+        const auto guidance = dialog.findChild<QLabel *>(QStringLiteral("ObjectGuidance"));
+        QVERIFY2(guidance != nullptr,
+                 qPrintable(QStringLiteral("no guidance panel for type %1")
+                                .arg(domain::objectTypeLabel(type))));
+        const QString guidanceText = guidance->text();
+        QVERIFY2(!guidanceText.trimmed().isEmpty(),
+                 qPrintable(QStringLiteral("empty guidance for type %1")
+                                .arg(domain::objectTypeLabel(type))));
+        // Every type explains what it matches and where it can be used.
+        QVERIFY2(guidanceText.contains(QStringLiteral("Used in"), Qt::CaseInsensitive)
+                     || guidanceText.contains(QStringLiteral("Service"))
+                     || guidanceText.contains(QStringLiteral("Source")),
+                 qPrintable(QStringLiteral("guidance for %1 says where it is used: %2")
+                                .arg(domain::objectTypeLabel(type), guidanceText.left(120))));
+        ++checked;
+    }
+    QVERIFY(checked >= 20);
 }
 
 int main(int argc, char *argv[])
