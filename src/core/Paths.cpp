@@ -21,11 +21,15 @@ QString overrideOrDefault(const QString &envVar, const QString &fallback)
     return fallback;
 }
 
+/// Resolve a *generic* XDG location, then append the fixed "wulfwall" component.
+/// Using the generic rather than the per-application location is deliberate: the
+/// GUI, the TUI and the CLI must resolve the same database even though their
+/// QCoreApplication::applicationName() differs.
 QString standardLocation(QStandardPaths::StandardLocation location, const QString &fallbackName)
 {
     const QString base = QStandardPaths::writableLocation(location);
     if (base.isEmpty())
-        return QDir::homePath() + QStringLiteral("/.") + fallbackName;
+        return QDir::homePath() + QStringLiteral("/.") + fallbackName + QStringLiteral("/wulfwall");
     return base + QStringLiteral("/wulfwall");
 }
 
@@ -62,18 +66,20 @@ Status applyMode(const QString &path, mode_t mode, const QString &what, bool req
 QString Paths::dataDir()
 {
     return overrideOrDefault(QStringLiteral("WULFWALL_DATA_DIR"),
-                             standardLocation(QStandardPaths::AppDataLocation, QStringLiteral("local/share")));
+                             standardLocation(QStandardPaths::GenericDataLocation,
+                                              QStringLiteral("local/share")));
 }
 
 QString Paths::configDir()
 {
     return overrideOrDefault(QStringLiteral("WULFWALL_CONFIG_DIR"),
-                             standardLocation(QStandardPaths::AppConfigLocation, QStringLiteral("config")));
+                             standardLocation(QStandardPaths::GenericConfigLocation,
+                                              QStringLiteral("config")));
 }
 
 QString Paths::cacheDir()
 {
-    return standardLocation(QStandardPaths::CacheLocation, QStringLiteral("cache"));
+    return standardLocation(QStandardPaths::GenericCacheLocation, QStringLiteral("cache"));
 }
 
 QString Paths::stateDir()
