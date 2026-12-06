@@ -27,6 +27,8 @@
 #include <QMimeData>
 #include <QStackedWidget>
 #include <QTest>
+#include <QSignalSpy>
+#include <QTableView>
 #include <QTreeView>
 
 using namespace ww;
@@ -67,6 +69,9 @@ private slots:
     void objectColumnsReportReadableWidth();
     void policyTableInvitesContextMenu();
     void objectEditorExplainsEveryType();
+    void multiLineCellsGrowRows();
+    void objectFilterKeepsSectionHeaders();
+    void doubleClickOpensRuleProperties();
 
 private:
     std::unique_ptr<test::TempWorkspace> m_fixture;
@@ -309,18 +314,20 @@ void TestGuiShell::disabledRulesAreStruckThrough()
     UndoBridge bridge;
     PolicyTableModel policy(*workspace, bridge);
     const int row = policy.ruleRows().first();
-    const QModelIndex nameCell = policy.index(row, PolicyTableModel::Name);
+    const QModelIndex cell = policy.index(row, PolicyTableModel::Action);
 
-    // An enabled rule is not struck through.
-    QVERIFY(!policy.data(nameCell, Qt::FontRole).value<QFont>().strikeOut());
+    // The strike is a single continuous line painted by the view, so the model
+    // exposes a flag for it instead of a per-word font decoration.
+    QVERIFY(!policy.data(cell, PolicyTableModel::DisabledRole).toBool());
+    QVERIFY2(!policy.data(cell, Qt::FontRole).value<QFont>().strikeOut(),
+             "per-word strike-out must not be used: the row is struck as a whole");
 
     QVERIFY(policy.setRulesEnabled({row}, false));
-    const QFont disabledFont = policy.data(nameCell, Qt::FontRole).value<QFont>();
-    QVERIFY2(disabledFont.strikeOut(),
-             "a disabled rule must be struck through, as in Forcepoint");
+    QVERIFY2(policy.data(cell, PolicyTableModel::DisabledRole).toBool(),
+             "a disabled rule must be marked for the continuous strike line");
 
     bridge.stack()->undo();
-    QVERIFY(!policy.data(nameCell, Qt::FontRole).value<QFont>().strikeOut());
+    QVERIFY(!policy.data(cell, PolicyTableModel::DisabledRole).toBool());
 }
 
 void TestGuiShell::objectColumnsReportReadableWidth()
@@ -328,28 +335,56 @@ void TestGuiShell::objectColumnsReportReadableWidth()
     auto *workspace = m_fixture->workspace();
     UndoBridge bridge;
     PolicyTableModel policy(*workspace, bridge);
-    ObjectChipsDelegate delegate(*new ThemeManager, *new IconProvider);
+    ThemeManager theme;
+    IconProvider icons;
+    ObjectChipsDelegate delegate(theme, icons);
 
-    // The preferred width of an object column must leave room for the whole object
-    // name, not the few characters that fit in a fixed 210 px column.
+    const QFontMetrics metrics(QApplication::font());
+
+    // Every object name must be readable in one chip: the column reports at least
+    // the width of its widest chip, and a cell with several objects grows
+    // downwards (multi-line) instead of eliding them.
+    bool checked = false;
     for (const int row : policy.ruleRows()) {
-        const QModelIndex cell = policy.index(row, PolicyTableModel::Source);
+        const QModelIndex cell = policy.index(row, PolicyTableModel::Service);
         const auto refs = policy.data(cell, PolicyTableModel::ObjectRefsRole)
                               .value<QList<domain::ObjectRef>>();
         if (refs.isEmpty())
             continue;
         const QSize hint = delegate.sizeHint(QStyleOptionViewItem{}, cell);
-        const QFontMetrics metrics(QApplication::font());
-        int expected = 10;
-        for (const domain::ObjectRef &ref : refs)
-            expected += metrics.horizontalAdvance(ref.name) + 30;
-        QVERIFY2(hint.width() >= std::min(expected, 400) - 40,
-                 qPrintable(QStringLiteral("object column reports only %1 px for %2 chips")
+        int widestLabel = 0;
+        for (const domain::ObjectRef &ref : refs) {
+            const QString label = ObjectChipsDelegate::chipLabel(
+                ref, PolicyTableModel::Service);
+            widestLabel = std::max(widestLabel, metrics.horizontalAdvance(label));
+        }
+        QVERIFY2(hint.width() >= widestLabel,
+                 qPrintable(QStringLiteral("service column reports %1 px for a %2 px label")
                                 .arg(hint.width())
-                                .arg(refs.size())));
-        return;
+                                .arg(widestLabel)));
+        // Longest label + icon + padding is not allowed to be cut off.
+        QVERIFY2(hint.height() >= metrics.height(),
+                 "service cell is too short for one line of text");
+        checked = true;
+        break;
     }
-    QFAIL("no rule with object references was found");
+    QVERIFY2(checked, "no rule with service references was found");
+
+    // A cell with many objects needs more height than a single-chip cell.
+    domain::ObjectRef ref;
+    ref.name = QStringLiteral("A wide service name");
+    ref.value = QStringLiteral("8443");
+    QList<domain::ObjectRef> many;
+    for (int i = 0; i < 8; ++i)
+        many.append(ref);
+    const int availableWidth = 180;
+    const auto chips = ObjectChipsDelegate::layoutChips(many, availableWidth,
+                                                        QApplication::font(), QRect(0, 0, 180, 400));
+    QCOMPARE(chips.size(), many.size());
+    int lines = 1;
+    for (const ChipRect &chip : chips)
+        lines = std::max(lines, chip.rect.top() / 40 + 1);
+    QVERIFY2(lines > 1, "chips must wrap onto additional lines when the cell is narrow");
 }
 
 void TestGuiShell::policyTableInvitesContextMenu()
@@ -391,6 +426,127 @@ void TestGuiShell::objectEditorExplainsEveryType()
         ++checked;
     }
     QVERIFY(checked >= 20);
+}
+
+void TestGuiShell::multiLineCellsGrowRows()
+{
+    auto *workspace = m_fixture->workspace();
+    UndoBridge bridge;
+    PolicyTableModel policy(*workspace, bridge);
+    ThemeManager theme;
+    IconProvider icons;
+
+    // A rule whose service column holds many objects must wrap onto several lines
+    // and the view must size the row to fit them.
+    domain::Rule rule;
+    rule.id = core::newUuid();
+    rule.name = QStringLiteral("Many services");
+    rule.action = domain::RuleAction::Allow;
+    rule.logging = domain::LogMode::Connections;
+    rule.sources = {domain::anyObjectId()};
+    rule.destinations = {domain::anyObjectId()};
+    for (const domain::NetworkObject &object : workspace->objectList()) {
+        if (domain::isServiceType(object.type) && rule.services.size() < 8)
+            rule.services.append(object.id);
+    }
+    QVERIFY(rule.services.size() >= 4);
+    // insertRule() creates an empty rule; the template variant carries the objects.
+    QVERIFY(policy.insertRuleFromTemplate(0, rule));
+    const int row = policy.ruleRows().value(0, -1);
+    QVERIFY(row > 0);
+    QCOMPARE(policy.ruleAt(row)->services.size(), rule.services.size());
+
+    PolicyTableView view;
+    view.setModel(&policy);
+    auto *delegate = new ObjectChipsDelegate(theme, icons, &view);
+    view.setItemDelegate(delegate);
+    // A narrow service column forces the chips onto several lines.
+    view.setColumnWidth(PolicyTableModel::Service, 120);
+    view.setColumnWidth(PolicyTableModel::Source, 120);
+    view.setColumnWidth(PolicyTableModel::Destination, 120);
+    view.refreshRowHeights();
+
+    const QFontMetrics metrics(view.font());
+    const int singleLine = metrics.height() + 5 + 2 + 6;
+    QVERIFY2(view.rowHeight(row) > singleLine * 2,
+             qPrintable(QStringLiteral("a cell with %1 chips got only %2 px of row height")
+                            .arg(rule.services.size())
+                            .arg(view.rowHeight(row))));
+
+    // Widening the column collapses the cell back to a single line.
+    const int narrowHeight = view.rowHeight(row);
+    view.setColumnWidth(PolicyTableModel::Service, 1200);
+    view.refreshRowHeights();
+    QVERIFY2(view.rowHeight(row) < narrowHeight,
+             "widening the service column must reduce the required row height");
+}
+
+void TestGuiShell::objectFilterKeepsSectionHeaders()
+{
+    auto *workspace = m_fixture->workspace();
+    UndoBridge bridge;
+    PolicyTableModel policy(*workspace, bridge);
+
+    // Pick an object that only some rules use.
+    const domain::NetworkObject *target = nullptr;
+    for (const domain::NetworkObject &object : workspace->objectList()) {
+        if (object.name == QStringLiteral("SSH"))
+            target = &object;
+    }
+    QVERIFY(target != nullptr);
+    const core::Uuid objectId = target->id;
+    const int sectionsBefore = workspace->policy().sections.size();
+    const int rulesBefore = policy.ruleRows().size();
+
+    policy.setObjectFilter(objectId);
+    const int rulesAfter = policy.ruleRows().size();
+    QVERIFY2(rulesAfter < rulesBefore, "the object filter did not narrow the rule list");
+    QVERIFY2(rulesAfter > 0, "the object filter removed every rule");
+
+    // Every section header is still present: the policy structure stays visible.
+    int headers = 0;
+    for (int row = 0; row < policy.rowCount(); ++row) {
+        if (policy.isSectionRow(row))
+            ++headers;
+    }
+    QCOMPARE(headers, sectionsBefore);
+
+    // Every remaining rule really uses the object.
+    for (const int row : policy.ruleRows()) {
+        const domain::Rule *rule = policy.ruleAt(row);
+        QVERIFY(rule != nullptr);
+        QVERIFY(rule->services.contains(objectId) || rule->sources.contains(objectId)
+                || rule->destinations.contains(objectId));
+    }
+
+    policy.setObjectFilter(core::Uuid{});
+    QCOMPARE(policy.ruleRows().size(), rulesBefore);
+}
+
+void TestGuiShell::doubleClickOpensRuleProperties()
+{
+    // Double-clicking any part of a rule must request its properties. A standalone
+    // view is used because the page's handler opens a modal dialog.
+    auto *workspace = m_fixture->workspace();
+    UndoBridge bridge;
+    PolicyTableModel policy(*workspace, bridge);
+    PolicyTableView view;
+    view.setModel(&policy);
+    view.resize(900, 500);
+    view.show();
+    QTest::qWait(50);
+
+    QSignalSpy spy(&view, &PolicyTableView::ruleActivated);
+    QVERIFY(spy.isValid());
+    const int row = policy.ruleRows().value(1, -1);
+    QVERIFY(row > 0);
+
+    const QModelIndex serviceCell = policy.index(row, PolicyTableModel::Service);
+    const QRect rect = view.visualRect(serviceCell);
+    QVERIFY(rect.isValid());
+    QTest::mouseDClick(view.viewport(), Qt::LeftButton, Qt::NoModifier, rect.center());
+    QTRY_VERIFY(spy.count() >= 1);
+    QCOMPARE(spy.takeFirst().at(0).toInt(), row);
 }
 
 int main(int argc, char *argv[])

@@ -13,9 +13,16 @@ namespace {
 constexpr int kChipPadding = 5;
 constexpr int kChipSpacing = 4;
 constexpr int kIconSize = 13;
-/// Upper bound for an object column's preferred width: wide enough for real object
-/// names, narrow enough that the table still fits on a laptop screen.
-constexpr int kMaxPreferredWidth = 420;
+constexpr int kLineSpacing = 2;
+constexpr int kCellPadding = 4;
+/// A column never grows beyond this width; a longer object name wraps to a second
+/// chip line instead of pushing the table off the screen.
+constexpr int kMaxColumnWidth = 340;
+
+int chipHeight(const QFont &font)
+{
+    return QFontMetrics(font).height() + kChipPadding;
+}
 
 } // namespace
 
@@ -25,30 +32,73 @@ ObjectChipsDelegate::ObjectChipsDelegate(const ThemeManager &theme, const IconPr
 {
 }
 
+QString ObjectChipsDelegate::chipLabel(const domain::ObjectRef &ref,
+                                      PolicyTableModel::Column column)
+{
+    // The port is part of a service's identity, so the cell spells it out.
+    if (column == PolicyTableModel::Service && !ref.value.isEmpty())
+        return QStringLiteral("%1 %2").arg(ref.name, ref.value);
+    return ref.name;
+}
+
+QList<ChipRect> ObjectChipsDelegate::layoutChips(const QList<domain::ObjectRef> &refs,
+                                                 int availableWidth, const QFont &font,
+                                                 const QRect &origin)
+{
+    QList<ChipRect> chips;
+    const QFontMetrics metrics(font);
+    const int height = chipHeight(font);
+    int x = origin.left() + kCellPadding;
+    int y = origin.top() + kCellPadding;
+    const int right = origin.left() + availableWidth - kCellPadding;
+
+    for (const domain::ObjectRef &ref : refs) {
+        const QString label = ref.name;
+        const int width = metrics.horizontalAdvance(label) + kIconSize + kChipPadding * 3;
+        if (x + width > right && x > origin.left() + kCellPadding) {
+            x = origin.left() + kCellPadding;
+            y += height + kLineSpacing;
+        }
+        ChipRect chip;
+        chip.rect = QRect(x, y, width, height);
+        chip.objectId = ref.id;
+        chip.label = label;
+        chips.append(chip);
+        x += width + kChipSpacing;
+    }
+    return chips;
+}
+
 QSize ObjectChipsDelegate::sizeHint(const QStyleOptionViewItem &option,
                                     const QModelIndex &index) const
 {
     QSize base = QStyledItemDelegate::sizeHint(option, index);
-    base.setHeight(std::max(base.height(), m_theme.tokens().rowHeight));
+    const ThemeTokens &tokens = m_theme.tokens();
+    base.setHeight(std::max(base.height(), tokens.rowHeight));
 
-    // Object columns: report the width their chips actually need (capped), so
-    // ResizeToContents does not cut names off after a few characters.
     const QVariant refsValue = index.data(PolicyTableModel::ObjectRefsRole);
     if (refsValue.isValid()) {
         const auto refs = refsValue.value<QList<domain::ObjectRef>>();
         const QFontMetrics metrics(option.font);
-        int width = 10;
+        const int height = chipHeight(option.font);
+        // Preferred width: the widest single chip, so a column never needs to elide
+        // an object name; the cell grows downwards when several objects are present.
+        int widest = 0;
         for (const domain::ObjectRef &ref : refs) {
-            const QString label = index.column() == PolicyTableModel::Service
-                    && !ref.value.isEmpty()
-                ? QStringLiteral("%1 %2").arg(ref.name, ref.value)
-                : ref.name;
-            width += metrics.horizontalAdvance(label) + kIconSize + kChipPadding * 3
-                + kChipSpacing;
-            if (width >= kMaxPreferredWidth)
-                break;
+            const QString label = chipLabel(ref, static_cast<PolicyTableModel::Column>(index.column()));
+            widest = std::max(widest, metrics.horizontalAdvance(label) + kIconSize
+                                          + kChipPadding * 3 + kCellPadding * 2);
         }
-        base.setWidth(std::min(width, kMaxPreferredWidth));
+        if (widest > 0)
+            base.setWidth(std::max(base.width(), std::min(widest, kMaxColumnWidth)));
+
+        // Height: as many lines as the chips need at that width.
+        const int width = std::max(base.width(), widest);
+        const auto chips = layoutChips(refs, width, option.font, QRect(0, 0, width, 0));
+        int lines = 1;
+        for (const ChipRect &chip : chips)
+            lines = std::max(lines, (chip.rect.top() - kCellPadding) / (height + kLineSpacing) + 1);
+        base.setHeight(std::max(base.height(), lines * (height + kLineSpacing) + kCellPadding * 2));
     }
     return base;
 }
@@ -57,23 +107,26 @@ void ObjectChipsDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
                                 const QModelIndex &index) const
 {
     const ThemeTokens &tokens = m_theme.tokens();
+    QFont font = option.font;
+    if (index.data(PolicyTableModel::IsSectionRowRole).toBool()) {
+        QFont bold = font;
+        bold.setBold(true);
+        font = bold;
+    }
     painter->save();
+    painter->setFont(font);
 
     // Section header rows: a full-width band with the section name.
     if (index.data(PolicyTableModel::IsSectionRowRole).toBool()) {
         QRect band = option.rect;
         painter->fillRect(band, tokens.surfaceAlt);
-        QPen line(tokens.border);
-        line.setWidth(1);
-        painter->setPen(line);
+        painter->setPen(QPen(tokens.border, 1));
         painter->drawLine(band.bottomLeft(), band.bottomRight());
-
         const QString name = index.data(Qt::DisplayRole).toString();
         if (!name.isEmpty()) {
             const bool collapsed = index.data(Qt::DecorationRole).toString()
                 == QStringLiteral("collapsed");
-            const QRect iconRect(band.left() + 8,
-                                 band.center().y() - 7, 14, 14);
+            const QRect iconRect(band.left() + 8, band.center().y() - 7, 14, 14);
             painter->drawPixmap(iconRect,
                                 m_icons.pixmap(collapsed ? QStringLiteral("action-collapse")
                                                          : QStringLiteral("action-expand"),
@@ -81,9 +134,6 @@ void ObjectChipsDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
                                                option.widget != nullptr
                                                    ? option.widget->devicePixelRatioF()
                                                    : 1.0));
-            QFont font = option.font;
-            font.setBold(true);
-            painter->setFont(font);
             painter->setPen(tokens.text);
             const QRect textRect = band.adjusted(30, 0, -8, 0);
             painter->drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft,
@@ -94,50 +144,29 @@ void ObjectChipsDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         return;
     }
 
-    const QVariant refsValue = index.data(PolicyTableModel::ObjectRefsRole);
     const auto column = static_cast<PolicyTableModel::Column>(index.column());
     const bool isRefColumn = column == PolicyTableModel::Source
         || column == PolicyTableModel::Destination || column == PolicyTableModel::Service
         || column == PolicyTableModel::Zones;
+    const QVariant refsValue = index.data(PolicyTableModel::ObjectRefsRole);
+    const bool disabled = index.data(PolicyTableModel::DisabledRole).toBool();
 
     if (isRefColumn && refsValue.isValid()) {
         const auto refs = refsValue.value<QList<domain::ObjectRef>>();
-
-        // Selection / hover background first.
-        if (option.state.testFlag(QStyle::State_Selected)) {
+        if (option.state.testFlag(QStyle::State_Selected))
             painter->fillRect(option.rect, tokens.selection);
-        } else if (option.state.testFlag(QStyle::State_MouseOver)) {
+        else if (option.state.testFlag(QStyle::State_MouseOver))
             painter->fillRect(option.rect, tokens.hover);
-        }
 
-        QRect cursor = option.rect.adjusted(4, 2, -4, -2);
-        // A disabled rule is struck through in the text columns; its chips are
-        // dimmed instead, which reads the same way without breaking the glyphs.
-        const bool disabled = index.data(Qt::FontRole).value<QFont>().strikeOut();
-        painter->setOpacity(disabled ? 0.55 : 1.0);
-        const QFontMetrics metrics(option.font);
+        const QFontMetrics metrics(font);
+        const int height = chipHeight(font);
         const qreal dpr = option.widget != nullptr ? option.widget->devicePixelRatioF() : 1.0;
-        int drawn = 0;
-        int hidden = 0;
-        const int chipHeight = std::min(option.rect.height() - 4,
-                                        metrics.height() + kChipPadding);
-
-        const bool serviceColumn = column == PolicyTableModel::Service;
-        for (const domain::ObjectRef &ref : refs) {
-            // In the service column the port is part of the identity, so it is shown
-            // next to the name ("HTTPS 443"), as Firewall Builder does.
-            const QString name = serviceColumn && !ref.value.isEmpty()
-                ? QStringLiteral("%1 %2").arg(ref.name, ref.value)
-                : ref.name;
-            const int textWidth = metrics.horizontalAdvance(name);
-            const int chipWidth = textWidth + kIconSize + kChipPadding * 3;
-            if (cursor.left() + chipWidth > option.rect.right() - 4) {
-                ++hidden;
-                continue;
-            }
-            QRect chip(cursor.left(), cursor.center().y() - chipHeight / 2 + 1, chipWidth,
-                       chipHeight);
-
+        const int width = option.rect.width();
+        const auto chips = layoutChips(refs, width, font, option.rect);
+        painter->setOpacity(disabled ? 0.55 : 1.0);
+        for (int i = 0; i < chips.size() && i < refs.size(); ++i) {
+            const ChipRect &chip = chips.at(i);
+            const domain::ObjectRef &ref = refs.at(i);
             QColor background = tokens.chipBackground;
             QColor border = tokens.chipBorder;
             QColor text = tokens.chipText;
@@ -152,51 +181,34 @@ void ObjectChipsDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
                 background = QColor(ref.color);
                 background.setAlpha(tokens.dark ? 90 : 60);
             }
-
             painter->setRenderHint(QPainter::Antialiasing, true);
             painter->setPen(QPen(border, 1));
             painter->setBrush(background);
-            painter->drawRoundedRect(chip, 4, 4);
+            painter->drawRoundedRect(chip.rect, 4, 4);
 
-            const QRect iconRect(chip.left() + kChipPadding,
-                                 chip.center().y() - kIconSize / 2, kIconSize, kIconSize);
-            painter->drawPixmap(iconRect,
-                                m_icons.pixmap(domain::objectTypeIconName(ref.type), text,
-                                               kIconSize, dpr));
+            const QRect iconRect(chip.rect.left() + kChipPadding,
+                                 chip.rect.center().y() - kIconSize / 2, kIconSize, kIconSize);
+            painter->drawPixmap(iconRect, m_icons.pixmap(domain::objectTypeIconName(ref.type),
+                                                         text, kIconSize, dpr));
             painter->setPen(text);
-            painter->setFont(option.font);
-            const QRect textRect(iconRect.right() + 3, chip.top(), chipWidth - kIconSize - 4 * kChipPadding,
-                                 chip.height());
-            painter->drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft,
-                              metrics.elidedText(name, Qt::ElideRight, textRect.width()));
-            cursor.setLeft(chip.right() + kChipSpacing);
-            ++drawn;
+            const QString label = chipLabel(ref, column);
+            const QRect textRect(iconRect.right() + 3, chip.rect.top(),
+                                 chip.rect.width() - kIconSize - 4 * kChipPadding,
+                                 chip.rect.height());
+            painter->drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, label);
         }
-        if (hidden > 0) {
-            painter->setPen(tokens.textDim);
-            painter->setFont(option.font);
-            painter->drawText(cursor, Qt::AlignVCenter | Qt::AlignLeft,
-                              QStringLiteral("+%1").arg(hidden));
-        }
-        if (drawn == 0 && refs.isEmpty()) {
-            painter->setPen(tokens.textDim);
-            painter->drawText(option.rect.adjusted(6, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft,
-                              QStringLiteral("Any"));
-        }
+        painter->setOpacity(1.0);
         painter->restore();
         return;
     }
 
-    // Action column: colour by verdict so a deny is instantly visible. The text is
-    // drawn exactly once: painting the default item first and then overdrawing the
-    // label produced a doubled, blurry glyph.
+    // Action column: colour by verdict, drawn once.
     if (column == PolicyTableModel::Action) {
         const QString label = index.data(Qt::DisplayRole).toString();
         if (option.state.testFlag(QStyle::State_Selected))
             painter->fillRect(option.rect, tokens.selection);
         else if (option.state.testFlag(QStyle::State_MouseOver))
             painter->fillRect(option.rect, tokens.hover);
-
         QColor colour = tokens.text;
         if (label.compare(QStringLiteral("Allow"), Qt::CaseInsensitive) == 0)
             colour = tokens.success;
@@ -206,15 +218,12 @@ void ObjectChipsDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
             colour = tokens.warning;
         if (option.state.testFlag(QStyle::State_Selected))
             colour = tokens.selectionText;
-
-        QFont font = option.font;
-        font.setBold(true);
-        font.setStrikeOut(index.data(Qt::FontRole).value<QFont>().strikeOut());
-        painter->setFont(font);
+        QFont bold = font;
+        bold.setBold(true);
+        painter->setFont(bold);
         painter->setPen(colour);
         painter->drawText(option.rect.adjusted(6, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft,
-                          option.fontMetrics.elidedText(label, Qt::ElideRight,
-                                                        option.rect.width() - 10));
+                          label);
         painter->restore();
         return;
     }
@@ -241,7 +250,9 @@ void ObjectChipsDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         return;
     }
 
-    QStyledItemDelegate::paint(painter, option, index);
+    QStyleOptionViewItem styled(option);
+    initStyleOption(&styled, index);
+    QStyledItemDelegate::paint(painter, styled, index);
     painter->restore();
 }
 

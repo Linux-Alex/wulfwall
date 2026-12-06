@@ -48,6 +48,9 @@ public:
         IsSectionRowRole,
         SeverityRole,
         RuleNumberRole,
+        /// True when the rule is disabled. The view paints one continuous strike
+        /// line across the whole row instead of striking each word separately.
+        DisabledRole,
     };
 
     static const char *const ObjectMimeType; ///< "application/x-wulfwall-object"
@@ -111,6 +114,13 @@ public:
     [[nodiscard]] bool columnAcceptsObjects(Column column) const;
     [[nodiscard]] QString objectSummary(const QList<core::Uuid> &ids) const;
 
+    /// Restrict the editor to rules that reference one object, keeping every
+    /// section header visible (the Forcepoint behaviour for "where used").
+    void setObjectFilter(const core::Uuid &objectId);
+    [[nodiscard]] core::Uuid objectFilter() const { return m_objectFilter; }
+    /// True when the rule references the object being filtered on.
+    [[nodiscard]] bool ruleUsesObject(const domain::Rule &rule) const;
+
 private:
     struct RowEntry {
         bool section{false};
@@ -129,6 +139,7 @@ private:
     QList<RowEntry> m_rows;
     QSet<core::Uuid> m_collapsedSections;
     QString m_filter;
+    core::Uuid m_objectFilter;
     [[nodiscard]] bool matchesFilter(const domain::Rule &rule) const;
 };
 

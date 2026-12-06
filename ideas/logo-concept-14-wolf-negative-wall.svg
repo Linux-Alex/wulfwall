@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="t">
+<title id="t">Concept 14 — wolf silhouette in the negative space of a wall</title>
+<rect x="24" y="48" width="208" height="168" fill="#20364A"/>
+<path fill="#E5EDF3" d="M24 48H56V72H80V48H104V72H128V48H152V72H176V48H200V72H232V88H24Z"/>
+<path fill="#E5EDF3" d="M96 120L128 104L160 120L152 168L128 196L104 168Z"/>
+<path fill="#20364A" d="M112 132L128 139L144 132L139 150L128 162L117 150Z"/>
+<path fill="#527B98" d="M128 104L160 120L152 168L128 196Z" opacity="0.4"/>
+</svg>

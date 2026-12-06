@@ -71,6 +71,21 @@ All notable changes to Wulfwall are recorded here. The format follows
   the context menu, so object names are written out instead of being cut to
   `HTTPS (tc...`.
 
+### Changed
+
+- Policy cells always show every object: chips wrap onto additional lines and rows
+  grow to fit, so no object name is elided. Row heights follow the current column
+  width.
+- A disabled rule is marked with one continuous strike line across the whole row,
+  replacing the per-word font decoration.
+- Double-clicking a rule opens its properties; choosing replacement objects is an
+  explicit action in the context menu and in that dialog.
+- Right-clicking a chip acts on that single object (edit, remove, show rules); dragging
+  a chip moves that object instead of the whole row.
+- "Show in policy table" filters the editor down to the rules that use an object while
+  keeping every section header visible; the tool bar shows a removable filter badge.
+- Ten further logo concepts in the wolf-plus-wall direction live in `ideas/`.
+
 ### Fixed
 
 - Navigation labels were only assigned when the theme changed, so a first start in

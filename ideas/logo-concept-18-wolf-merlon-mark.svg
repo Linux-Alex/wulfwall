@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="t">
+<title id="t">Concept 18 — wolf head between two merlons</title>
+<rect x="24" y="56" width="48" height="152" rx="10" fill="#20364A"/>
+<rect x="184" y="56" width="48" height="152" rx="10" fill="#20364A"/>
+<rect x="24" y="56" width="208" height="26" rx="10" fill="#527B98"/>
+<path fill="#20364A" d="M76 118L128 90L180 118L168 176L128 212L88 176Z"/>
+<path fill="#E5EDF3" d="M98 132L128 116L158 132L150 166L128 186L106 166Z"/>
+<path fill="#20364A" d="M112 142L128 149L144 142L139 158L128 168L117 158Z"/>
+</svg>

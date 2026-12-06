@@ -24,13 +24,37 @@ class QVBoxLayout;
 
 namespace ww::gui {
 
-/// Table view with a drop indicator line and keyboard shortcuts.
+/// A chip under the mouse, resolved through the delegate's own layout so hit
+/// testing and painting can never disagree.
+struct ChipHit {
+    bool valid{false};
+    QModelIndex index;
+    core::Uuid objectId;
+    QRect rect;
+};
+
+/// Table view with a drop indicator, per-chip interaction, multi-line rows and a
+/// continuous strike line across disabled rules.
 class PolicyTableView : public QTableView {
     Q_OBJECT
 
 public:
     explicit PolicyTableView(QWidget *parent = nullptr);
     [[nodiscard]] int dropIndicatorRow() const { return m_dropRow; }
+    /// Chip under a viewport position, if any.
+    [[nodiscard]] ChipHit chipAt(const QPoint &viewportPos) const;
+    /// Recompute every row height from the delegate's multi-line size hints.
+    void refreshRowHeights();
+
+private:
+    [[nodiscard]] bool indexModel(int row) const;
+    [[nodiscard]] bool indexIsSectionRow(int row) const;
+
+signals:
+    /// A rule was activated (double click). The page opens its properties.
+    void ruleActivated(int row);
+    /// A single chip was dragged out of the table.
+    void chipDragStarted(const core::Uuid &objectId);
 
 protected:
     void dragMoveEvent(QDragMoveEvent *event) override;
@@ -39,9 +63,13 @@ protected:
     void paintEvent(QPaintEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
     void mouseDoubleClickEvent(QMouseEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
 
 private:
     int m_dropRow{-1};
+    ChipHit m_pressedChip;
+    QPoint m_pressPosition;
 };
 
 class PolicyEditorPage : public QWidget {
@@ -57,7 +85,7 @@ public:
     void focusFilter();
     [[nodiscard]] QList<int> selectedRows() const;
     [[nodiscard]] PolicyTableModel *model() const { return m_model; }
-    [[nodiscard]] QTableView *view() const { return m_view; }
+    [[nodiscard]] PolicyTableView *view() const { return m_view; }
 
 signals:
     void statusMessage(const QString &text);
@@ -79,6 +107,10 @@ private:
 public:
     /// Size every column to its content, capped to keep the table readable.
     void fitColumnsToContent();
+    /// Restrict the editor to the rules that reference one object; every section
+    /// header stays visible so the policy structure remains readable.
+    void filterByObject(const core::Uuid &objectId);
+    void clearObjectFilter();
 
 private:
     void applyObjectDropFromLibrary();
@@ -93,6 +125,8 @@ private:
     PolicyTableView *m_view{nullptr};
     QLineEdit *m_filter{nullptr};
     QComboBox *m_policySelector{nullptr};
+    QWidget *m_objectFilterChip{nullptr};
+    QLabel *m_objectFilterLabel{nullptr};
     QLabel *m_summary{nullptr};
     QLabel *m_emptyHint{nullptr};
     QToolBar *m_toolBar{nullptr};

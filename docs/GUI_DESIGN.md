@@ -83,17 +83,34 @@ Interaction model:
 | Filter | The filter box in the editor tool bar (matches name, objects, action, comment) |
 | Preview the output | Preview button: the generated ruleset with copy-to-clipboard |
 
-Object columns are painted as chips (icon plus name) by `ObjectChipsDelegate`. The
-delegate reports the width its chips actually need, so columns open wide enough to
-read full object names instead of a truncated fragment; only genuinely overflowing
-cells elide and add a `+n` counter. *Fit columns to content* is available from the
-context menu. The underlying cell data is a list of object UUIDs — never rendered
-text — which is what makes drag and drop and "Where used" reliable.
+Object columns are painted as chips (icon plus name) by `ObjectChipsDelegate`, and
+**every object is always visible**: when a cell needs more room it wraps onto
+additional lines and the row grows to fit, instead of eliding names or hiding the
+overflow behind a `+n` counter. Nothing is truncated — the service column spells out
+`HTTPS 443`, because the port is part of a service's identity. Row heights are
+recomputed from the *current* column width, so narrowing a column makes the cells
+taller and widening it flattens them again. The underlying cell data is a list of
+object UUIDs — never rendered text — which is what makes drag and drop and
+"Where used" reliable.
 
-A disabled rule is **struck through** and dimmed, and its chips are drawn at
-reduced opacity: the Forcepoint convention, and unambiguous at a glance. The action
-column is painted in one pass with the verdict colour (green allow, red deny, amber
-reject), so the label is crisp rather than doubled.
+A disabled rule is marked by **one continuous line across the whole row**, drawn
+over every column, and its chips are dimmed. Per-word text decoration was tried and
+rejected: it breaks at chip boundaries and looks nothing like the Forcepoint
+console. The action column is painted in one pass with the verdict colour (green
+allow, red deny, amber reject), so the label is crisp rather than doubled.
+
+### Working with a single element
+
+| Action | How |
+| --- | --- |
+| Open a rule's properties | Double-click anywhere on the rule (object cells included) |
+| Pick replacement objects | *Choose objects for this column…* in the context menu, or the rule dialog |
+| Act on one object in a cell | Right-click the chip: edit that object, remove it from this column, or show the rules that use it |
+| Move one object between cells | Drag the chip itself; the drag carries that object, not the row |
+| See which rules use an object | *Show in policy table* from the object library, or the chip menu; the tool bar shows a removable *Using: …* filter |
+
+Filtering never removes a section header: the policy keeps its structure, and every
+group stays visible while individual rules are hidden — the Forcepoint behaviour.
 
 Section headers span all columns, are painted as a full-width band with a
 collapse glyph, and their collapsed state is persisted per section.

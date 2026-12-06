@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="t">
+<title id="t">Concept 22 — shield with notched rim and bold wolf head</title>
+<path fill="#20364A" d="M36 32H220V120C220 178 184 214 128 244C72 214 36 178 36 120Z"/>
+<g fill="#E5EDF3">
+<rect x="60" y="32" width="28" height="26"/>
+<rect x="114" y="32" width="28" height="26"/>
+<rect x="168" y="32" width="28" height="26"/>
+</g>
+<path fill="#E5EDF3" d="M72 116L128 86L184 116L172 172L128 206L84 172Z"/>
+<path fill="#20364A" d="M104 134L128 146L152 134L146 158L128 172L110 158Z"/>
+<path fill="#527B98" d="M128 86L184 116L172 172L128 206Z" opacity="0.45"/>
+</svg>

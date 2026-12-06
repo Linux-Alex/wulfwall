@@ -73,6 +73,11 @@ public:
     void refreshIcons();
     [[nodiscard]] QTreeView *treeView() const { return m_tree; }
 
+signals:
+    /// The operator asked to see which rules use an object.
+    void showRulesUsing(const core::Uuid &objectId);
+
+
 private:
     void createObject();
     void editSelected();

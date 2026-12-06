@@ -356,6 +356,13 @@ ObjectLibraryPage::ObjectLibraryPage(application::Workspace &workspace, ThemeMan
         connect(editEntry, &QAction::triggered, this, [this] { editSelected(); });
         QAction *usageEntry = contextMenu.addAction(QStringLiteral("Where used"));
         connect(usageEntry, &QAction::triggered, this, [this] { showUsage(); });
+        QAction *inPolicy = contextMenu.addAction(QStringLiteral("Show in policy table"));
+        connect(inPolicy, &QAction::triggered, this, [this] {
+            const QList<core::Uuid> ids =
+                m_model->objectIdsFor(m_tree->selectionModel()->selectedIndexes());
+            if (!ids.isEmpty())
+                emit showRulesUsing(ids.first());
+        });
         QAction *groupEntry = contextMenu.addAction(QStringLiteral("Add to group..."));
         connect(groupEntry, &QAction::triggered, this, [this] { addToSelectedGroup(); });
         contextMenu.addSeparator();

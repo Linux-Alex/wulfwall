@@ -33,6 +33,7 @@
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 namespace ww::gui {
@@ -67,6 +68,84 @@ QList<domain::ObjectType> allowedTypesFor(PolicyTableModel::Column column)
 }
 
 } // namespace
+
+
+ChipHit PolicyTableView::chipAt(const QPoint &viewportPos) const
+{
+    ChipHit hit;
+    const QModelIndex index = indexAt(viewportPos);
+    if (!index.isValid() || model() == nullptr)
+        return hit;
+    const QVariant refsValue = index.data(PolicyTableModel::ObjectRefsRole);
+    if (!refsValue.isValid())
+        return hit;
+    const auto *chipsDelegate = qobject_cast<ObjectChipsDelegate *>(itemDelegate());
+    if (chipsDelegate == nullptr)
+        return hit;
+
+    const auto refs = refsValue.value<QList<domain::ObjectRef>>();
+    const QRect cellRect = visualRect(index);
+    const auto chips = ObjectChipsDelegate::layoutChips(
+        refs, cellRect.width(), font(), cellRect);
+    for (int i = 0; i < chips.size() && i < refs.size(); ++i) {
+        if (!chips.at(i).rect.contains(viewportPos))
+            continue;
+        hit.valid = true;
+        hit.index = index;
+        hit.objectId = refs.at(i).id;
+        hit.rect = chips.at(i).rect;
+        return hit;
+    }
+    return hit;
+}
+
+void PolicyTableView::refreshRowHeights()
+{
+    if (model() == nullptr)
+        return;
+    // Multi-line cells need real row heights. The required height depends on the
+    // *current* column width, which a delegate's sizeHint cannot see, so the view
+    // computes it from the same chip layout the delegate paints with.
+    const auto *chipsDelegate = qobject_cast<ObjectChipsDelegate *>(itemDelegate());
+    if (chipsDelegate == nullptr) {
+        resizeRowsToContents();
+        return;
+    }
+    const int columns[] = {PolicyTableModel::Source, PolicyTableModel::Destination,
+                           PolicyTableModel::Service, PolicyTableModel::Zones};
+    const int lineHeight = QFontMetrics(font()).height() + 5 + 2;
+    for (int row = 0; row < model()->rowCount(); ++row) {
+        if (!indexModel(row))
+            continue;
+        int lines = 1;
+        for (const int column : columns) {
+            const QModelIndex cell = model()->index(row, column);
+            const QVariant refsValue = cell.data(PolicyTableModel::ObjectRefsRole);
+            if (!refsValue.isValid())
+                continue;
+            const auto refs = refsValue.value<QList<domain::ObjectRef>>();
+            if (refs.isEmpty())
+                continue;
+            const auto chips = ObjectChipsDelegate::layoutChips(
+                refs, columnWidth(column), font(), QRect(0, 0, columnWidth(column), 0));
+            int rowLines = 1;
+            for (const ChipRect &chip : chips)
+                rowLines = std::max(rowLines, chip.rect.top() / lineHeight + 1);
+            lines = std::max(lines, rowLines);
+        }
+        const int height = indexIsSectionRow(row)
+            ? std::max(28, verticalHeader()->defaultSectionSize())
+            : lines * lineHeight + 6;
+        setRowHeight(row, std::max(height, 22));
+    }
+}
+
+bool PolicyTableView::indexModel(int row) const { return model() != nullptr && row >= 0; }
+
+bool PolicyTableView::indexIsSectionRow(int row) const
+{
+    return model() != nullptr && model()->index(row, 0).data(PolicyTableModel::IsSectionRowRole).toBool();
+}
 
 PolicyTableView::PolicyTableView(QWidget *parent) : QTableView(parent)
 {
@@ -123,6 +202,26 @@ void PolicyTableView::dropEvent(QDropEvent *event)
 void PolicyTableView::paintEvent(QPaintEvent *event)
 {
     QTableView::paintEvent(event);
+
+    // One continuous strike line across every column of a disabled rule, drawn
+    // over the finished cells so it is not broken by chip or column boundaries.
+    if (model() != nullptr) {
+        QPainter strikePainter(viewport());
+        for (int row = 0; row < model()->rowCount(); ++row) {
+            if (!model()->index(row, 0).data(PolicyTableModel::DisabledRole).toBool())
+                continue;
+            const int y = rowViewportPosition(row) + rowHeight(row) / 2;
+            if (y < 0 || y > viewport()->height())
+                continue;
+            QColor colour = palette().color(QPalette::Text);
+            colour.setAlpha(150);
+            QPen pen(colour);
+            pen.setWidth(1);
+            strikePainter.setPen(pen);
+            strikePainter.drawLine(0, y, viewport()->width(), y);
+        }
+    }
+
     if (m_dropRow < 0)
         return;
     QPainter painter(viewport());
@@ -175,6 +274,34 @@ void PolicyTableView::keyPressEvent(QKeyEvent *event)
     QTableView::keyPressEvent(event);
 }
 
+void PolicyTableView::mousePressEvent(QMouseEvent *event)
+{
+    QTableView::mousePressEvent(event);
+    m_pressPosition = event->position().toPoint();
+    m_pressedChip = event->button() == Qt::LeftButton ? chipAt(m_pressPosition) : ChipHit{};
+}
+
+void PolicyTableView::mouseMoveEvent(QMouseEvent *event)
+{
+    // Dragging out of a chip carries that single object, so one element can be
+    // moved between columns without dragging the whole rule.
+    if (m_pressedChip.valid && (event->buttons() & Qt::LeftButton) != 0
+        && (event->position().toPoint() - m_pressPosition).manhattanLength()
+            >= QApplication::startDragDistance()) {
+        auto *mime = new QMimeData;
+        const QJsonArray ids{core::uuidToString(m_pressedChip.objectId)};
+        mime->setData(QString::fromLatin1(PolicyTableModel::ObjectMimeType),
+                      QJsonDocument(ids).toJson(QJsonDocument::Compact));
+        auto *drag = new QDrag(this);
+        drag->setMimeData(mime);
+        emit chipDragStarted(m_pressedChip.objectId);
+        m_pressedChip = ChipHit{};
+        drag->exec(Qt::CopyAction | Qt::MoveAction, Qt::CopyAction);
+        return;
+    }
+    QTableView::mouseMoveEvent(event);
+}
+
 void PolicyTableView::mouseDoubleClickEvent(QMouseEvent *event)
 {
     const QModelIndex index = indexAt(event->position().toPoint());
@@ -188,10 +315,11 @@ void PolicyTableView::mouseDoubleClickEvent(QMouseEvent *event)
         policyModel->toggleSectionCollapsed(index.row());
         return;
     }
-    // Double click in an object column opens the object picker, which is much
-    // faster than typing comma separated names.
-    if (policyModel != nullptr && policyModel->columnAcceptsObjects(column)) {
-        emit doubleClicked(index);
+    // Double click on any part of a rule opens its properties. Picking replacement
+    // objects is available from the same dialog and from the context menu, but it is
+    // not the default action.
+    if (policyModel != nullptr) {
+        emit ruleActivated(index.row());
         return;
     }
     QTableView::mouseDoubleClickEvent(event);
@@ -245,22 +373,12 @@ void PolicyEditorPage::buildUi()
     m_summary->setContentsMargins(10, 4, 10, 6);
     layout->addWidget(m_summary);
 
-    connect(m_view, &QTableView::doubleClicked, this, [this](const QModelIndex &index) {
-        if (index.column() == PolicyTableModel::Name || index.column() == PolicyTableModel::Comment)
-            return; // inline editing handles these
-        const auto column = static_cast<PolicyTableModel::Column>(index.column());
-        if (!m_model->columnAcceptsObjects(column))
-            return;
-        const QModelIndex current = m_view->currentIndex();
-        Q_UNUSED(current);
-        ObjectPickerDialog picker(m_workspace, m_theme, m_icons, allowedTypesFor(column), this);
-        if (picker.exec() != QDialog::Accepted)
-            return;
-        const QList<core::Uuid> selected = picker.selectedObjects();
-        if (selected.isEmpty())
-            return;
-        (void)m_model->dropObjectsIntoRule(index.row(), column, selected,
-                                          /*keepExisting=*/false);
+    // Double click on a rule opens its properties dialog (object picking lives
+    // inside that dialog and in the context menu).
+    connect(m_view, &PolicyTableView::ruleActivated, this,
+            [this](int row) { showRuleProperties(row); });
+    connect(m_view, &PolicyTableView::chipDragStarted, this, [this](const core::Uuid &) {
+        emit statusMessage(QStringLiteral("Dragging one object; drop it on a column of a rule"));
     });
     connect(m_view->selectionModel(), &QItemSelectionModel::selectionChanged, this,
             [this] { updateActions(); });
@@ -269,7 +387,10 @@ void PolicyEditorPage::buildUi()
             m_model->toggleSectionCollapsed(index.row());
     });
     connect(m_view->horizontalHeader(), &QHeaderView::sectionResized, this,
-            [this] { updateSectionSpans(); });
+            [this] {
+                updateSectionSpans();
+                m_view->refreshRowHeights();
+            });
 
     // Right-click anywhere in the table: on a rule, on a cell, or on empty space.
     m_view->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -402,6 +523,23 @@ void PolicyEditorPage::buildToolBar(QToolBar *toolBar)
     m_filter->setClearButtonEnabled(true);
     m_filter->setMaximumWidth(240);
     m_filter->setToolTip(QStringLiteral("Filter by rule name, object name, action or comment"));
+
+    // Shows the active "rules using object X" filter, with a clear button.
+    auto *filterChip = new QWidget;
+    auto *filterChipLayout = new QHBoxLayout(filterChip);
+    filterChipLayout->setContentsMargins(0, 0, 0, 0);
+    filterChipLayout->setSpacing(4);
+    m_objectFilterLabel = new QLabel;
+    m_objectFilterLabel->setProperty("role", "badge");
+    auto *clearFilter = new QToolButton;
+    clearFilter->setText(QStringLiteral("Clear"));
+    clearFilter->setToolTip(QStringLiteral("Show every rule again"));
+    connect(clearFilter, &QToolButton::clicked, this, [this] { clearObjectFilter(); });
+    filterChipLayout->addWidget(m_objectFilterLabel);
+    filterChipLayout->addWidget(clearFilter);
+    filterChip->setVisible(false);
+    m_objectFilterChip = filterChip;
+    m_toolBar->addWidget(filterChip);
     m_toolBar->addWidget(m_filter);
     connect(m_filter, &QLineEdit::textChanged, this, [this](const QString &text) {
         m_model->setFilterText(text);
@@ -464,6 +602,7 @@ void PolicyEditorPage::refresh()
     }
     m_model->refresh();
     updateSectionSpans();
+    m_view->refreshRowHeights();
     updateActions();
 }
 
@@ -472,6 +611,28 @@ void PolicyEditorPage::refreshIcons()
     const ThemeTokens &tokens = m_theme.tokens();
     for (const auto &binding : m_iconBindings)
         binding.first->setIcon(m_icons.icon(binding.second, tokens.text, 16));
+}
+
+void PolicyEditorPage::filterByObject(const core::Uuid &objectId)
+{
+    m_model->setObjectFilter(objectId);
+    m_view->refreshRowHeights();
+    if (m_objectFilterChip != nullptr) {
+        m_objectFilterChip->setVisible(!objectId.isNull());
+        if (m_objectFilterLabel != nullptr && !objectId.isNull()) {
+            m_objectFilterLabel->setText(
+                QStringLiteral("Using: %1").arg(m_workspace.objectName(objectId)));
+        }
+    }
+    updateSectionSpans();
+    updateActions();
+    emit statusMessage(QStringLiteral("Showing rules that use %1")
+                           .arg(m_workspace.objectName(objectId)));
+}
+
+void PolicyEditorPage::clearObjectFilter()
+{
+    filterByObject(core::Uuid{});
 }
 
 void PolicyEditorPage::focusFilter()
@@ -516,8 +677,8 @@ void PolicyEditorPage::fitColumnsToContent()
 {
     m_view->resizeColumnsToContents();
     for (int column = 0; column < PolicyTableModel::ColumnCount; ++column) {
-        if (m_view->columnWidth(column) > 460)
-            m_view->setColumnWidth(column, 460);
+        if (m_view->columnWidth(column) > 360)
+            m_view->setColumnWidth(column, 360);
         if (m_view->columnWidth(column) < 46)
             m_view->setColumnWidth(column, 46);
     }
@@ -568,6 +729,9 @@ bool PolicyEditorPage::moveSelectedRules(int delta)
 void PolicyEditorPage::showContextMenu(const QPoint &position)
 {
     const QModelIndex index = m_view->indexAt(position);
+    // Resolve the individual chip under the cursor, so the menu can act on one
+    // element instead of only on the selected rules.
+    const ChipHit chip = m_view->chipAt(position);
     QMenu menu(this);
     const ThemeTokens &tokens = m_theme.tokens();
     Q_UNUSED(tokens);
@@ -578,8 +742,42 @@ void PolicyEditorPage::showContextMenu(const QPoint &position)
                     [this, index] { m_model->toggleSectionCollapsed(index.row()); });
         } else {
             const auto column = static_cast<PolicyTableModel::Column>(index.column());
+            if (chip.valid) {
+                const domain::NetworkObject *object = m_workspace.findObject(chip.objectId);
+                QAction *editObject = menu.addAction(
+                    QStringLiteral("Edit \"%1\"...")
+                        .arg(object != nullptr ? object->name : QStringLiteral("object")));
+                connect(editObject, &QAction::triggered, this, [this, chip] {
+                    const domain::NetworkObject *target = m_workspace.findObject(chip.objectId);
+                    if (target == nullptr)
+                        return;
+                    ObjectEditorDialog dialog(m_workspace, m_theme, m_icons,
+                                              ObjectEditorDialog::Mode::Edit, *target, this);
+                    if (dialog.exec() != QDialog::Accepted)
+                        return;
+                    (void)m_undo.execute(std::make_unique<application::ObjectCommand>(
+                        m_workspace, application::ObjectCommand::Mode::Update, *target,
+                        dialog.result()));
+                    m_model->refresh();
+                });
+                QAction *removeChip = menu.addAction(QStringLiteral("Remove this object"));
+                connect(removeChip, &QAction::triggered, this, [this, chip] {
+                    (void)m_model->removeObjectFromRule(chip.index.row(),
+                                                       static_cast<PolicyTableModel::Column>(
+                                                           chip.index.column()),
+                                                       chip.objectId);
+                });
+                QAction *showRules = menu.addAction(QStringLiteral("Show rules using this object"));
+                connect(showRules, &QAction::triggered, this, [this, chip] {
+                    m_model->setObjectFilter(chip.objectId);
+                    m_view->refreshRowHeights();
+                    emit statusMessage(QStringLiteral("Showing rules that use %1")
+                                           .arg(m_workspace.objectName(chip.objectId)));
+                });
+                menu.addSeparator();
+            }
             if (m_model->columnAcceptsObjects(column)) {
-                QAction *pick = menu.addAction(QStringLiteral("Select objects..."));
+                QAction *pick = menu.addAction(QStringLiteral("Choose objects for this column..."));
                 connect(pick, &QAction::triggered, this, [this, index, column] {
                     ObjectPickerDialog picker(m_workspace, m_theme, m_icons, allowedTypesFor(column),
                                               this);

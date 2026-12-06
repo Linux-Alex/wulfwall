@@ -320,6 +320,11 @@ void MainWindow::buildPages()
     m_pageIndices.insert(static_cast<int>(PageId::NatPolicies), m_pages->addWidget(natPage));
 
     m_objectLibrary = new ObjectLibraryPage(m_workspace, m_theme, m_icons, m_undo);
+    connect(m_objectLibrary, &ObjectLibraryPage::showRulesUsing, this,
+            [this](const core::Uuid &objectId) {
+                showPage(PageId::AccessPolicies);
+                m_policyEditor->filterByObject(objectId);
+            });
     m_pageIndices.insert(static_cast<int>(PageId::Objects), m_pages->addWidget(m_objectLibrary));
 
     m_topology = new TopologyPage(m_workspace, m_theme, m_icons);
@@ -355,6 +360,11 @@ void MainWindow::buildDocks()
     // The dock hosts its own library instance: a QWidget can only have one
     // parent, so the page and the dock cannot share one object.
     m_objectLibraryDock = new ObjectLibraryPage(m_workspace, m_theme, m_icons, m_undo);
+    connect(m_objectLibraryDock, &ObjectLibraryPage::showRulesUsing, this,
+            [this](const core::Uuid &objectId) {
+                showPage(PageId::AccessPolicies);
+                m_policyEditor->filterByObject(objectId);
+            });
     m_objectDock->setWidget(m_objectLibraryDock);
     m_objectDock->setMinimumWidth(290);
     // The library lives on the right: a left dock would push the navigation strip

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="t">
+<title id="t">Concept 15 — shield with battlement band and wolf-eye slit</title>
+<path fill="#20364A" d="M40 32H216V136C216 184 180 216 128 240C76 216 40 184 40 136Z"/>
+<path fill="#E5EDF3" d="M40 88H216V100H40Z"/>
+<path fill="#E5EDF3" d="M56 88V68H84V88ZM104 88V68H132V88ZM152 88V68H180V88Z"/>
+<path fill="#527B98" d="M96 132L128 112L160 132L128 148Z"/>
+<path fill="#A8C1D2" d="M128 112L160 132L128 148Z"/>
+<path fill="#E5EDF3" d="M120 156H136V200H120Z"/>
+</svg>

@@ -20,6 +20,16 @@ This folder holds logo concepts for Wulfwall. **The application currently uses
 | `logo-concept-10-arrowwall.svg` | Traffic stopped at a wall | Clearest `firewall` metaphor, least heraldic |
 | `logo-concept-11-lock-shield.svg` | Shield-padlock with wolf-ear crest | Combines lock and wolf; busiest of the set |
 | `logo-concept-12-diamond.svg` | Layered shield diamond | Compact, geometric, high contrast |
+| **`logo-concept-13-crenellated-shield-wolf.svg`** | **Crenellated shield containing a wolf head** | Wolf plus wall in one closed shape; reads at 16 px |
+| **`logo-concept-14-wolf-negative-wall.svg`** | **Wolf silhouette in the negative space of a wall** | Most literal wolf-plus-wall; strong at large sizes |
+| **`logo-concept-15-wall-band-eye.svg`** | **Shield, battlement band, wolf-eye slit** | Cleanest shield variant; the band reads as masonry |
+| **`logo-concept-16-blocks-w.svg`** | **Monogram W assembled from wall blocks** | Closest to concept 2, with the wall as material |
+| **`logo-concept-17-gate-arch-wolf.svg`** | **Wolf head inside a gate arch** | Town-gate metaphor; very legible silhouette |
+| **`logo-concept-18-wolf-merlon-mark.svg`** | **Wolf head between two merlons** | Compact app-icon shape, survives 16 px |
+| **`logo-concept-19-ear-crest.svg`** | **Wolf-ear crest above a battlement** | Heraldic but restrained; strong vertical rhythm |
+| **`logo-concept-20-flat-wolf-band.svg`** | **Flat wolf head carved out of a wall band** | Most modern/flat; good for UI headers |
+| **`logo-concept-21-hex-badge.svg`** | **Hexagonal badge, crenellated top, wolf eye** | Technical badge; hex reads as network | 
+| **`logo-concept-22-notch-rim.svg`** | **Shield with notched rim and bold wolf head** | Boldest shield; notches carry the wall idea |
 | `logo-concept-wolf-shield.svg` | Earlier generated wolf-shield outline (single stroke) | Monochrome, tints with the theme |
 
 ## Technical notes
@@ -29,6 +39,20 @@ This folder holds logo concepts for Wulfwall. **The application currently uses
 - The in-use mark carries its own palette and is rendered **untinted** by
   `IconProvider::brandPixmap()`. Theme-aware variants should keep the same
   geometry and change only the fills, like `logo-wulfwall-dark.svg` does.
+## Direction taken from the operator's feedback
+
+Concepts 13-22 follow the stated preference for **a wolf plus something resembling
+the wall**, in the spirit of the liked concepts 2 (monogram), 5 (wolf head),
+7 (flow) and 8 (grid). They share the current mark's palette so they can be swapped
+in without touching the theme:
+
+| Token | Value |
+| --- | --- |
+| Deep | `#20364A` |
+| Mid | `#527B98` |
+| Pale | `#A8C1D2` |
+| Light | `#E5EDF3` |
+
 - Judged criteria, in order: legibility at 16 px, distinction from generic
   `shield + padlock` security logos, a hint of the wolf without illustration, and
   a silhouette that still reads when flattened to one colour (for favicons and

@@ -30,15 +30,9 @@ void PolicyTableModel::refresh()
     const domain::Policy &policy = m_workspace.policy();
     int number = 0;
     for (const domain::PolicySection &section : policy.sections) {
-        const bool visible = [&] {
-            if (m_filter.isEmpty())
-                return true;
-            for (const domain::Rule &rule : section.rules) {
-                if (matchesFilter(rule))
-                    return true;
-            }
-            return false;
-        }();
+        // Every section header is always shown: a filtered policy keeps its
+        // structure, which is how the section list stays navigable.
+        const bool visible = true;
         if (!visible)
             continue;
         RowEntry header;
@@ -49,7 +43,7 @@ void PolicyTableModel::refresh()
             continue;
         for (const domain::Rule &rule : section.rules) {
             ++number;
-            if (!m_filter.isEmpty() && !matchesFilter(rule))
+            if (!matchesFilter(rule))
                 continue;
             RowEntry entry;
             entry.section = false;
@@ -71,8 +65,29 @@ void PolicyTableModel::setFilterText(const QString &text)
     refresh();
 }
 
+bool PolicyTableModel::ruleUsesObject(const domain::Rule &rule) const
+{
+    if (m_objectFilter.isNull())
+        return true;
+    const auto contains = [this](const QList<core::Uuid> &refs) {
+        return refs.contains(m_objectFilter);
+    };
+    return contains(rule.sources) || contains(rule.destinations) || contains(rule.services)
+        || contains(rule.zones) || rule.scheduleId == m_objectFilter;
+}
+
+void PolicyTableModel::setObjectFilter(const core::Uuid &objectId)
+{
+    if (m_objectFilter == objectId)
+        return;
+    m_objectFilter = objectId;
+    refresh();
+}
+
 bool PolicyTableModel::matchesFilter(const domain::Rule &rule) const
 {
+    if (!ruleUsesObject(rule))
+        return false;
     if (m_filter.isEmpty())
         return true;
     const auto haystack = QStringLiteral("%1 %2 %3 %4 %5 %6")
@@ -349,15 +364,14 @@ QVariant PolicyTableModel::data(const QModelIndex &index, int role) const
             return rule->enabled ? Qt::Checked : Qt::Unchecked;
         return {};
 
-    case Qt::FontRole: {
-        QFont font;
-        if (!rule->enabled) {
-            // A disabled rule is struck through, which is the Forcepoint
-            // convention and is unmistakable at a glance.
-            font.setStrikeOut(true);
-        }
-        return font;
-    }
+    case DisabledRole:
+        return !rule->enabled;
+
+    case Qt::FontRole:
+        // Deliberately no strike-out decoration here: the delegate draws a single
+        // continuous line across the row, because per-word decoration breaks up at
+        // chip boundaries and looks nothing like the Forcepoint console.
+        return QFont();
 
     case Qt::ForegroundRole:
         if (!rule->enabled)

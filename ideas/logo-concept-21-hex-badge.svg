@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="t">
+<title id="t">Concept 21 — hexagonal badge, crenellated top, wolf eye</title>
+<path fill="#20364A" d="M128 20L224 70V62H200V78H168V62H88V78H56V62H32V70Z"/>
+<path fill="#20364A" d="M32 78L128 28L224 78V166L128 232L32 166Z"/>
+<path fill="#527B98" d="M64 96L128 62L192 96V156L128 196L64 156Z"/>
+<path fill="#E5EDF3" d="M96 118L128 102L160 118L128 142Z"/>
+<path fill="#20364A" d="M116 118L128 124L140 118L128 136Z"/>
+</svg>
