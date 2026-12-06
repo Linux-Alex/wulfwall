@@ -39,6 +39,10 @@ int main(int argc, char *argv[])
         QStringLiteral("Render the main window to an image file and exit."),
         QStringLiteral("path"));
     parser.addOption(screenshotOption);
+    QCommandLineOption noSeedOption(
+        QStringLiteral("no-seed"),
+        QStringLiteral("Open the database without creating the demonstration environment."));
+    parser.addOption(noSeedOption);
     QCommandLineOption captureOption(
         QStringLiteral("capture-pages"),
         QStringLiteral("Render every navigation page into a directory and exit."),
@@ -50,6 +54,7 @@ int main(int argc, char *argv[])
     options.databasePath = parser.value(dbOption);
     if (options.databasePath.isEmpty())
         options.databasePath = ww::core::Paths::defaultDatabasePath();
+    options.seedDemoData = !parser.isSet(noSeedOption);
 
     auto workspace = ww::application::Workspace::open(options);
     if (!workspace) {

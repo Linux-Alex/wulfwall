@@ -78,6 +78,16 @@ QString Paths::cacheDir()
 
 QString Paths::stateDir()
 {
+    // A test or container run may need the state (logs, deployment artefacts,
+    // backups) next to its data. WULFWALL_STATE_DIR wins; otherwise a redirected
+    // WULFWALL_DATA_DIR keeps state beside it, so a temporary workspace never
+    // writes into the operator's real state directory.
+    const QString explicitOverride = qEnvironmentVariable("WULFWALL_STATE_DIR");
+    if (!explicitOverride.isEmpty())
+        return QDir::cleanPath(explicitOverride);
+    const QString dataOverride = qEnvironmentVariable("WULFWALL_DATA_DIR");
+    if (!dataOverride.isEmpty())
+        return QDir::cleanPath(dataOverride) + QStringLiteral("/state");
     return standardLocation(QStandardPaths::GenericStateLocation, QStringLiteral("local/state"));
 }
 

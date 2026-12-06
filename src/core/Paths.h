@@ -20,7 +20,9 @@ public:
     [[nodiscard]] static QString configDir();
     /// ~/.cache/wulfwall
     [[nodiscard]] static QString cacheDir();
-    /// ~/.local/state/wulfwall (logs, audit trail, artifacts)
+    /// ~/.local/state/wulfwall (logs, audit trail, artifacts). Honours
+    /// WULFWALL_STATE_DIR, and follows WULFWALL_DATA_DIR when set so a temporary
+    /// workspace keeps its artifacts with it.
     [[nodiscard]] static QString stateDir();
 
     /// Default configuration database.
