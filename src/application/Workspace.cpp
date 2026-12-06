@@ -367,7 +367,8 @@ core::Result<domain::Revision> Workspace::captureRevision(const QString &note)
     recordAudit(QStringLiteral("policy"), QStringLiteral("revision.capture"), m_policy.name,
                 QString::fromLatin1(domain::audit::OutcomeOk),
                 QStringLiteral("revision %1: %2").arg(number).arg(revision.summary));
-    reloadPolicy();
+    if (const auto reloadStatus = reloadPolicy(); !reloadStatus)
+        qCWarning(lcDb) << "cannot reload the policy after capture:" << reloadStatus.error().toString();
     emit changed(WorkspaceChange::Revisions);
     return revision;
 }
@@ -419,9 +420,7 @@ core::Status Workspace::restoreRevision(const core::Uuid &revisionId)
     recordAudit(QStringLiteral("policy"), QStringLiteral("revision.restore"), m_policy.name,
                 QString::fromLatin1(domain::audit::OutcomeOk),
                 QStringLiteral("restored revision %1").arg(revision->number));
-    reloadPolicy();
-    reloadAll();
-    return core::okStatus();
+    return reloadAll();
 }
 
 core::Result<compiler::DiffResult> Workspace::compareRevisions(const core::Uuid &olderId,
