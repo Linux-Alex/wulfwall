@@ -310,7 +310,6 @@ void PolicyTableView::mouseDoubleClickEvent(QMouseEvent *event)
         return;
     }
     auto *policyModel = qobject_cast<PolicyTableModel *>(model());
-    const auto column = static_cast<PolicyTableModel::Column>(index.column());
     if (policyModel != nullptr && policyModel->isSectionRow(index.row())) {
         policyModel->toggleSectionCollapsed(index.row());
         return;

@@ -158,8 +158,6 @@ void ObjectChipsDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         else if (option.state.testFlag(QStyle::State_MouseOver))
             painter->fillRect(option.rect, tokens.hover);
 
-        const QFontMetrics metrics(font);
-        const int height = chipHeight(font);
         const qreal dpr = option.widget != nullptr ? option.widget->devicePixelRatioF() : 1.0;
         const int width = option.rect.width();
         const auto chips = layoutChips(refs, width, font, option.rect);
