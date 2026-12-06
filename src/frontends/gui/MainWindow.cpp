@@ -1111,7 +1111,9 @@ void MainWindow::aboutDialog()
 {
     QMessageBox::about(
         this, QStringLiteral("About Wulfwall"),
-        QStringLiteral("<h3>Wulfwall %1</h3>"
+        QStringLiteral("<p><img src=\":/wulfwall/icons/logo-wulfwall.svg\" width=\"56\" "
+                       "height=\"56\"></p>"
+                       "<h3>Wulfwall %1</h3>"
                        "<p>Unified Network Security Management.</p>"
                        "<p>Manages existing Linux firewall tooling — nftables, iptables, Docker, "
                        "WireGuard and reverse proxies — through one policy model. It is not a new "

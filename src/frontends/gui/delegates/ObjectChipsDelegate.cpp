@@ -39,7 +39,11 @@ QSize ObjectChipsDelegate::sizeHint(const QStyleOptionViewItem &option,
         const QFontMetrics metrics(option.font);
         int width = 10;
         for (const domain::ObjectRef &ref : refs) {
-            width += metrics.horizontalAdvance(ref.name) + kIconSize + kChipPadding * 3
+            const QString label = index.column() == PolicyTableModel::Service
+                    && !ref.value.isEmpty()
+                ? QStringLiteral("%1 %2").arg(ref.name, ref.value)
+                : ref.name;
+            width += metrics.horizontalAdvance(label) + kIconSize + kChipPadding * 3
                 + kChipSpacing;
             if (width >= kMaxPreferredWidth)
                 break;
@@ -118,8 +122,13 @@ void ObjectChipsDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         const int chipHeight = std::min(option.rect.height() - 4,
                                         metrics.height() + kChipPadding);
 
+        const bool serviceColumn = column == PolicyTableModel::Service;
         for (const domain::ObjectRef &ref : refs) {
-            const QString name = ref.name;
+            // In the service column the port is part of the identity, so it is shown
+            // next to the name ("HTTPS 443"), as Firewall Builder does.
+            const QString name = serviceColumn && !ref.value.isEmpty()
+                ? QStringLiteral("%1 %2").arg(ref.name, ref.value)
+                : ref.name;
             const int textWidth = metrics.horizontalAdvance(name);
             const int chipWidth = textWidth + kIconSize + kChipPadding * 3;
             if (cursor.left() + chipWidth > option.rect.right() - 4) {
