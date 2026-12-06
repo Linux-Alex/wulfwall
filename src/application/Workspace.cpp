@@ -307,6 +307,184 @@ validation::PolicyValidator::Options Workspace::validatorOptions() const
     return options;
 }
 
+
+core::Result<domain::Revision> Workspace::captureRevision(const QString &note)
+{
+    if (m_policy.id.isNull())
+        return core::fail(core::ErrorCode::NotFound, QStringLiteral("no policy is selected"));
+    if (m_options.readOnly)
+        return core::fail(core::ErrorCode::PermissionDenied, QStringLiteral("read-only workspace"));
+
+    const validation::ValidationReport report =
+        validation::PolicyValidator::validate(m_policy, m_objectIndex, validatorOptions());
+
+    // Summary: rule counts plus how this revision differs from the previous one.
+    QStringList summaryLines;
+    summaryLines.append(QStringLiteral("%1 rule(s) in %2 section(s)")
+                            .arg(m_policy.ruleCount())
+                            .arg(m_policy.sections.size()));
+    if (const auto previous = m_policyRepository.latestRevision(m_policy.id)) {
+        const auto previousPolicy = previous->policy();
+        if (previousPolicy) {
+            const int ruleDelta = m_policy.ruleCount() - previousPolicy->ruleCount();
+            if (ruleDelta != 0) {
+                summaryLines.append(QStringLiteral("%1%2 rule(s)")
+                                        .arg(ruleDelta > 0 ? QStringLiteral("+") : QString())
+                                        .arg(ruleDelta));
+            }
+        }
+    }
+    if (report.blocksDeployment())
+        summaryLines.append(QStringLiteral("blocking findings: ") + report.summaryLine());
+
+    db::Transaction transaction(*m_database);
+    if (!transaction.startedSuccessfully())
+        return std::unexpected(transaction.startError());
+
+    const int number = m_policy.revisionNumber + 1;
+    domain::Revision revision =
+        domain::Revision::capture(m_policy, number, summaryLines.join(QStringLiteral("; ")), m_actor);
+    revision.note = note;
+    revision.state = report.blocksDeployment() ? domain::RevisionState::Draft
+                                               : domain::RevisionState::Validated;
+    if (const auto status = m_policyRepository.insertRevision(revision); !status) {
+        transaction.rollback();
+        return std::unexpected(status.error());
+    }
+
+    m_policy.revisionNumber = number;
+    m_policy.state = revision.state;
+    m_policy.modifiedBy = m_actor;
+    m_policy.modifiedAt = QDateTime::currentDateTimeUtc();
+    if (const auto status = m_policyRepository.updatePolicyMeta(m_policy); !status) {
+        transaction.rollback();
+        return std::unexpected(status.error());
+    }
+
+    if (const auto status = transaction.commit(); !status)
+        return std::unexpected(status.error());
+
+    recordAudit(QStringLiteral("policy"), QStringLiteral("revision.capture"), m_policy.name,
+                QString::fromLatin1(domain::audit::OutcomeOk),
+                QStringLiteral("revision %1: %2").arg(number).arg(revision.summary));
+    reloadPolicy();
+    emit changed(WorkspaceChange::Revisions);
+    return revision;
+}
+
+core::Status Workspace::restoreRevision(const core::Uuid &revisionId)
+{
+    if (m_options.readOnly)
+        return core::fail(core::ErrorCode::PermissionDenied, QStringLiteral("read-only workspace"));
+    auto revision = m_policyRepository.loadRevision(revisionId);
+    if (!revision)
+        return std::unexpected(revision.error());
+    auto restored = revision->policy();
+    if (!restored)
+        return std::unexpected(restored.error());
+    if (restored->id != m_policy.id) {
+        return core::fail(core::ErrorCode::InvalidArgument,
+                          QStringLiteral("that revision belongs to a different policy"),
+                          m_policy.name);
+    }
+
+    db::Transaction transaction(*m_database);
+    if (!transaction.startedSuccessfully())
+        return std::unexpected(transaction.startError());
+
+    // Replace the document: remove every section (rules and references cascade) and
+    // re-insert the revision exactly as it was captured.
+    for (const domain::PolicySection &section : m_policy.sections) {
+        if (const auto status = m_policyRepository.deleteSection(section.id); !status) {
+            transaction.rollback();
+            return status;
+        }
+    }
+    for (const domain::PolicySection &section : restored->sections) {
+        if (const auto status = m_policyRepository.insertSection(m_policy.id, section); !status) {
+            transaction.rollback();
+            return status;
+        }
+        for (const domain::Rule &rule : section.rules) {
+            if (const auto status = m_policyRepository.insertRule(section.id, rule, rule.order);
+                !status) {
+                transaction.rollback();
+                return status;
+            }
+        }
+    }
+    if (const auto status = transaction.commit(); !status)
+        return status;
+
+    recordAudit(QStringLiteral("policy"), QStringLiteral("revision.restore"), m_policy.name,
+                QString::fromLatin1(domain::audit::OutcomeOk),
+                QStringLiteral("restored revision %1").arg(revision->number));
+    reloadPolicy();
+    reloadAll();
+    return core::okStatus();
+}
+
+core::Result<compiler::DiffResult> Workspace::compareRevisions(const core::Uuid &olderId,
+                                                              const core::Uuid &newerId)
+{
+    const auto older = m_policyRepository.loadRevision(olderId);
+    if (!older)
+        return std::unexpected(older.error());
+    const auto newer = m_policyRepository.loadRevision(newerId);
+    if (!newer)
+        return std::unexpected(newer.error());
+    const auto olderPolicy = older->policy();
+    if (!olderPolicy)
+        return std::unexpected(olderPolicy.error());
+    const auto newerPolicy = newer->policy();
+    if (!newerPolicy)
+        return std::unexpected(newerPolicy.error());
+
+    const auto olderCompiled =
+        compiler::NftablesCompiler::compile(*olderPolicy, m_objectIndex, compileContext());
+    if (!olderCompiled)
+        return std::unexpected(olderCompiled.error());
+    const auto newerCompiled =
+        compiler::NftablesCompiler::compile(*newerPolicy, m_objectIndex, compileContext());
+    if (!newerCompiled)
+        return std::unexpected(newerCompiled.error());
+
+    return compiler::ConfigDiff::unified(olderCompiled->content, newerCompiled->content);
+}
+
+core::Result<compiler::CompiledRuleset> Workspace::compileRevision(const core::Uuid &revisionId)
+{
+    const auto revision = m_policyRepository.loadRevision(revisionId);
+    if (!revision)
+        return std::unexpected(revision.error());
+    const auto policy = revision->policy();
+    if (!policy)
+        return std::unexpected(policy.error());
+    compiler::CompileContext context = compileContext();
+    context.revisionNumber = revision->number;
+    return compiler::NftablesCompiler::compile(*policy, m_objectIndex, context);
+}
+
+core::Status Workspace::markRevisionDeployed(const core::Uuid &revisionId, const core::Uuid &nodeId)
+{
+    auto revision = m_policyRepository.loadRevision(revisionId);
+    if (!revision)
+        return std::unexpected(revision.error());
+    const auto status =
+        m_policyRepository.setRevisionState(revisionId, domain::RevisionState::Deployed);
+    if (!status)
+        return status;
+    if (!nodeId.isNull()) {
+        if (const auto nodeStatus = m_nodeRepository.setDeployedRevision(
+                nodeId, revisionId, revision->number, QDateTime::currentDateTimeUtc());
+            !nodeStatus) {
+            return nodeStatus;
+        }
+    }
+    emit changed(WorkspaceChange::Revisions);
+    return core::okStatus();
+}
+
 compiler::CompileContext Workspace::compileContext() const
 {
     compiler::CompileContext context;

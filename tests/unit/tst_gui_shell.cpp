@@ -72,6 +72,7 @@ private slots:
     void multiLineCellsGrowRows();
     void objectFilterKeepsSectionHeaders();
     void doubleClickOpensRuleProperties();
+    void chipLabelsAreFullyLaidOut();
 
 private:
     std::unique_ptr<test::TempWorkspace> m_fixture;
@@ -378,8 +379,9 @@ void TestGuiShell::objectColumnsReportReadableWidth()
     for (int i = 0; i < 8; ++i)
         many.append(ref);
     const int availableWidth = 180;
-    const auto chips = ObjectChipsDelegate::layoutChips(many, availableWidth,
-                                                        QApplication::font(), QRect(0, 0, 180, 400));
+    const auto chips = ObjectChipsDelegate::layoutChips(
+        many, availableWidth, QApplication::font(), QRect(0, 0, 180, 400),
+        PolicyTableModel::Service);
     QCOMPARE(chips.size(), many.size());
     int lines = 1;
     for (const ChipRect &chip : chips)
@@ -547,6 +549,41 @@ void TestGuiShell::doubleClickOpensRuleProperties()
     QTest::mouseDClick(view.viewport(), Qt::LeftButton, Qt::NoModifier, rect.center());
     QTRY_VERIFY(spy.count() >= 1);
     QCOMPARE(spy.takeFirst().at(0).toInt(), row);
+}
+
+void TestGuiShell::chipLabelsAreFullyLaidOut()
+{
+    // "Any" used to be clipped: the layout measured the bare name while the paint
+    // step drew "name value", and the text rectangle ate its own right padding.
+    const QFont font = QApplication::font();
+    const QFontMetrics metrics(font);
+    const QRect origin(0, 0, 400, 40);
+
+    domain::ObjectRef any;
+    any.id = domain::anyObjectId();
+    any.name = QStringLiteral("Any");
+    any.type = domain::ObjectType::Any;
+    const auto anyChips = ObjectChipsDelegate::layoutChips({any}, 400, font, origin,
+                                                           PolicyTableModel::Source);
+    QCOMPARE(anyChips.size(), 1);
+    QVERIFY2(anyChips.first().rect.width() >= metrics.horizontalAdvance(QStringLiteral("Any")) + 24,
+             qPrintable(QStringLiteral("\"Any\" chip is only %1 px wide for a %2 px label")
+                            .arg(anyChips.first().rect.width())
+                            .arg(metrics.horizontalAdvance(QStringLiteral("Any")))));
+
+    // A service chip must be measured with its port included.
+    domain::ObjectRef https;
+    https.id = core::newUuid();
+    https.name = QStringLiteral("HTTPS");
+    https.value = QStringLiteral("443");
+    https.type = domain::ObjectType::TcpService;
+    const auto serviceChips = ObjectChipsDelegate::layoutChips({https}, 400, font, origin,
+                                                               PolicyTableModel::Service);
+    const int labelled = metrics.horizontalAdvance(QStringLiteral("HTTPS 443"));
+    QVERIFY2(serviceChips.first().rect.width() >= labelled + 24,
+             qPrintable(QStringLiteral("service chip is %1 px for a %2 px label")
+                            .arg(serviceChips.first().rect.width())
+                            .arg(labelled)));
 }
 
 int main(int argc, char *argv[])

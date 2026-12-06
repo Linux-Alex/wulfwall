@@ -86,7 +86,8 @@ ChipHit PolicyTableView::chipAt(const QPoint &viewportPos) const
     const auto refs = refsValue.value<QList<domain::ObjectRef>>();
     const QRect cellRect = visualRect(index);
     const auto chips = ObjectChipsDelegate::layoutChips(
-        refs, cellRect.width(), font(), cellRect);
+        refs, cellRect.width(), font(), cellRect,
+        static_cast<PolicyTableModel::Column>(index.column()));
     for (int i = 0; i < chips.size() && i < refs.size(); ++i) {
         if (!chips.at(i).rect.contains(viewportPos))
             continue;
@@ -127,7 +128,8 @@ void PolicyTableView::refreshRowHeights()
             if (refs.isEmpty())
                 continue;
             const auto chips = ObjectChipsDelegate::layoutChips(
-                refs, columnWidth(column), font(), QRect(0, 0, columnWidth(column), 0));
+                refs, columnWidth(column), font(), QRect(0, 0, columnWidth(column), 0),
+                static_cast<PolicyTableModel::Column>(column));
             int rowLines = 1;
             for (const ChipRect &chip : chips)
                 rowLines = std::max(rowLines, chip.rect.top() / lineHeight + 1);
@@ -351,7 +353,6 @@ void PolicyEditorPage::buildUi()
     auto *header = m_view->horizontalHeader();
     header->setSectionResizeMode(QHeaderView::Interactive);
     m_view->setColumnWidth(PolicyTableModel::RuleNumber, 52);
-    m_view->setColumnWidth(PolicyTableModel::Enabled, 42);
     m_view->setColumnWidth(PolicyTableModel::Name, 260);
     m_view->setColumnWidth(PolicyTableModel::Source, 210);
     m_view->setColumnWidth(PolicyTableModel::Destination, 210);

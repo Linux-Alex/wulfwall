@@ -25,6 +25,7 @@ wulfwall_add_test(tst_discovery_parsers unit/tst_discovery_parsers.cpp)
 wulfwall_add_test(tst_deployment unit/tst_deployment.cpp)
 wulfwall_add_test(tst_commands unit/tst_commands.cpp)
 wulfwall_add_test(tst_validation unit/tst_validation.cpp)
+wulfwall_add_test(tst_revisions unit/tst_revisions.cpp)
 
 # GUI model test: links the real model and bridge sources so chips data, drag
 # payloads and undo integration are verified against the shipping code.

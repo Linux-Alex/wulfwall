@@ -173,7 +173,7 @@ are never overwritten.
 | Topology | `QGraphicsScene` of internet, nodes, discovered interfaces, containers and known VPN/Docker networks; draggable; exports PNG/SVG |
 | Interfaces / Routing / Docker / VPN / Proxies / Monitoring | Tables fed by the last discovery snapshot |
 | Logs | Application log (follow, clear, copy) and the audit trail table |
-| Revisions | Revision list plus the JSON document of the selected revision |
+| Revisions | Capture a revision, compare two of them (compiled diff), restore one into the draft; the list shows number, state, summary and author |
 | Deployments | Deployment history with the recorded diff |
 | Settings | Theme, density, database path, backup, deployment-safety note |
 

@@ -224,9 +224,21 @@ DeploymentReport DeploymentEngine::run(const DeploymentRequest &request, const S
         if (!selectStatus)
             return fail(report, DeploymentStage::Compile, selectStatus.error(), callback);
     }
-    const auto compiled = m_workspace.compileDraft();
+    // Deploy the captured revision when one is given: the compiled artefact then
+    // corresponds exactly to what the operator reviewed.
+    core::Result<compiler::CompiledRuleset> compiled =
+        request.revisionId.isNull() ? m_workspace.compileDraft()
+                                   : m_workspace.compileRevision(request.revisionId);
     if (!compiled)
         return fail(report, DeploymentStage::Compile, compiled.error(), callback);
+    if (!request.revisionId.isNull()) {
+        const auto revision = m_workspace.policies().loadRevision(request.revisionId);
+        if (!revision) {
+            return fail(report, DeploymentStage::Compile, revision.error(), callback);
+        }
+        report.revisionId = revision->id;
+        report.revisionNumber = revision->number;
+    }
     reportStage(callback, DeploymentStage::Compile, true, report.stages);
 
     // -------------------------------------------------------------- diff ---
@@ -236,8 +248,17 @@ DeploymentReport DeploymentEngine::run(const DeploymentRequest &request, const S
     reportStage(callback, DeploymentStage::BuildDiff, true, report.stages);
 
     // ---------------------------------------------------------- validate ---
+    domain::Policy policyUnderTest = m_workspace.policy();
+    if (!request.revisionId.isNull()) {
+        const auto revision = m_workspace.policies().loadRevision(request.revisionId);
+        if (revision) {
+            const auto parsed = revision->policy();
+            if (parsed)
+                policyUnderTest = *parsed;
+        }
+    }
     const auto validation =
-        validation::PolicyValidator::validate(m_workspace.policy(), m_workspace.objectIndex(),
+        validation::PolicyValidator::validate(policyUnderTest, m_workspace.objectIndex(),
                                               m_workspace.validatorOptions());
     if (validation.blocksDeployment()) {
         auto error = core::Error(core::ErrorCode::ValidationFailure,
@@ -385,6 +406,13 @@ DeploymentReport DeploymentEngine::run(const DeploymentRequest &request, const S
     // ----------------------------------------------------- disarm rollback -
     if (auto disarmStatus = m_backend.disarmRollback(); !disarmStatus)
         return fail(report, DeploymentStage::DisarmRollback, disarmStatus.error(), callback);
+    if (!request.revisionId.isNull()) {
+        if (const auto markStatus = m_workspace.markRevisionDeployed(request.revisionId, node->id);
+            !markStatus) {
+            qCWarning(lcDeployment) << "cannot mark revision deployed:"
+                                    << markStatus.error().toString();
+        }
+    }
     report.rollbackArmed = false;
     if (auto updateStatus = deployments.updateOutcome(
             report.deploymentId, domain::DeploymentOutcome::Succeeded,

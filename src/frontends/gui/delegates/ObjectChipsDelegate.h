@@ -41,7 +41,8 @@ public:
     /// hit-testing a single chip under the mouse, so the two can never disagree.
     [[nodiscard]] static QList<ChipRect> layoutChips(const QList<domain::ObjectRef> &refs,
                                                      int availableWidth, const QFont &font,
-                                                     const QRect &origin);
+                                                     const QRect &origin,
+                                                     PolicyTableModel::Column column);
 
     /// Label drawn for one object in a column ("HTTPS 443" in the service column).
     [[nodiscard]] static QString chipLabel(const domain::ObjectRef &ref,

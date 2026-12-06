@@ -15,6 +15,10 @@ constexpr int kChipSpacing = 4;
 constexpr int kIconSize = 13;
 constexpr int kLineSpacing = 2;
 constexpr int kCellPadding = 4;
+/// Gap between the chip icon and its text.
+constexpr int kChipTextGap = 4;
+/// Extra room after the text so the last glyph is never clipped.
+constexpr int kChipTrailingPadding = 3;
 /// A column never grows beyond this width; a longer object name wraps to a second
 /// chip line instead of pushing the table off the screen.
 constexpr int kMaxColumnWidth = 340;
@@ -43,7 +47,8 @@ QString ObjectChipsDelegate::chipLabel(const domain::ObjectRef &ref,
 
 QList<ChipRect> ObjectChipsDelegate::layoutChips(const QList<domain::ObjectRef> &refs,
                                                  int availableWidth, const QFont &font,
-                                                 const QRect &origin)
+                                                 const QRect &origin,
+                                                 PolicyTableModel::Column column)
 {
     QList<ChipRect> chips;
     const QFontMetrics metrics(font);
@@ -53,8 +58,12 @@ QList<ChipRect> ObjectChipsDelegate::layoutChips(const QList<domain::ObjectRef> 
     const int right = origin.left() + availableWidth - kCellPadding;
 
     for (const domain::ObjectRef &ref : refs) {
-        const QString label = ref.name;
-        const int width = metrics.horizontalAdvance(label) + kIconSize + kChipPadding * 3;
+        // Measure exactly the label that will be drawn, otherwise a chip with a port
+        // ("HTTPS 443") is laid out too narrow and its text is cut off.
+        const QString label = chipLabel(ref, column);
+        const int textWidth = metrics.horizontalAdvance(label);
+        const int width = textWidth + kIconSize + kChipPadding * 2 + kChipTextGap
+            + kChipTrailingPadding;
         if (x + width > right && x > origin.left() + kCellPadding) {
             x = origin.left() + kCellPadding;
             y += height + kLineSpacing;
@@ -87,14 +96,16 @@ QSize ObjectChipsDelegate::sizeHint(const QStyleOptionViewItem &option,
         for (const domain::ObjectRef &ref : refs) {
             const QString label = chipLabel(ref, static_cast<PolicyTableModel::Column>(index.column()));
             widest = std::max(widest, metrics.horizontalAdvance(label) + kIconSize
-                                          + kChipPadding * 3 + kCellPadding * 2);
+                                          + kChipPadding * 2 + kChipTextGap
+                                          + kChipTrailingPadding + kCellPadding * 2);
         }
         if (widest > 0)
             base.setWidth(std::max(base.width(), std::min(widest, kMaxColumnWidth)));
 
         // Height: as many lines as the chips need at that width.
         const int width = std::max(base.width(), widest);
-        const auto chips = layoutChips(refs, width, option.font, QRect(0, 0, width, 0));
+        const auto chips = layoutChips(refs, width, option.font, QRect(0, 0, width, 0),
+                                       static_cast<PolicyTableModel::Column>(index.column()));
         int lines = 1;
         for (const ChipRect &chip : chips)
             lines = std::max(lines, (chip.rect.top() - kCellPadding) / (height + kLineSpacing) + 1);
@@ -160,7 +171,7 @@ void ObjectChipsDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
 
         const qreal dpr = option.widget != nullptr ? option.widget->devicePixelRatioF() : 1.0;
         const int width = option.rect.width();
-        const auto chips = layoutChips(refs, width, font, option.rect);
+        const auto chips = layoutChips(refs, width, font, option.rect, column);
         painter->setOpacity(disabled ? 0.55 : 1.0);
         for (int i = 0; i < chips.size() && i < refs.size(); ++i) {
             const ChipRect &chip = chips.at(i);
@@ -190,9 +201,10 @@ void ObjectChipsDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
                                                          text, kIconSize, dpr));
             painter->setPen(text);
             const QString label = chipLabel(ref, column);
-            const QRect textRect(iconRect.right() + 3, chip.rect.top(),
-                                 chip.rect.width() - kIconSize - 4 * kChipPadding,
-                                 chip.rect.height());
+            const int textLeft = iconRect.right() + 1 + kChipTextGap;
+            const int textRight = chip.rect.right() - kChipPadding;
+            const QRect textRect(textLeft, chip.rect.top(),
+                                 std::max(0, textRight - textLeft), chip.rect.height());
             painter->drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft, label);
         }
         painter->setOpacity(1.0);

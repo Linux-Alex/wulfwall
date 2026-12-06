@@ -160,8 +160,40 @@ int CliRunner::run()
                                          QStringLiteral("Identity recorded in the audit trail."),
                                          QStringLiteral("name"));
 
+    const QCommandLineOption policyOption(QStringLiteral("policy"),
+                                          QStringLiteral("Policy name or UUID."),
+                                          QStringLiteral("name"));
+    const QCommandLineOption revisionOption(
+        QStringLiteral("revision"),
+        QStringLiteral("Revision number or UUID to deploy or restore."), QStringLiteral("rev"));
+    const QCommandLineOption rollbackOption(
+        QStringLiteral("rollback"), QStringLiteral("Rollback timeout in seconds."),
+        QStringLiteral("seconds"));
+    const QCommandLineOption noteOption(QStringLiteral("note"),
+                                        QStringLiteral("Note stored with a revision."),
+                                        QStringLiteral("text"));
+    const QCommandLineOption nameOption(QStringLiteral("name"), QStringLiteral("Node name."),
+                                        QStringLiteral("name"));
+    const QCommandLineOption addressOption(QStringLiteral("address"),
+                                           QStringLiteral("Node address."),
+                                           QStringLiteral("ip"));
+    const QCommandLineOption userOption(QStringLiteral("user"), QStringLiteral("SSH user."),
+                                        QStringLiteral("name"));
+    const QCommandLineOption environmentOption(QStringLiteral("environment"),
+                                                QStringLiteral("Node environment."),
+                                                QStringLiteral("env"));
+    const QCommandLineOption formatOption(QStringLiteral("format"),
+                                           QStringLiteral("Output format."),
+                                           QStringLiteral("format"));
+    const QCommandLineOption followOption(QStringLiteral("follow"),
+                                          QStringLiteral("Follow new log entries."));
+
+    // Every flag any sub-command accepts is registered here, so QCommandLineParser
+    // never silently drops an unknown option.
     parser.addOptions({dbOption, jsonOption, verboseOption, quietOption, dryRunOption, yesOption,
-                       noSeedOption, nodeOption, actorOption});
+                       noSeedOption, nodeOption, actorOption, policyOption, revisionOption,
+                       rollbackOption, noteOption, nameOption, addressOption, userOption,
+                       environmentOption, formatOption, followOption});
     parser.addPositionalArgument(QStringLiteral("command"),
                                  QStringLiteral("Command to run (see --help)."));
 
@@ -180,15 +212,23 @@ int CliRunner::run()
     m_settings.noSeed = parser.isSet(noSeedOption);
     m_settings.actor = parser.value(actorOption);
 
+    // Command options are registered globally so nothing is dropped; handlers read
+    // them through optionValue().
+    const QList<QCommandLineOption> commandOptions{nodeOption, policyOption, revisionOption,
+                                                  rollbackOption, noteOption, nameOption,
+                                                  addressOption, userOption, environmentOption,
+                                                  formatOption};
+    for (const QCommandLineOption &option : commandOptions) {
+        if (parser.isSet(option))
+            m_optionValues.insert(option.names().first(), parser.value(option));
+    }
+
     QStringList positional = parser.positionalArguments();
     if (positional.isEmpty()) {
         out() << parser.helpText();
         out().flush();
         return static_cast<int>(ExitCode::Usage);
     }
-    // The --node value is also needed by several commands.
-    if (parser.isSet(nodeOption))
-        positional.append(QStringLiteral("--node=") + parser.value(nodeOption));
 
     const QString command = positional.takeFirst();
     const auto openStatus = openWorkspace();
@@ -208,6 +248,8 @@ int CliRunner::run()
             return handlePolicy(positional);
         if (command == QStringLiteral("discover"))
             return handleDiscover(positional);
+        if (command == QStringLiteral("revisions"))
+            return handleRevisions(positional);
         if (command == QStringLiteral("deploy"))
             return handleDeploy(positional);
         if (command == QStringLiteral("logs"))
@@ -240,17 +282,18 @@ int CliRunner::run()
 
 namespace {
 
-QString argumentValue(const QStringList &args, const QString &name)
+/// Normalise "--flag" / "flag" to a lookup key.
+QString optionKey(const QString &name)
 {
-    const QString prefix = name + QLatin1Char('=');
-    for (const QString &argument : args) {
-        if (argument.startsWith(prefix))
-            return argument.mid(prefix.size());
-    }
-    return {};
+    return name.startsWith(QStringLiteral("--")) ? name.mid(2) : name;
 }
 
 } // namespace
+
+QString CliRunner::optionValue(const QString &name) const
+{
+    return m_optionValues.value(optionKey(name));
+}
 
 int CliRunner::handleStatus()
 {
@@ -314,7 +357,7 @@ int CliRunner::handleNodes(const QStringList &args)
     }
 
     if (action == QStringLiteral("inspect")) {
-        const QString name = argumentValue(args, QStringLiteral("--node"));
+        const QString name = optionValue(QStringLiteral("node"));
         if (name.isEmpty()) {
             printError(core::Error(core::ErrorCode::InvalidArgument,
                                    QStringLiteral("nodes inspect requires --node <name>")));
@@ -363,10 +406,10 @@ int CliRunner::handleNodes(const QStringList &args)
     }
 
     if (action == QStringLiteral("add")) {
-        const QString name = argumentValue(args, QStringLiteral("--name"));
-        const QString address = argumentValue(args, QStringLiteral("--address"));
-        const QString user = argumentValue(args, QStringLiteral("--user"));
-        const QString environment = argumentValue(args, QStringLiteral("--environment"));
+        const QString name = optionValue(QStringLiteral("name"));
+        const QString address = optionValue(QStringLiteral("address"));
+        const QString user = optionValue(QStringLiteral("user"));
+        const QString environment = optionValue(QStringLiteral("environment"));
         if (name.isEmpty()) {
             printError(core::Error(core::ErrorCode::InvalidArgument,
                                    QStringLiteral("nodes add requires --name=<display name>")));
@@ -478,7 +521,7 @@ int CliRunner::handlePolicy(const QStringList &args)
         return static_cast<int>(ExitCode::Success);
     }
 
-    const QString policyName = argumentValue(args, QStringLiteral("--policy"));
+    const QString policyName = optionValue(QStringLiteral("policy"));
     if (!policyName.isEmpty()) {
         QString target;
         for (const db::PolicySummary &summary : workspace.policySummaries()) {
@@ -557,7 +600,7 @@ int CliRunner::handlePolicy(const QStringList &args)
 
 int CliRunner::handleDiscover(const QStringList &args)
 {
-    const QString nodeName = argumentValue(args, QStringLiteral("--node"));
+    const QString nodeName = optionValue(QStringLiteral("node"));
     application::Workspace &workspace = *m_workspace;
 
     core::Uuid nodeId;
@@ -676,8 +719,8 @@ int CliRunner::handleDiscover(const QStringList &args)
 
 int CliRunner::handleDeploy(const QStringList &args)
 {
-    const QString nodeName = argumentValue(args, QStringLiteral("--node"));
-    const QString rollbackText = argumentValue(args, QStringLiteral("--rollback"));
+    const QString nodeName = optionValue(QStringLiteral("node"));
+    const QString rollbackText = optionValue(QStringLiteral("rollback"));
     int rollbackSeconds = 120;
     if (!rollbackText.isEmpty()) {
         bool ok = false;
@@ -715,6 +758,37 @@ int CliRunner::handleDeploy(const QStringList &args)
     request.dryRun = m_settings.dryRun;
     request.rollbackTimeoutSeconds = rollbackSeconds;
     request.skipConfirmation = m_settings.yes;
+
+    // --revision <number|uuid> deploys an immutable snapshot; without it the
+    // current draft is captured first, so every deployment has a revision.
+    const QString revisionArgument = optionValue(QStringLiteral("revision"));
+    if (!revisionArgument.isEmpty()) {
+        const auto revisions = workspace.policies().listRevisions(workspace.policyId());
+        if (!revisions)
+            return failure(revisions.error());
+        bool found = false;
+        for (const domain::RevisionSummary &summary : *revisions) {
+            const bool numberMatch = summary.number == revisionArgument.toInt()
+                && revisionArgument.toInt() > 0;
+            const bool idMatch = core::uuidToString(summary.id) == revisionArgument;
+            if (!numberMatch && !idMatch)
+                continue;
+            request.revisionId = summary.id;
+            found = true;
+            break;
+        }
+        if (!found) {
+            return failure(core::Error(core::ErrorCode::NotFound,
+                                       QStringLiteral("no revision \"%1\" for this policy")
+                                           .arg(revisionArgument)));
+        }
+    } else if (!m_settings.dryRun) {
+        const auto captured = workspace.captureRevision(QStringLiteral("deploy from CLI"));
+        if (!captured)
+            return failure(captured.error());
+        request.revisionId = captured->id;
+        printLine(QStringLiteral("captured revision %1").arg(captured->number));
+    }
 
     const domain::Node *node = workspace.findNode(nodeId);
     if (node != nullptr && node->isProduction() && !m_settings.dryRun && !m_settings.yes) {
@@ -756,6 +830,152 @@ int CliRunner::handleDeploy(const QStringList &args)
     return failure(report.error);
 }
 
+int CliRunner::handleRevisions(const QStringList &args)
+{
+    application::Workspace &workspace = *m_workspace;
+    if (workspace.policyId().isNull())
+        return failure(core::Error(core::ErrorCode::NotFound, QStringLiteral("no policy selected")));
+
+    const QString action = args.isEmpty() ? QStringLiteral("list") : args.first();
+
+    if (action == QStringLiteral("capture")) {
+        if (m_settings.dryRun) {
+            printLine(QStringLiteral("would capture the draft as a new revision"));
+            return static_cast<int>(ExitCode::Success);
+        }
+        const QString note = optionValue(QStringLiteral("note"));
+        const auto revision = workspace.captureRevision(note);
+        if (!revision)
+            return failure(revision.error());
+        if (m_settings.json) {
+            printJson(QJsonObject{{QStringLiteral("ok"), true},
+                                  {QStringLiteral("revision"), revision->number},
+                                  {QStringLiteral("state"),
+                                   domain::revisionStateTable.keyOf(
+                                       static_cast<int>(revision->state))},
+                                  {QStringLiteral("summary"), revision->summary}});
+        } else {
+            printLine(QStringLiteral("captured revision %1 (%2)")
+                          .arg(revision->number)
+                          .arg(domain::revisionStateTable.labelOf(
+                              static_cast<int>(revision->state))));
+            printLine(revision->summary);
+        }
+        return static_cast<int>(ExitCode::Success);
+    }
+
+    if (action == QStringLiteral("list")) {
+        const auto revisions = workspace.policies().listRevisions(workspace.policyId());
+        if (!revisions)
+            return failure(revisions.error());
+        if (m_settings.json) {
+            QJsonArray array;
+            for (const domain::RevisionSummary &summary : *revisions) {
+                array.append(QJsonObject{
+                    {QStringLiteral("id"), core::uuidToString(summary.id)},
+                    {QStringLiteral("number"), summary.number},
+                    {QStringLiteral("state"),
+                     domain::revisionStateTable.keyOf(static_cast<int>(summary.state))},
+                    {QStringLiteral("summary"), summary.summary},
+                    {QStringLiteral("createdAt"),
+                     summary.createdAt.toUTC().toString(Qt::ISODate)},
+                    {QStringLiteral("createdBy"), summary.createdBy},
+                });
+            }
+            printJson(QJsonObject{{QStringLiteral("ok"), true},
+                                  {QStringLiteral("revisions"), array}});
+            return static_cast<int>(ExitCode::Success);
+        }
+        printLine(QStringLiteral("%1  %2  %3  %4")
+                      .arg(QStringLiteral("REV").leftJustified(5),
+                           QStringLiteral("STATE").leftJustified(11),
+                           QStringLiteral("CREATED").leftJustified(17),
+                           QStringLiteral("SUMMARY")));
+        for (const domain::RevisionSummary &summary : *revisions) {
+            printLine(QStringLiteral("%1  %2  %3  %4")
+                          .arg(QString::number(summary.number).leftJustified(5),
+                               domain::revisionStateTable.labelOf(static_cast<int>(summary.state))
+                                   .leftJustified(11),
+                               summary.createdAt.toLocalTime()
+                                   .toString(QStringLiteral("yyyy-MM-dd HH:mm"))
+                                   .leftJustified(17),
+                               summary.summary.left(70)));
+        }
+        if (revisions->isEmpty())
+            printLine(QStringLiteral("no revisions yet; run: wulfwall revisions capture"));
+        return static_cast<int>(ExitCode::Success);
+    }
+
+    const auto findRevision = [&workspace](const QString &argument) -> std::optional<domain::RevisionSummary> {
+        const auto revisions = workspace.policies().listRevisions(workspace.policyId());
+        if (!revisions)
+            return std::nullopt;
+        for (const domain::RevisionSummary &summary : *revisions) {
+            if ((argument.toInt() > 0 && summary.number == argument.toInt())
+                || core::uuidToString(summary.id) == argument) {
+                return summary;
+            }
+        }
+        return std::nullopt;
+    };
+
+    if (action == QStringLiteral("compare")) {
+        const QStringList numbers = args.mid(1);
+        if (numbers.size() < 2)
+            return failure(core::Error(core::ErrorCode::InvalidArgument,
+                                       QStringLiteral("revisions compare needs two revision numbers")));
+        const auto older = findRevision(numbers.at(0));
+        const auto newer = findRevision(numbers.at(1));
+        if (!older || !newer) {
+            return failure(core::Error(core::ErrorCode::NotFound,
+                                       QStringLiteral("unknown revision number")));
+        }
+        const auto diff = workspace.compareRevisions(older->id, newer->id);
+        if (!diff)
+            return failure(diff.error());
+        if (m_settings.json) {
+            printJson(QJsonObject{{QStringLiteral("ok"), true},
+                                  {QStringLiteral("diff"), diff->text},
+                                  {QStringLiteral("added"), diff->addedLines},
+                                  {QStringLiteral("removed"), diff->removedLines}});
+            return static_cast<int>(ExitCode::Success);
+        }
+        printLine(QStringLiteral("revision %1 -> %2: %3")
+                      .arg(QString::number(older->number), QString::number(newer->number),
+                           diff->summary()));
+        printLine(diff->text.isEmpty() ? QStringLiteral("(identical compiled output)")
+                                      : diff->text);
+        return static_cast<int>(ExitCode::Success);
+    }
+
+    if (action == QStringLiteral("restore")) {
+        const QString argument = args.value(1);
+        const auto revision = findRevision(argument);
+        if (!revision) {
+            return failure(core::Error(core::ErrorCode::NotFound,
+                                       QStringLiteral("unknown revision \"%1\"").arg(argument)));
+        }
+        if (m_settings.dryRun) {
+            printLine(QStringLiteral("would restore revision %1 into the draft")
+                          .arg(revision->number));
+            return static_cast<int>(ExitCode::Success);
+        }
+        if (!m_settings.yes) {
+            err() << "restoring revision " << revision->number
+                  << " replaces the current draft; re-run with --yes to confirm\n";
+            err().flush();
+            return static_cast<int>(ExitCode::Refused);
+        }
+        if (const auto status = workspace.restoreRevision(revision->id); !status)
+            return failure(status.error());
+        printLine(QStringLiteral("restored revision %1 into the draft").arg(revision->number));
+        return static_cast<int>(ExitCode::Success);
+    }
+
+    return failure(core::Error(core::ErrorCode::InvalidArgument,
+                               QStringLiteral("unknown revisions action \"%1\"").arg(action)));
+}
+
 int CliRunner::handleLogs(const QStringList &args)
 {
     Q_UNUSED(args);
@@ -781,7 +1001,7 @@ int CliRunner::handleLogs(const QStringList &args)
 
 int CliRunner::handleExport(const QStringList &args)
 {
-    const QString format = argumentValue(args, QStringLiteral("--format"));
+    const QString format = optionValue(QStringLiteral("format"));
     application::Workspace &workspace = *m_workspace;
     QJsonArray objects;
     for (const domain::NetworkObject &object : workspace.objectList())

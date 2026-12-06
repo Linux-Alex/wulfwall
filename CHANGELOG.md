@@ -71,8 +71,20 @@ All notable changes to Wulfwall are recorded here. The format follows
   the context menu, so object names are written out instead of being cut to
   `HTTPS (tc...`.
 
+### Added
+
+- Revision lifecycle: capture the draft as an immutable revision (`revisions capture`,
+  or the Capture button on the Revisions page), compare two revisions by the
+  configuration they compile to, restore a revision into the draft, and deploy a
+  revision. A deployment now always names a revision: the revision becomes
+  `deployed` and the node records its number.
+- `revisions` CLI command (list, capture, compare, restore) and `deploy --revision`;
+  every sub-command flag is registered globally, so no option is silently dropped.
+
 ### Changed
 
+- The policy table no longer has an "On" column: a disabled rule is shown by the
+  continuous strike line, and is toggled from the context menu.
 - Policy cells always show every object: chips wrap onto additional lines and rows
   grow to fit, so no object name is elided. Row heights follow the current column
   width.
@@ -87,6 +99,11 @@ All notable changes to Wulfwall are recorded here. The format follows
 - Ten further logo concepts in the wolf-plus-wall direction live in `ideas/`.
 
 ### Fixed
+
+- The "Any" chip (and any chip with a port) was clipped at the end: the layout
+  measured the bare object name while the paint step drew "name value", and the text
+  rectangle consumed its own right padding. Layout and painting now share one
+  measurement.
 
 - Navigation labels were only assigned when the theme changed, so a first start in
   dark theme drew them in the background colour, and light theme kept the previous

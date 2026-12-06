@@ -48,6 +48,9 @@ struct DeploymentRequest {
     bool dryRun{false};
     bool allowDrift{false};
     int rollbackTimeoutSeconds{120};
+    /// Revision to deploy. When set, that immutable snapshot is compiled and
+    /// validated instead of the editable draft, so what was reviewed is what runs.
+    core::Uuid revisionId;
     QString confirmationPhrase;
     bool skipConfirmation{false};
 };

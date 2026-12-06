@@ -8,6 +8,7 @@
 
 #include "application/Command.h"
 #include "compiler/CompiledRuleset.h"
+#include "compiler/ConfigDiff.h"
 #include "compiler/NftablesCompiler.h"
 #include "core/Error.h"
 #include "core/Ids.h"
@@ -110,6 +111,29 @@ public:
     // ---------------------------------------------------------------- audit --
     void recordAudit(const QString &category, const QString &action, const QString &target,
                      const QString &outcome, const QString &detail = {});
+
+    // ------------------------------------------------------------ revisions --
+    /// Snapshot the current draft as a new revision. The policy's revision number
+    /// advances; a policy with blocking findings is stored as a draft revision, a
+    /// clean one as validated.
+    [[nodiscard]] core::Result<domain::Revision> captureRevision(const QString &note = {});
+
+    /// Replace the editable draft with the contents of a revision (a policy-level
+    /// rollback). The revision itself is immutable; a new revision records the act.
+    [[nodiscard]] core::Status restoreRevision(const core::Uuid &revisionId);
+
+    /// Compile two revisions and diff the generated configuration, so the operator
+    /// can see what a change would actually do on the target.
+    [[nodiscard]] core::Result<compiler::DiffResult> compareRevisions(const core::Uuid &olderId,
+                                                                    const core::Uuid &newerId);
+
+    /// Compile one revision against the current object set (used by the deployment
+    /// engine, which deploys revisions rather than the live draft).
+    [[nodiscard]] core::Result<compiler::CompiledRuleset> compileRevision(const core::Uuid &revisionId);
+
+    /// Mark a revision deployed and point the node at it.
+    [[nodiscard]] core::Status markRevisionDeployed(const core::Uuid &revisionId,
+                                                    const core::Uuid &nodeId);
 
     // -------------------------------------------------------------- compile --
     [[nodiscard]] compiler::CompileContext compileContext() const;

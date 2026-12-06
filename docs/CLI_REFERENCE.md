@@ -97,11 +97,14 @@ Policy: Edge access policy
   [Warning ] dynamic object "intranet.example.com" has not been resolved
 ```
 
-### `deploy --node <name> [--dry-run] [--rollback <seconds>] [--yes]`
+### `revisions list | capture | compare | restore`
 
 Runs the staged deployment workflow against the simulated backend and prints every
 stage, the diff and the outcome.
 
+- `--revision <number|uuid>` deploys that immutable snapshot; without it the current
+  draft is captured first, so every deployment names a revision. On success the
+  revision becomes `deployed` and the node records the revision number.
 - A node classified as production requires `--yes`; without it the command exits
   `6` before doing anything.
 - `--rollback` accepts 30–3600 seconds (default 120).

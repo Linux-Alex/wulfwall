@@ -4,6 +4,7 @@
 
 #include "core/Error.h"
 
+#include <QHash>
 #include <QJsonObject>
 #include <QString>
 #include <QStringList>
@@ -58,6 +59,7 @@ private:
     int handlePolicy(const QStringList &args);
     int handleDiscover(const QStringList &args);
     int handleDeploy(const QStringList &args);
+    int handleRevisions(const QStringList &args);
     int handleLogs(const QStringList &args);
     int handleExport(const QStringList &args);
     int handleImport(const QStringList &args);
@@ -69,7 +71,12 @@ private:
     void printError(const core::Error &error) const;
     [[nodiscard]] int failure(const core::Error &error) const;
 
+    /// Values of the registered command options, filled once in run(). Command
+    /// handlers look options up here instead of parsing the remaining argv.
+    [[nodiscard]] QString optionValue(const QString &name) const;
+
     Settings m_settings;
+    QHash<QString, QString> m_optionValues;
     std::unique_ptr<application::Workspace> m_workspace;
 };
 

@@ -159,10 +159,20 @@ public:
                   const IconProvider &icons, QWidget *parent = nullptr);
     void refresh();
 
+signals:
+    void statusMessage(const QString &text);
+
 private:
+    void captureRevision();
+    void compareSelected();
+    void restoreSelected();
+
     application::Workspace &m_workspace;
+    ThemeManager &m_theme;
+    const IconProvider &m_icons;
     QTableWidget *m_table{nullptr};
     QPlainTextEdit *m_detail{nullptr};
+    QLabel *m_summary{nullptr};
 };
 
 class DeploymentsPage : public QWidget {

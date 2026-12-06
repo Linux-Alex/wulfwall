@@ -708,7 +708,16 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
                                ? m_workspace.compiled().content
                                : preview.text);
 
-    const auto runDeployment = [this, stages, diffView, buttons, deployButton](bool dryRun) {
+    // A deployment always names an immutable revision, so what was reviewed is
+    // exactly what runs. The checkbox lets an operator deploy the previous
+    // revision instead of capturing a new one.
+    auto *captureBox = new QCheckBox(QStringLiteral("Capture the current draft as a new revision"));
+    captureBox->setChecked(true);
+    diffView->parentWidget();
+    layout->insertWidget(layout->count() - 2, captureBox);
+
+    const auto runDeployment = [this, stages, diffView, buttons, deployButton,
+                                captureBox](bool dryRun) {
         deployButton->setEnabled(false);
         buttons->setEnabled(false);
         stages->clear();
@@ -729,6 +738,23 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
         request.policyId = m_workspace.policyId();
         request.dryRun = dryRun;
         request.confirmationPhrase = confirmPhrase;
+        if (!dryRun && captureBox->isChecked()) {
+            const auto captured =
+                m_workspace.captureRevision(QStringLiteral("captured for deployment"));
+            if (!captured) {
+                stages->addItem(QStringLiteral("Cannot capture a revision: ")
+                                + captured.error().toString());
+                buttons->setEnabled(true);
+                deployButton->setEnabled(true);
+                return;
+            }
+            request.revisionId = captured->id;
+            stages->addItem(QStringLiteral("Revision %1 captured").arg(captured->number));
+        } else if (!dryRun) {
+            const auto latest = m_workspace.policies().latestRevision(m_workspace.policyId());
+            if (latest)
+                request.revisionId = latest->id;
+        }
         const auto report = engine.run(request, [stages](deployment::DeploymentStage stage,
                                                          const QString &description, bool ok) {
             Q_UNUSED(stage);

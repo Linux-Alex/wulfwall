@@ -26,7 +26,7 @@ a defect, and nothing here is silently worked around.
 
 | Limitation | Consequence |
 | --- | --- |
-| No revision approval workflow | Revisions can be captured and read, but there is no approve/reject action and no side-by-side revision diff in the GUI. |
+| No explicit approve/reject gate | Revisions are captured (validated when clean), compared and restored, and a deployment marks them `deployed`. There is no separate "approve" step with a distinct actor, so `approved` is still an unused state. |
 | No dynamic-object refresh scheduler | Dynamic objects carry a resolution and a refresh interval, but no timer re-resolves them. |
 | Schedule objects are validated, not compiled | The compiler ignores `scheduleId`; validation does not warn about it yet. |
 | Hit counters are stored, never populated | `rules.hit_count` exists and the editor shows it, but no counter collector runs. |

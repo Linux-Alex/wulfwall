@@ -24,7 +24,6 @@ class PolicyTableModel : public QAbstractTableModel {
 public:
     enum Column : int {
         RuleNumber = 0,
-        Enabled,
         Name,
         Source,
         Destination,

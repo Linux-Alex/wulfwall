@@ -341,6 +341,8 @@ void MainWindow::buildPages()
     m_pageIndices.insert(static_cast<int>(PageId::Logs), m_pages->addWidget(m_logs));
 
     m_revisions = new RevisionsPage(m_workspace, m_theme, m_icons);
+    connect(m_revisions, &RevisionsPage::statusMessage, this,
+            [this](const QString &text) { statusBar()->showMessage(text, 5000); });
     m_pageIndices.insert(static_cast<int>(PageId::Revisions), m_pages->addWidget(m_revisions));
 
     m_deployments = new DeploymentsPage(m_workspace, m_theme, m_icons);

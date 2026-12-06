@@ -168,9 +168,12 @@ void TestGuiModel::checkboxTogglesRuleAndUndoes()
     QVERIFY(target >= 0);
     const core::Uuid ruleId = model.ruleAt(target)->id;
 
-    QVERIFY(model.setData(model.index(target, PolicyTableModel::Enabled), Qt::Unchecked,
-                          Qt::CheckStateRole));
+    // The enabled column is gone: the row's strike line is the indicator, and the
+    // state is toggled through the model API (context menu / shortcut).
+    QVERIFY(model.setRulesEnabled({target}, false));
     QVERIFY(!m_fixture->workspace()->policy().findRule(ruleId)->enabled);
+    QVERIFY(model.data(model.index(target, PolicyTableModel::Action),
+                       PolicyTableModel::DisabledRole).toBool());
 
     bridge.stack()->undo();
     QVERIFY(m_fixture->workspace()->policy().findRule(ruleId)->enabled);

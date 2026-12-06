@@ -351,18 +351,11 @@ QVariant PolicyTableModel::data(const QModelIndex &index, int role) const
             return domain::ruleActionTable.labelOf(static_cast<int>(rule->action));
         if (column == Logging)
             return domain::logModeTable.labelOf(static_cast<int>(rule->logging));
-        if (column == Enabled)
-            return {};
         if (column == Validation) {
             const auto issues = m_workspace.validation().forRule(rule->id);
             return issues.isEmpty() ? QString() : QString::number(issues.size());
         }
         return cellText(index.row(), column);
-
-    case Qt::CheckStateRole:
-        if (column == Enabled)
-            return rule->enabled ? Qt::Checked : Qt::Unchecked;
-        return {};
 
     case DisabledRole:
         return !rule->enabled;
@@ -445,7 +438,6 @@ QVariant PolicyTableModel::headerData(int section, Qt::Orientation orientation, 
         return {};
     switch (section) {
     case RuleNumber: return QStringLiteral("#");
-    case Enabled: return QStringLiteral("On");
     case Name: return QStringLiteral("Rule name");
     case Source: return QStringLiteral("Source");
     case Destination: return QStringLiteral("Destination");
@@ -472,8 +464,6 @@ Qt::ItemFlags PolicyTableModel::flags(const QModelIndex &index) const
 
     Qt::ItemFlags result = Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsDragEnabled
         | Qt::ItemIsDropEnabled;
-    if (index.column() == Enabled)
-        result |= Qt::ItemIsUserCheckable;
     if (index.column() == Name || index.column() == Comment)
         result |= Qt::ItemIsEditable;
     if (columnAcceptsObjects(static_cast<Column>(index.column())))
@@ -486,13 +476,6 @@ bool PolicyTableModel::setData(const QModelIndex &index, const QVariant &value, 
     const domain::Rule *rule = ruleAt(index.row());
     if (rule == nullptr)
         return false;
-
-    if (role == Qt::CheckStateRole && index.column() == Enabled) {
-        const bool enabled = value.toInt() == Qt::Checked;
-        if (enabled == rule->enabled)
-            return true;
-        return setRulesEnabled({index.row()}, enabled);
-    }
 
     if (role == Qt::EditRole) {
         domain::Rule after = *rule;

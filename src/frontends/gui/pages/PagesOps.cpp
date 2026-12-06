@@ -18,7 +18,9 @@
 #include <QHeaderView>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QInputDialog>
 #include <QMessageBox>
+#include <QToolBar>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollBar>
@@ -135,10 +137,8 @@ void LogsPage::refresh()
 
 RevisionsPage::RevisionsPage(application::Workspace &workspace, ThemeManager &theme,
                              const IconProvider &icons, QWidget *parent)
-    : QWidget(parent), m_workspace(workspace)
+    : QWidget(parent), m_workspace(workspace), m_theme(theme), m_icons(icons)
 {
-    Q_UNUSED(theme);
-    Q_UNUSED(icons);
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(16, 14, 16, 14);
     layout->setSpacing(10);
@@ -148,6 +148,31 @@ RevisionsPage::RevisionsPage(application::Workspace &workspace, ThemeManager &th
     auto *subtitle = new QLabel(pageSubtitle(PageId::Revisions));
     subtitle->setProperty("role", "pageSubtitle");
     layout->addWidget(subtitle);
+
+    auto *toolBar = new QToolBar;
+    toolBar->setMovable(false);
+    const ThemeTokens &tokens = m_theme.tokens();
+    QAction *capture =
+        toolBar->addAction(m_icons.icon(QStringLiteral("action-add"), tokens.text, 16),
+                           QStringLiteral("Capture revision"));
+    capture->setToolTip(QStringLiteral("Snapshot the current draft as a new immutable revision"));
+    QAction *compare =
+        toolBar->addAction(m_icons.icon(QStringLiteral("action-compare"), tokens.text, 16),
+                           QStringLiteral("Compare"));
+    compare->setToolTip(QStringLiteral("Select two revisions to see what would change"));
+    QAction *restore =
+        toolBar->addAction(m_icons.icon(QStringLiteral("action-rollback"), tokens.text, 16),
+                           QStringLiteral("Restore to draft"));
+    restore->setToolTip(QStringLiteral("Replace the editable draft with the selected revision"));
+    toolBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    layout->addWidget(toolBar);
+    connect(capture, &QAction::triggered, this, [this] { captureRevision(); });
+    connect(compare, &QAction::triggered, this, [this] { compareSelected(); });
+    connect(restore, &QAction::triggered, this, [this] { restoreSelected(); });
+
+    m_summary = new QLabel;
+    m_summary->setProperty("role", "dim");
+    layout->addWidget(m_summary);
 
     auto *splitter = new QSplitter(Qt::Vertical);
     m_table = new QTableWidget(0, 5);
@@ -159,6 +184,7 @@ RevisionsPage::RevisionsPage(application::Workspace &workspace, ThemeManager &th
     m_table->setShowGrid(false);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     splitter->addWidget(m_table);
     m_detail = new QPlainTextEdit;
     m_detail->setReadOnly(true);
@@ -190,11 +216,92 @@ RevisionsPage::RevisionsPage(application::Workspace &workspace, ThemeManager &th
     refresh();
 }
 
+void RevisionsPage::captureRevision()
+{
+    bool ok = false;
+    const QString note = QInputDialog::getText(
+        this, QStringLiteral("Capture revision"),
+        QStringLiteral("Note for this revision (optional):"), QLineEdit::Normal, QString(), &ok);
+    if (!ok)
+        return;
+    const auto revision = m_workspace.captureRevision(note);
+    if (!revision) {
+        QMessageBox::warning(this, QStringLiteral("Capture failed"),
+                             revision.error().toString());
+        return;
+    }
+    refresh();
+    emit statusMessage(QStringLiteral("Captured revision %1 (%2)")
+                           .arg(revision->number)
+                           .arg(domain::revisionStateTable.labelOf(
+                               static_cast<int>(revision->state))));
+}
+
+void RevisionsPage::compareSelected()
+{
+    const auto rows = m_table->selectionModel()->selectedRows();
+    if (rows.size() != 2) {
+        QMessageBox::information(this, QStringLiteral("Compare revisions"),
+                                 QStringLiteral("Select exactly two revisions (oldest first)."));
+        return;
+    }
+    const auto older = core::uuidFromString(m_table->item(rows.at(0).row(), 0)
+                                                ->data(Qt::UserRole).toString());
+    const auto newer = core::uuidFromString(m_table->item(rows.at(1).row(), 0)
+                                                ->data(Qt::UserRole).toString());
+    if (!older || !newer)
+        return;
+    const auto diff = m_workspace.compareRevisions(*older, *newer);
+    if (!diff) {
+        QMessageBox::warning(this, QStringLiteral("Compare failed"), diff.error().toString());
+        return;
+    }
+    m_detail->setPlainText(QStringLiteral("Compiled difference: %1\n\n%2")
+                               .arg(diff->summary(),
+                                    diff->text.isEmpty()
+                                        ? QStringLiteral("(the two revisions compile to the same "
+                                                         "configuration)")
+                                        : diff->text));
+}
+
+void RevisionsPage::restoreSelected()
+{
+    const QModelIndexList rows = m_table->selectionModel()->selectedRows();
+    if (rows.isEmpty())
+        return;
+    const int row = rows.first().row();
+    const auto revisionId =
+        core::uuidFromString(m_table->item(row, 0)->data(Qt::UserRole).toString());
+    if (!revisionId)
+        return;
+    const auto answer = QMessageBox::question(
+        this, QStringLiteral("Restore revision"),
+        QStringLiteral("Replace the current draft with revision %1?\n\nThe revision itself is "
+                       "kept; the draft becomes a copy of it and can be captured again.")
+            .arg(m_table->item(row, 0)->text()));
+    if (answer != QMessageBox::Yes)
+        return;
+    if (const auto status = m_workspace.restoreRevision(*revisionId); !status) {
+        QMessageBox::warning(this, QStringLiteral("Restore failed"), status.error().toString());
+        return;
+    }
+    refresh();
+    emit statusMessage(QStringLiteral("Draft restored from revision %1")
+                           .arg(m_table->item(row, 0)->text()));
+}
+
 void RevisionsPage::refresh()
 {
     m_table->setRowCount(0);
     if (m_workspace.policyId().isNull())
         return;
+    if (m_summary != nullptr) {
+        m_summary->setText(QStringLiteral("Policy \"%1\" — revision %2, state %3")
+                               .arg(m_workspace.policy().name,
+                                    QString::number(m_workspace.policy().revisionNumber),
+                                    domain::revisionStateTable.labelOf(
+                                        static_cast<int>(m_workspace.policy().state))));
+    }
     const auto revisions = m_workspace.policies().listRevisions(m_workspace.policyId());
     if (!revisions)
         return;
