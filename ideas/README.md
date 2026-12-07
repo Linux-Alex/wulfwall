@@ -53,6 +53,46 @@ in without touching the theme:
 | Pale | `#A8C1D2` |
 | Light | `#E5EDF3` |
 
+
+## Traced vector versions of the operator's mark
+
+`Volčji grb pred kamnitim gradom (1).png` and the simplified sheet
+`Poenostavljena emblema volka in gradu.png` are raster paintings: the shield and the
+wolf carry a painted gradient, so no automatic trace reproduces them exactly. The files
+below were traced anyway, because a shipped mark has to be vector, and the error is
+measured rather than claimed.
+
+| File | Paths | Tones | Size | Mean error vs the PNG | Pixels off by >24 |
+| --- | --- | --- | --- | --- | --- |
+| `logo-icon-badge.svg` | 42 | 8 | 64 kB | 7.3/255 (2.9 %) | 13.5 % |
+| `logo-icon-shield.svg` | 32 | 8 | 40 kB | 6.8/255 (2.7 %) | 13.6 % |
+| `logo-icon-badge-compact.svg` | 21 | 6 | 41 kB | 12.9/255 (5.1 %) | 25.8 % |
+| `logo-icon-shield-compact.svg` | 14 | 6 | 23 kB | 8.4/255 (3.3 %) | 15.9 % |
+
+Error is the mean absolute RGB difference against the source PNG, both composited on
+`#0b1220`, compared at full size (the SVG rasterised with Inkscape at the PNG width).
+`-svg-32.png`, `-svg-64.png` and `-svg-512.png` are renders of the same SVG, so
+small-size legibility can be compared with the `-32.png` and `-64.png` raster previews.
+
+### How these were produced
+
+Reproducible with potrace 1.16 and Inkscape 1.4:
+
+1. downscale the PNG to 448 px on the long side; potrace traces the noise otherwise;
+2. median-3 smooth the RGB, split the opaque pixels into k equal-population luminance
+   bands and take each band's mean colour as its fill;
+3. for each band trace the cumulative mask (luminance at or below its threshold) with
+   `potrace -s --turdsize 180 --opttolerance 1.2`, then paint the lightest and largest
+   mask first and each darker mask over it, so every pixel lands in its own band;
+4. rasterise the result and diff it against the source.
+
+The compact variants use six tones, `--turdsize 400` and `--opttolerance 1.6`: fewer
+paths, visibly banded where the original is a smooth gradient.
+
+The remaining error sits in the painted gradient, not in the silhouette: banding is what
+a 6-8 tone trace cannot avoid. A hand-cleaned version, or an SVG with a real
+`linearGradient` on the shield body, would be smaller and smoother still; the trace is a
+faithful starting point for that, not the final artwork.
 - Judged criteria, in order: legibility at 16 px, distinction from generic
   `shield + padlock` security logos, a hint of the wolf without illustration, and
   a silhouette that still reads when flattened to one colour (for favicons and
