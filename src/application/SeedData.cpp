@@ -294,6 +294,28 @@ core::Status ensureBaseline(Workspace &workspace)
         !s)
         return fail(s.error());
 
+    // Objects the NAT example needs.
+    if (auto natObjStatus = addObject(makeObject(domain::ObjectType::Ipv4Host,
+                                                QStringLiteral("Reverse proxy host"),
+                                                QStringLiteral("198.51.100.10"),
+                                                QStringLiteral("Host that terminates TLS in the DMZ"),
+                                                now, {QStringLiteral("dmz")}));
+        !natObjStatus)
+        return fail(natObjStatus.error());
+    if (auto egressStatus = addObject(makeObject(domain::ObjectType::Ipv4Host,
+                                                QStringLiteral("Public egress address"),
+                                                QStringLiteral("203.0.113.10"),
+                                                QStringLiteral("Address used for outbound NAT"),
+                                                now));
+        !egressStatus)
+        return fail(egressStatus.error());
+    if (auto wgStatus = addObject(makeObject(domain::ObjectType::Interface,
+                                            QStringLiteral("wg0"), QStringLiteral("wg0"),
+                                            QStringLiteral("WireGuard interface on the gateway"),
+                                            now));
+        !wgStatus)
+        return fail(wgStatus.error());
+
     // ------------------------------------------------------------- policy --
     domain::Policy policy;
     policy.id = core::newUuid();
@@ -379,6 +401,72 @@ core::Status ensureBaseline(Workspace &workspace)
             if (auto s = workspace.policies().insertRule(section.id, rule, rule.order); !s)
                 return fail(s.error());
         }
+    }
+
+    // NAT policy for the same node: the artefact deployed to edge-gw-01 carries both.
+    domain::Policy natPolicy;
+    natPolicy.id = core::newUuid();
+    natPolicy.name = QStringLiteral("Edge NAT policy");
+    natPolicy.description = QStringLiteral("Example translation policy: publish the proxy, "
+                                           "masquerade VPN clients, source-NAT outbound.");
+    natPolicy.kind = domain::PolicyKind::Nat;
+    natPolicy.nodeId = edge.id;
+    natPolicy.createdBy = QStringLiteral("seed");
+    natPolicy.modifiedBy = QStringLiteral("seed");
+    natPolicy.createdAt = now;
+    natPolicy.modifiedAt = now;
+    domain::PolicySection natSection;
+    natSection.id = core::newUuid();
+    natSection.name = QStringLiteral("Translation");
+    natSection.order = 1;
+    natPolicy.sections = {natSection};
+
+    const auto addNatRule = [&natSection](const QString &name, domain::NatKind kind,
+                                          const QList<core::Uuid> &sources,
+                                          const QList<core::Uuid> &destinations,
+                                          const QList<core::Uuid> &services,
+                                          const QList<core::Uuid> &translated,
+                                          const QString &comment) {
+        domain::Rule rule;
+        rule.id = core::newUuid();
+        rule.name = name;
+        rule.action = domain::RuleAction::Allow;
+        rule.logging = domain::LogMode::Connections;
+        rule.sources = sources;
+        rule.destinations = destinations;
+        rule.services = services;
+        rule.comment = comment;
+        rule.order = static_cast<int>(natSection.rules.size()) + 1;
+        rule.nat.kind = kind;
+        if (kind == domain::NatKind::DestinationNat)
+            rule.nat.translatedDestinations = translated;
+        else
+            rule.nat.translatedSources = translated;
+        natSection.rules.append(rule);
+    };
+
+    addNatRule(QStringLiteral("Publish HTTPS to the proxy"), domain::NatKind::DestinationNat,
+               {anyId}, {anyId}, {objectId.value(QStringLiteral("HTTPS"))},
+               {objectId.value(QStringLiteral("Reverse proxy host"))},
+               QStringLiteral("DNAT :443 to the proxy; the filter rule in the access policy "
+                              "decides who may reach it."));
+    addNatRule(QStringLiteral("Masquerade VPN clients"),
+               domain::NatKind::Masquerade, {objectId.value(QStringLiteral("VPN client pool"))},
+               {anyId}, {anyId}, {},
+               QStringLiteral("Traffic from the VPN pool leaves through wg0 as the gateway."));
+    addNatRule(QStringLiteral("Source-NAT internal egress"), domain::NatKind::SourceNat,
+               {objectId.value(QStringLiteral("Internal application network"))},
+               {anyId}, {anyId},
+               {objectId.value(QStringLiteral("Public egress address"))},
+               QStringLiteral("Application hosts appear as one public address."));
+
+    if (auto s = workspace.policies().insertPolicy(natPolicy); !s)
+        return fail(s.error());
+    if (auto s = workspace.policies().insertSection(natPolicy.id, natSection); !s)
+        return fail(s.error());
+    for (const domain::Rule &rule : natSection.rules) {
+        if (auto s = workspace.policies().insertRule(natSection.id, rule, rule.order); !s)
+            return fail(s.error());
     }
 
     // A second, empty policy so the policy list is not a single row.

@@ -189,6 +189,26 @@ ValidationReport PolicyValidator::validate(const domain::Policy &policy,
         checkColumn(rule->services, QStringLiteral("service"));
         checkColumn(rule->zones, QStringLiteral("zone"));
 
+        // A SecurityZone is a label, not an interface name: until zone resolution is
+        // implemented, a rule that binds to a zone cannot match anything, which must be
+        // visible rather than silently ignored.
+        for (const core::Uuid &ref : rule->zones) {
+            if (ref == domain::anyObjectId())
+                continue;
+            const domain::NetworkObject *zone = index.find(ref);
+            if (zone == nullptr || zone->type != domain::ObjectType::SecurityZone)
+                continue;
+            auto issue = makeIssue(Severity::Warning, codes::BackendUnsupported,
+                                   QStringLiteral("%1 binds to the zone \"%2\", which is not "
+                                                  "resolved to interfaces yet")
+                                       .arg(ruleLabel(number, *rule), zone->name));
+            issue.ruleId = rule->id;
+            issue.ruleNumber = number;
+            issue.hint = QStringLiteral("Use an Interface object in the zone column, or leave it "
+                                        "empty; zone-to-interface mapping is a later milestone.");
+            report.add(std::move(issue));
+        }
+
         if (rule->name.trimmed().isEmpty()) {
             auto issue = makeIssue(Severity::Info, codes::UnnamedRule,
                                    QStringLiteral("rule %1 has no name").arg(number));
@@ -238,6 +258,134 @@ ValidationReport PolicyValidator::validate(const domain::Policy &policy,
                                QStringLiteral("every rule in this policy is disabled"));
         issue.policyId = policy.id;
         report.add(std::move(issue));
+    }
+
+    // NAT-specific checks.
+    if (policy.kind == domain::PolicyKind::Nat) {
+        for (const domain::Rule *rule : activeRules) {
+            const int natRuleNumber = policy.globalRuleNumber(rule->id);
+            const QString label = ruleLabel(natRuleNumber, *rule);
+            if (rule->nat.kind == domain::NatKind::None) {
+                auto issue = makeIssue(Severity::Error, codes::NatConflict,
+                                       QStringLiteral("%1 has no translation and would never "
+                                                      "translate anything")
+                                           .arg(label));
+                issue.ruleId = rule->id;
+                issue.ruleNumber = natRuleNumber;
+                issue.hint = QStringLiteral("Choose source NAT, destination NAT or masquerade.");
+                report.add(std::move(issue));
+                continue;
+            }
+            const bool isDestinationNat = rule->nat.kind == domain::NatKind::DestinationNat;
+            const bool isSourceNat = rule->nat.kind == domain::NatKind::SourceNat;
+            const QList<core::Uuid> &targets =
+                isDestinationNat ? rule->nat.translatedDestinations : rule->nat.translatedSources;
+            if ((isDestinationNat || isSourceNat) && targets.isEmpty()) {
+                auto issue = makeIssue(Severity::Error, codes::NatConflict,
+                                       QStringLiteral("%1 does not say what to translate to")
+                                           .arg(label));
+                issue.ruleId = rule->id;
+                issue.ruleNumber = natRuleNumber;
+                issue.hint = QStringLiteral("Add a translated %1 address.")
+                                 .arg(isDestinationNat ? QStringLiteral("destination")
+                                                       : QStringLiteral("source"));
+                report.add(std::move(issue));
+            }
+            if (rule->nat.kind == domain::NatKind::Masquerade
+                && !rule->nat.translatedServices.isEmpty()) {
+                auto issue = makeIssue(Severity::Error, codes::NatConflict,
+                                       QStringLiteral("%1 masquerades but also translates ports")
+                                           .arg(label));
+                issue.ruleId = rule->id;
+                issue.ruleNumber = natRuleNumber;
+                issue.hint = QStringLiteral("Masquerade rewrites the source address only; use "
+                                            "source NAT for port translation.");
+                report.add(std::move(issue));
+            }
+            // A DNAT target must be a concrete address: nftables cannot translate to
+            // a whole subnet, and emitting one would produce a rule that never loads.
+            if (isDestinationNat && !targets.isEmpty()) {
+                for (const core::Uuid &ref : targets) {
+                    if (ref == domain::anyObjectId())
+                        continue;
+                    const auto addresses = index.addressesOf(ref);
+                    if (!addresses)
+                        continue;
+                    for (const core::AddressExpression &expression : *addresses) {
+                        const bool singleHost = expression.kind() == core::AddressExpression::Kind::Host
+                            || (expression.kind() == core::AddressExpression::Kind::Cidr
+                                && expression.cidr().isHost());
+                        if (singleHost)
+                            continue;
+                        auto issue = makeIssue(
+                            Severity::Error, codes::NatConflict,
+                            QStringLiteral("%1 translates to %2, which is not a single address")
+                                .arg(label, expression.toString()));
+                        issue.ruleId = rule->id;
+                        issue.ruleNumber = natRuleNumber;
+                        issue.hint = QStringLiteral("Destination NAT needs a host or a range of "
+                                                    "hosts; create a host object per target.");
+                        report.add(std::move(issue));
+                    }
+                }
+            }
+
+            // A destination-NAT target must be expressible in the same family.
+            if (isDestinationNat && !targets.isEmpty()) {
+                const auto targetFamily = [&index](const QList<core::Uuid> &refs) {
+                    for (const core::Uuid &ref : refs) {
+                        const auto addresses = index.addressesOf(ref);
+                        if (!addresses || addresses->isEmpty())
+                            continue;
+                        return addresses->first().family();
+                    }
+                    return core::IpFamily::Invalid;
+                };
+                const core::IpFamily destinationFamily = targetFamily(rule->destinations);
+                const core::IpFamily translatedFamily = targetFamily(targets);
+                if (destinationFamily != core::IpFamily::Invalid
+                    && translatedFamily != core::IpFamily::Invalid
+                    && destinationFamily != translatedFamily) {
+                    auto issue =
+                        makeIssue(Severity::Error, codes::NatConflict,
+                                  QStringLiteral("%1 translates %2 destinations to %3 addresses")
+                                      .arg(label, core::ipFamilyName(destinationFamily),
+                                           core::ipFamilyName(translatedFamily)));
+                    issue.ruleId = rule->id;
+                    issue.ruleNumber = natRuleNumber;
+                    issue.hint = QStringLiteral("nftables cannot translate across address "
+                                                "families; split the rule.");
+                    report.add(std::move(issue));
+                }
+            }
+        }
+
+        // Two enabled NAT rules matching the same traffic with different translations
+        // are a configuration conflict, not a preference.
+        for (qsizetype i = 0; i < activeRules.size(); ++i) {
+            for (qsizetype j = i + 1; j < activeRules.size(); ++j) {
+                const domain::Rule &first = *activeRules.at(i);
+                const domain::Rule &second = *activeRules.at(j);
+                if (first.sources != second.sources || first.destinations != second.destinations
+                    || first.services != second.services || first.nat.kind != second.nat.kind) {
+                    continue;
+                }
+                if (first.nat.translatedDestinations == second.nat.translatedDestinations
+                    && first.nat.translatedSources == second.nat.translatedSources) {
+                    continue; // identical duplicate, reported by the duplicate check
+                }
+                auto issue = makeIssue(
+                    Severity::Warning, codes::NatConflict,
+                    QStringLiteral("%1 and %2 match the same traffic but translate differently")
+                        .arg(ruleLabel(policy.globalRuleNumber(first.id), first),
+                             ruleLabel(policy.globalRuleNumber(second.id), second)));
+                issue.ruleId = second.id;
+                issue.ruleNumber = policy.globalRuleNumber(second.id);
+                issue.hint = QStringLiteral("Only the first matching rule applies; remove or "
+                                            "narrow one of them.");
+                report.add(std::move(issue));
+            }
+        }
     }
 
     // Duplicate and shadowed rules among enabled rules.

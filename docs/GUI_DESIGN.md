@@ -168,7 +168,7 @@ are never overwritten.
 | Dashboard | Four metric cards, outstanding validation, node table, recent audit activity |
 | Firewall nodes | Node table with environment, connection, backend, kernel, last discovery; detail line with capabilities |
 | Access policies | The policy editor, with the policy selector in its tool bar |
-| NAT policies | States that NAT compilation is a later milestone (no fake editor) |
+| NAT policies | Table of translation rules (kind, source, destination, service, target, comment) with New / Edit / Duplicate / Delete / Enable / Disable / Preview; the policy selector lists NAT policies only, so editing NAT never disturbs the access editor |
 | Network objects | Object tree with nested groups, create/edit/delete, "Where used", add-to-group |
 | Topology | `QGraphicsScene` of internet, nodes, discovered interfaces, containers and known VPN/Docker networks; draggable; exports PNG/SVG |
 | Interfaces / Routing / Docker / VPN / Proxies / Monitoring | Tables fed by the last discovery snapshot |

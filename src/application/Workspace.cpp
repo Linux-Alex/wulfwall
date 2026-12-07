@@ -451,6 +451,64 @@ core::Result<compiler::DiffResult> Workspace::compareRevisions(const core::Uuid 
     return compiler::ConfigDiff::unified(olderCompiled->content, newerCompiled->content);
 }
 
+
+const domain::Policy *Workspace::policyForNode(domain::PolicyKind kind,
+                                                const core::Uuid &nodeId)
+{
+    if (nodeId.isNull())
+        return nullptr;
+    for (const db::PolicySummary &summary : m_policySummaries) {
+        if (summary.kind != kind || summary.nodeId != nodeId)
+            continue;
+        if (summary.id == m_policy.id && m_policy.kind == kind)
+            return &m_policy;
+        const auto policy = m_policyRepository.load(summary.id);
+        if (!policy)
+            continue;
+        if (kind == domain::PolicyKind::Nat) {
+            m_natPolicyCache = std::move(*policy);
+            return &m_natPolicyCache;
+        }
+        m_accessPolicyCache = std::move(*policy);
+        return &m_accessPolicyCache;
+    }
+    return nullptr;
+}
+
+core::Result<compiler::CompiledRuleset> Workspace::compileDeploymentArtifact()
+{
+    const core::Uuid nodeId = m_policy.nodeId;
+    const domain::Policy *access =
+        m_policy.kind == domain::PolicyKind::Access ? &m_policy
+                                                    : policyForNode(domain::PolicyKind::Access, nodeId);
+    const domain::Policy *nat =
+        m_policy.kind == domain::PolicyKind::Nat ? &m_policy
+                                                 : policyForNode(domain::PolicyKind::Nat, nodeId);
+    if (access == nullptr && nat == nullptr) {
+        return core::fail(core::ErrorCode::NotFound,
+                          QStringLiteral("no policy is assigned to this node"));
+    }
+    return compiler::compileArtifact(access, nat, m_objectIndex, compileContext());
+}
+
+core::Result<compiler::CompiledRuleset> Workspace::compileRevisionArtifact(
+    const core::Uuid &revisionId)
+{
+    const auto revision = m_policyRepository.loadRevision(revisionId);
+    if (!revision)
+        return std::unexpected(revision.error());
+    const auto policy = revision->policy();
+    if (!policy)
+        return std::unexpected(policy.error());
+
+    compiler::CompileContext context = compileContext();
+    context.revisionNumber = revision->number;
+
+    // The revision fixes the access document; NAT still comes from the node's live NAT
+    // policy, which is called out in the artefact and in the deployment warnings.
+    const domain::Policy *nat = policyForNode(domain::PolicyKind::Nat, policy->nodeId);
+    return compiler::compileArtifact(&(*policy), nat, m_objectIndex, context);
+}
 core::Result<compiler::CompiledRuleset> Workspace::compileRevision(const core::Uuid &revisionId)
 {
     const auto revision = m_policyRepository.loadRevision(revisionId);

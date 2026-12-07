@@ -78,7 +78,18 @@ void TestPolicyDatabase::seededEnvironmentIsComplete()
     auto *workspace = m_fixture->workspace();
     QVERIFY(workspace->objectList().size() >= 15);
     QVERIFY(workspace->nodeList().size() >= 2);
-    QCOMPARE(workspace->policySummaries().size(), 2);
+    // Two access policies plus the NAT policy assigned to the production node.
+    QCOMPARE(workspace->policySummaries().size(), 3);
+    int accessPolicies = 0;
+    int natPolicies = 0;
+    for (const db::PolicySummary &summary : workspace->policySummaries()) {
+        if (summary.kind == domain::PolicyKind::Access)
+            ++accessPolicies;
+        if (summary.kind == domain::PolicyKind::Nat)
+            ++natPolicies;
+    }
+    QCOMPARE(accessPolicies, 2);
+    QCOMPARE(natPolicies, 1);
     QVERIFY(workspace->hasPolicy());
     QVERIFY(workspace->policy().ruleCount() >= 5);
     QVERIFY(workspace->findObject(domain::anyObjectId()) != nullptr);

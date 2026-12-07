@@ -87,6 +87,7 @@ private:
     QList<QDockWidget *> m_docks;
     QStackedWidget *m_pages{nullptr};
     PolicyEditorPage *m_policyEditor{nullptr};
+    NatPage *m_natPage{nullptr};
     ObjectLibraryPage *m_objectLibrary{nullptr};      ///< page instance
     ObjectLibraryPage *m_objectLibraryDock{nullptr};  ///< dock instance
     DashboardPage *m_dashboard{nullptr};

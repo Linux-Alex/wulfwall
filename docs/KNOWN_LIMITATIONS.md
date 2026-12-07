@@ -11,7 +11,7 @@ a defect, and nothing here is silently worked around.
 | The only firewall backend is `MockNftablesBackend` | The host firewall is never modified. The full staged workflow (lock, drift check, backup, armed rollback, verification) runs, but against a JSON state file. See `docs/FIREWALL_BACKENDS.md`. |
 | No systemd rollback unit is installed | Rollback survives a crash of *this* process (the marker file persists) but not a reboot on a real target. See `docs/ROLLBACK.md`. |
 | No iptables-nft compiler | Hosts that only expose iptables cannot be managed yet; validation warns when the detected backend is UFW or firewalld. |
-| No NAT compiler | NAT fields exist in the model and schema; the NAT page states this instead of pretending. |
+| Security zones are not resolved to interfaces | The interface column only matches Interface objects; a zone in that column is ignored by the compiler and flagged by validation. Zone-to-interface mapping is a later milestone. |
 | No multi-backend transaction | Nothing claims atomicity across Docker plus nftables. |
 
 ## Remote operation

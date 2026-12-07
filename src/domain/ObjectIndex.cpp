@@ -212,6 +212,24 @@ core::Result<QStringList> ObjectIndex::zoneNamesOf(const core::Uuid &id) const
     return out;
 }
 
+core::Result<QStringList> ObjectIndex::interfaceNamesOf(const core::Uuid &id) const
+{
+    if (id == anyObjectId())
+        return QStringList{};
+    auto leaves = flatten(id);
+    if (!leaves)
+        return std::unexpected(leaves.error());
+    QStringList out;
+    for (const NetworkObject *object : *leaves) {
+        if (object->type != ObjectType::Interface)
+            continue;
+        const QString name = object->normalisedValue();
+        if (!name.isEmpty() && !out.contains(name))
+            out.append(name);
+    }
+    return out;
+}
+
 QList<core::Uuid> ObjectIndex::parentsOf(const core::Uuid &id) const
 {
     QList<core::Uuid> parents;

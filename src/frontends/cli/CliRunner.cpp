@@ -561,10 +561,24 @@ int CliRunner::handlePolicy(const QStringList &args)
                                          : static_cast<int>(ExitCode::Success);
     }
 
-    if (action == QStringLiteral("diff")) {
-        const auto compiled = workspace.compileDraft();
+    if (action == QStringLiteral("diff") || action == QStringLiteral("compile")) {
+        // What a deployment would apply: access rules plus the NAT policy assigned to
+        // the same node, in one artefact.
+        const auto compiled = workspace.compileDeploymentArtifact();
         if (!compiled)
             return failure(compiled.error());
+        if (action == QStringLiteral("compile")) {
+            if (m_settings.json) {
+                QJsonObject json = compiled->toJson();
+                json.insert(QStringLiteral("content"), compiled->content);
+                json.insert(QStringLiteral("ok"), true);
+                printJson(json);
+            } else {
+                out() << compiled->content;
+                out().flush();
+            }
+            return static_cast<int>(ExitCode::Success);
+        }
         // Compare against the last successfully deployed artifact, so the diff
         // shows what would actually change on the target.
         QString previousConfig;

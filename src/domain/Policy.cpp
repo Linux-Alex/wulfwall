@@ -143,10 +143,13 @@ core::Status Rule::validate() const
         if (!status)
             return core::recontextualise(status.error(), displayName());
     }
-    if (nat.kind != NatKind::None && nat.translatedDestinations.isEmpty()
-        && nat.translatedSources.isEmpty() && nat.translatedServices.isEmpty()) {
+    // Masquerade rewrites the source address implicitly, so it needs no explicit
+    // target; source and destination NAT do.
+    if ((nat.kind == NatKind::SourceNat || nat.kind == NatKind::DestinationNat)
+        && nat.translatedDestinations.isEmpty() && nat.translatedSources.isEmpty()) {
         return core::fail(core::ErrorCode::ValidationFailure,
-                          QStringLiteral("NAT translation is enabled but translates nothing"),
+                          QStringLiteral("NAT translation is enabled but no translated address "
+                                         "is set"),
                           displayName());
     }
     return core::okStatus();

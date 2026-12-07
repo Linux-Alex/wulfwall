@@ -45,8 +45,15 @@ public:
     /// Service specs contributed by an object (recursively for groups).
     [[nodiscard]] core::Result<QList<ServiceSpec>> servicesOf(const core::Uuid &id) const;
 
-    /// Interface names / zone names contributed by an object.
+    /// Interface names / zone names contributed by an object. Zone names are
+    /// informational: only real interface objects can be matched with iifname.
     [[nodiscard]] core::Result<QStringList> zoneNamesOf(const core::Uuid &id) const;
+
+    /// Names of the *interface* objects in a reference list. Zone objects are
+    /// excluded because resolving a zone to its member interfaces is not implemented
+    /// yet, and matching a zone label as if it were an interface name would silently
+    /// match nothing.
+    [[nodiscard]] core::Result<QStringList> interfaceNamesOf(const core::Uuid &id) const;
 
     /// Objects that (transitively) contain a given object.
     [[nodiscard]] QList<core::Uuid> parentsOf(const core::Uuid &id) const;

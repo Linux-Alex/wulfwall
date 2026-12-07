@@ -8,6 +8,20 @@ All notable changes to Wulfwall are recorded here. The format follows
 
 ### Added
 
+- NAT compilation: a NAT policy (destination NAT, source NAT, masquerade, with
+  optional port translation) compiles into `table ip ww_nat` / `table ip6 ww_nat6`
+  with the same ownership and no-flush rules as the access compiler. `compileArtifact`
+  combines the access and NAT documents for a node into the single file that is
+  deployed, so one staged deployment covers both.
+- NAT validation: missing translation target, masquerade with port translation,
+  destination NAT to a subnet, cross-family translation and conflicting rules are all
+  reported; an unresolved SecurityZone in the interface column is a warning instead of
+  a silently inactive rule.
+- NAT editor page: translation rule table with New/Edit/Duplicate/Delete/Enable/
+  Disable/Preview and a dedicated rule dialog; the seed data gains an example NAT
+  policy (publish HTTPS, masquerade the VPN pool, source-NAT internal egress).
+- `policy compile` in the CLI prints the artefact a deployment would apply.
+
 - Approval gate in the revision lifecycle: `revisions approve` / `revisions reject`
   (CLI and Revisions page) with an audited actor and reason. A production target only
   accepts an approved revision; the check runs before compilation or transfer. A

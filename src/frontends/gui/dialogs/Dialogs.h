@@ -10,6 +10,8 @@
 
 #include <QDialog>
 
+class QLabel;
+
 namespace ww::gui {
 
 class ObjectPickerDialog : public QDialog {
@@ -66,6 +68,26 @@ private:
     application::Workspace &m_workspace;
     domain::Rule m_rule;
     QList<QPair<int, QList<core::Uuid>>> m_columns;
+};
+
+/// Editor for one NAT rule: match columns plus the translation itself.
+class NatRuleDialog : public QDialog {
+    Q_OBJECT
+
+public:
+    NatRuleDialog(application::Workspace &workspace, const ThemeManager &theme,
+                  const IconProvider &icons, domain::Rule rule, QWidget *parent = nullptr);
+
+    [[nodiscard]] domain::Rule result() const { return m_rule; }
+
+private:
+    void refreshLabels();
+    void refreshTranslationVisibility();
+
+    application::Workspace &m_workspace;
+    domain::Rule m_rule;
+    QList<QLabel *> m_columnLabels; ///< Source, destination, service, interface
+    QLabel *m_targetLabel{nullptr}; ///< Translated address
 };
 
 /// Deployment rehearsal and execution.

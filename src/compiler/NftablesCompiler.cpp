@@ -159,6 +159,30 @@ QString verdictFor(domain::RuleAction action)
 
 } // namespace
 
+core::Status NftablesCompiler::structuralCheck(const QString &content)
+{
+    if (content.trimmed().isEmpty()) {
+        return core::fail(core::ErrorCode::BackendFailure, QStringLiteral("empty ruleset"),
+                          QStringLiteral("nftables compiler"));
+    }
+    if (!content.contains(QStringLiteral("table "))) {
+        return core::fail(core::ErrorCode::BackendFailure,
+                          QStringLiteral("ruleset declares no table"),
+                          QStringLiteral("nftables compiler"));
+    }
+    if (content.count(QLatin1Char('{')) != content.count(QLatin1Char('}'))) {
+        return core::fail(core::ErrorCode::BackendFailure,
+                          QStringLiteral("unbalanced braces in generated ruleset"),
+                          QStringLiteral("nftables compiler"));
+    }
+    if (content.contains(QStringLiteral("flush ruleset"))) {
+        return core::fail(core::ErrorCode::BackendFailure,
+                          QStringLiteral("generated ruleset must never flush the global ruleset"),
+                          QStringLiteral("nftables compiler"));
+    }
+    return core::okStatus();
+}
+
 core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &policy,
                                                         const domain::ObjectIndex &index,
                                                         const CompileContext &context)
@@ -269,7 +293,7 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
             for (const core::Uuid &ref : rule.zones) {
                 if (ref == domain::anyObjectId())
                     continue;
-                const auto names = index.zoneNamesOf(ref);
+                const auto names = index.interfaceNamesOf(ref);
                 if (!names) {
                     ruleset.warnings.append(names.error().toString());
                     continue;

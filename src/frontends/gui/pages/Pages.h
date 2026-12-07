@@ -7,6 +7,7 @@
 #include "gui/IconProvider.h"
 #include "gui/Theme.h"
 #include "gui/UndoBridge.h"
+#include "domain/Policy.h"
 #include "models/ObjectLibraryModel.h"
 
 #include <QWidget>
@@ -16,6 +17,7 @@ class QGraphicsView;
 class QLabel;
 class QListWidget;
 class QPlainTextEdit;
+class QComboBox;
 class QLineEdit;
 class QTableWidget;
 class QToolBar;
@@ -193,6 +195,40 @@ private:
     application::Workspace &m_workspace;
     QTableWidget *m_table{nullptr};
     QPlainTextEdit *m_detail{nullptr};
+};
+
+/// NAT policy editor: a table of translation rules with its own policy selector, so
+/// the access editor's selection is never disturbed.
+class NatPage : public QWidget {
+    Q_OBJECT
+public:
+    NatPage(application::Workspace &workspace, ThemeManager &theme, const IconProvider &icons,
+            UndoBridge &undo, QWidget *parent = nullptr);
+    void refresh();
+    void refreshIcons();
+
+signals:
+    void statusMessage(const QString &text);
+
+private:
+    void reloadPolicy();
+    void showRow(int row);
+    void newRule();
+    void editRow(int row);
+    void deleteSelected();
+    void duplicateSelected();
+    void setSelectedEnabled(bool enabled);
+    void preview();
+
+    application::Workspace &m_workspace;
+    ThemeManager &m_theme;
+    const IconProvider &m_icons;
+    UndoBridge &m_undo;
+    domain::Policy m_policy;
+    QComboBox *m_policySelector{nullptr};
+    QTableWidget *m_table{nullptr};
+    QLabel *m_summary{nullptr};
+    QList<QPair<QAction *, QString>> m_iconBindings;
 };
 
 class DiscoveryPage : public QWidget {

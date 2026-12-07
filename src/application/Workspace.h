@@ -9,6 +9,8 @@
 #include "application/Command.h"
 #include "compiler/CompiledRuleset.h"
 #include "compiler/ConfigDiff.h"
+#include "compiler/CompiledArtifact.h"
+#include "compiler/NatCompiler.h"
 #include "compiler/NftablesCompiler.h"
 #include "core/Error.h"
 #include "core/Ids.h"
@@ -151,6 +153,19 @@ public:
 
     // -------------------------------------------------------------- compile --
     [[nodiscard]] compiler::CompileContext compileContext() const;
+
+    /// The policy of a given kind assigned to a node, if any. A node usually needs
+    /// both an access and a NAT policy, so both are compiled into one artefact.
+    [[nodiscard]] const domain::Policy *policyForNode(domain::PolicyKind kind,
+                                                      const core::Uuid &nodeId);
+
+    /// Compile the access draft plus the node's NAT policy into the single artefact
+    /// that is deployed. Throws nothing: warnings from both compilers are merged.
+    [[nodiscard]] core::Result<compiler::CompiledRuleset> compileDeploymentArtifact();
+
+    /// Same, for an immutable revision (the snapshot is what gets deployed).
+    [[nodiscard]] core::Result<compiler::CompiledRuleset> compileRevisionArtifact(
+        const core::Uuid &revisionId);
     [[nodiscard]] core::Result<compiler::CompiledRuleset> compileDraft() const;
     /// Validation options derived from the policy's assigned node.
     [[nodiscard]] validation::PolicyValidator::Options validatorOptions() const;
@@ -183,6 +198,8 @@ private:
     QList<domain::Node> m_nodes;
     QList<db::PolicySummary> m_policySummaries;
     domain::Policy m_policy;
+    mutable domain::Policy m_natPolicyCache;    ///< Backing store for policyForNode(Nat).
+    mutable domain::Policy m_accessPolicyCache; ///< Backing store for policyForNode(Access).
     validation::ValidationReport m_validation;
     compiler::CompiledRuleset m_compiled;
 

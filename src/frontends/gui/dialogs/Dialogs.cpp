@@ -629,7 +629,206 @@ RulePropertiesDialog::RulePropertiesDialog(application::Workspace &workspace,
 
 void RulePropertiesDialog::reloadColumnLabels() {}
 
+
+// --------------------------------------------------------------- NAT rule ---
+
+NatRuleDialog::NatRuleDialog(application::Workspace &workspace, const ThemeManager &theme,
+                             const IconProvider &icons, domain::Rule rule, QWidget *parent)
+    : QDialog(parent), m_workspace(workspace), m_rule(std::move(rule))
+{
+    Q_UNUSED(theme);
+    Q_UNUSED(icons);
+    setWindowTitle(m_rule.name.isEmpty() ? QStringLiteral("New NAT rule")
+                                        : QStringLiteral("Edit \"%1\"").arg(m_rule.name));
+    resize(600, 560);
+
+    auto *layout = new QVBoxLayout(this);
+    auto *form = new QFormLayout;
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+
+    auto *nameEdit = new QLineEdit(m_rule.name);
+    form->addRow(QStringLiteral("Name"), nameEdit);
+
+    auto *kindCombo = new QComboBox;
+    for (const domain::NatKind kind : {domain::NatKind::DestinationNat, domain::NatKind::SourceNat,
+                                       domain::NatKind::Masquerade}) {
+        kindCombo->addItem(domain::natKindTable.labelOf(static_cast<int>(kind)),
+                           static_cast<int>(kind));
+    }
+    kindCombo->setCurrentIndex(kindCombo->findData(static_cast<int>(m_rule.nat.kind)));
+    form->addRow(QStringLiteral("Translation"), kindCombo);
+
+    auto *commentEdit = new QPlainTextEdit(m_rule.comment);
+    commentEdit->setFixedHeight(64);
+    form->addRow(QStringLiteral("Comment"), commentEdit);
+    layout->addLayout(form);
+
+    auto *matchGroup = new QGroupBox(QStringLiteral("Match"));
+    auto *matchLayout = new QFormLayout(matchGroup);
+    matchLayout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    QList<QLabel *> labels;
+    QStringList names{QStringLiteral("Source"), QStringLiteral("Destination"),
+                      QStringLiteral("Service"), QStringLiteral("Interface")};
+    for (int index = 0; index < names.size(); ++index) {
+        auto *row = new QWidget;
+        auto *rowLayout = new QHBoxLayout(row);
+        rowLayout->setContentsMargins(0, 0, 0, 0);
+        auto *label = new QLabel;
+        label->setWordWrap(true);
+        labels.append(label);
+        auto *pick = new QPushButton(QStringLiteral("Change..."));
+        auto *clear = new QPushButton(QStringLiteral("Any"));
+        rowLayout->addWidget(label, 1);
+        rowLayout->addWidget(pick);
+        rowLayout->addWidget(clear);
+        matchLayout->addRow(names.at(index), row);
+
+        connect(pick, &QPushButton::clicked, this, [this, index, labels] {
+            QList<domain::ObjectType> allowed;
+            if (index == 2) {
+                allowed = {domain::ObjectType::TcpService, domain::ObjectType::UdpService,
+                           domain::ObjectType::PortRange, domain::ObjectType::IcmpService,
+                           domain::ObjectType::GroupStatic};
+            } else if (index == 3) {
+                allowed = {domain::ObjectType::Interface, domain::ObjectType::SecurityZone,
+                           domain::ObjectType::GroupStatic};
+            }
+            ObjectPickerDialog picker(m_workspace, ThemeManager{}, IconProvider{}, allowed, this);
+            if (picker.exec() != QDialog::Accepted)
+                return;
+            const QList<core::Uuid> selected = picker.selectedObjects();
+            if (selected.isEmpty())
+                return;
+            switch (index) {
+            case 0: m_rule.sources = selected; break;
+            case 1: m_rule.destinations = selected; break;
+            case 2: m_rule.services = selected; break;
+            default: m_rule.zones = selected; break;
+            }
+            refreshLabels();
+        });
+        connect(clear, &QPushButton::clicked, this, [this, index, labels] {
+            const QList<core::Uuid> any{domain::anyObjectId()};
+            switch (index) {
+            case 0: m_rule.sources = any; break;
+            case 1: m_rule.destinations = any; break;
+            case 2: m_rule.services = any; break;
+            default: m_rule.zones.clear(); break;
+            }
+            refreshLabels();
+        });
+    }
+    layout->addWidget(matchGroup);
+
+    auto *translationGroup = new QGroupBox(QStringLiteral("Translate to"));
+    auto *translationLayout = new QFormLayout(translationGroup);
+    translationLayout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    auto *targetRow = new QWidget;
+    auto *targetLayout = new QHBoxLayout(targetRow);
+    targetLayout->setContentsMargins(0, 0, 0, 0);
+    auto *targetLabel = new QLabel;
+    targetLabel->setWordWrap(true);
+    m_targetLabel = targetLabel;
+    m_columnLabels = labels;
+    auto *pickTarget = new QPushButton(QStringLiteral("Change..."));
+    targetLayout->addWidget(targetLabel, 1);
+    targetLayout->addWidget(pickTarget);
+    translationLayout->addRow(QStringLiteral("Address"), targetRow);
+    connect(pickTarget, &QPushButton::clicked, this, [this, targetLabel] {
+        ObjectPickerDialog picker(m_workspace, ThemeManager{}, IconProvider{},
+                                  {domain::ObjectType::Ipv4Host, domain::ObjectType::Ipv6Host,
+                                   domain::ObjectType::Ipv4Subnet, domain::ObjectType::IpRange,
+                                   domain::ObjectType::GroupStatic},
+                                  this);
+        if (picker.exec() != QDialog::Accepted)
+            return;
+        const QList<core::Uuid> selected = picker.selectedObjects();
+        if (selected.isEmpty())
+            return;
+        if (m_rule.nat.kind == domain::NatKind::SourceNat)
+            m_rule.nat.translatedSources = selected;
+        else
+            m_rule.nat.translatedDestinations = selected;
+        refreshLabels();
+    });
+
+    auto *portCombo = new QComboBox;
+    portCombo->addItem(QStringLiteral("keep the original port"), QString());
+    for (const domain::NetworkObject &object : m_workspace.objectList()) {
+        if (domain::isServiceType(object.type))
+            portCombo->addItem(object.name, core::uuidToString(object.id));
+    }
+    if (!m_rule.nat.translatedServices.isEmpty()) {
+        portCombo->setCurrentIndex(std::max(
+            0, portCombo->findData(core::uuidToString(m_rule.nat.translatedServices.first()))));
+    }
+    translationLayout->addRow(QStringLiteral("Port"), portCombo);
+    layout->addWidget(translationGroup);
+    layout->addStretch(1);
+
+    auto *hint = new QLabel(QStringLiteral(
+        "Destination NAT rewrites the destination (prerouting); source NAT and masquerade "
+        "rewrite the source (postrouting). A destination-NAT target must be a single host."));
+    hint->setWordWrap(true);
+    hint->setProperty("role", "dim");
+    layout->addWidget(hint);
+
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Ok)->setProperty("accent", true);
+    layout->addWidget(buttons);
+
+    refreshLabels();
+
+    connect(kindCombo, &QComboBox::currentIndexChanged, this, [this, kindCombo, targetLabel] {
+        m_rule.nat.kind = static_cast<domain::NatKind>(kindCombo->currentData().toInt());
+        // Masquerade translates nothing explicitly.
+        const bool needsTarget = m_rule.nat.kind != domain::NatKind::Masquerade;
+        targetLabel->setEnabled(needsTarget);
+        refreshLabels();
+    });
+    connect(buttons, &QDialogButtonBox::accepted, this, [this, nameEdit, commentEdit, portCombo] {
+        m_rule.name = nameEdit->text().trimmed();
+        m_rule.comment = commentEdit->toPlainText().trimmed();
+        const QString portId = portCombo->currentData().toString();
+        m_rule.nat.translatedServices = portId.isEmpty()
+            ? QList<core::Uuid>{}
+            : QList<core::Uuid>{core::uuidFromStringOrNil(portId)};
+        if (const auto status = m_rule.validate(); !status) {
+            QMessageBox::warning(this, QStringLiteral("Invalid NAT rule"),
+                                 status.error().toString());
+            return;
+        }
+        accept();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+}
+
+void NatRuleDialog::refreshLabels()
+{
+    const auto text = [this](const QList<core::Uuid> &refs) {
+        if (refs.isEmpty())
+            return QStringLiteral("Any");
+        return m_workspace.objectNames(refs).join(QStringLiteral(", "));
+    };
+    if (m_columnLabels.size() == 4) {
+        m_columnLabels.at(0)->setText(text(m_rule.sources));
+        m_columnLabels.at(1)->setText(text(m_rule.destinations));
+        m_columnLabels.at(2)->setText(text(m_rule.services));
+        m_columnLabels.at(3)->setText(text(m_rule.zones));
+    }
+    if (m_targetLabel != nullptr) {
+        if (m_rule.nat.kind == domain::NatKind::Masquerade) {
+            m_targetLabel->setText(QStringLiteral("implicit: the outgoing interface address"));
+        } else if (m_rule.nat.kind == domain::NatKind::SourceNat) {
+            m_targetLabel->setText(text(m_rule.nat.translatedSources));
+        } else {
+            m_targetLabel->setText(text(m_rule.nat.translatedDestinations));
+        }
+    }
+}
+
 // --------------------------------------------------------- deploy preview ---
+
 
 DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
                                         const ThemeManager &theme, const IconProvider &icons,

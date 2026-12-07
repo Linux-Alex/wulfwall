@@ -38,6 +38,43 @@ The shape encodes the safety order the deployment engine relies on: probe before
 compiling, validate syntax before arming, arm before applying, verify after
 applying, persist only after verification, disarm last.
 
+## NAT compilation
+
+A NAT policy is a separate document of kind `nat`, assigned to the same node as the
+access policy. `compiler/NatCompiler` turns it into its own tables, one per address
+family, and `compiler/CompiledArtifact` concatenates them with the access tables into
+one file, so a single staged deployment covers both:
+
+```nft
+table ip ww_nat {
+    chain prerouting {
+        type nat hook prerouting priority dstnat; policy accept;
+        # nat rule 1: Publish HTTPS to the proxy
+        tcp dport { 443 } dnat to 198.51.100.10
+    }
+    chain postrouting {
+        type nat hook postrouting priority srcnat; policy accept;
+        # nat rule 2: Masquerade VPN clients
+        ip saddr { 10.90.0.0/24 } masquerade
+        # nat rule 3: Source-NAT internal egress
+        ip saddr { 10.20.30.0/24 } snat to 203.0.113.10
+    }
+}
+```
+
+| Kind | Chain | Statements | Notes |
+| --- | --- | --- | --- |
+| Destination NAT | `prerouting` (`dstnat`) | `dnat to <host>[:port]` | One rule per target; a subnet target is a validation error because nftables cannot translate to a block |
+| Source NAT | `postrouting` (`srcnat`) | `snat to <addr>[:port]` | Port translation optional |
+| Masquerade | `postrouting` (`srcnat`) | `masquerade` | Takes no target; port translation is rejected as meaningless |
+| IPv6 | `table ip6 ww_nat6` | same shapes | A NAT table serves one family, so each family gets its own |
+
+The interface column matches `iifname` for destination NAT (ingress) and `oifname`
+for source NAT and masquerade (egress). Only **Interface objects** produce a match:
+a SecurityZone in that column cannot be resolved to interfaces yet, so the compiler
+ignores it and validation warns about it rather than emitting a rule that silently
+matches nothing.
+
 ## The only implementation in this build
 
 `MockNftablesBackend` (`key() == "mock-nftables"`, `isSimulated() == true`,

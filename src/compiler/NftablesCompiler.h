@@ -37,6 +37,10 @@ public:
     [[nodiscard]] static core::Result<CompiledRuleset> compile(const domain::Policy &policy,
                                                                const domain::ObjectIndex &index,
                                                                const CompileContext &context);
+
+    /// Structural checks any generated nftables text must pass: balanced braces, at
+    /// least one table, and never a global flush.
+    [[nodiscard]] static core::Status structuralCheck(const QString &content);
 };
 
 } // namespace ww::compiler

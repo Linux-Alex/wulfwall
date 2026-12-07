@@ -303,21 +303,10 @@ void MainWindow::buildPages()
     });
     m_pageIndices.insert(static_cast<int>(PageId::AccessPolicies), m_pages->addWidget(m_policyEditor));
 
-    auto *natPage = new QWidget;
-    auto *natLayout = new QVBoxLayout(natPage);
-    auto *natTitle = new QLabel(QStringLiteral("NAT policies"));
-    natTitle->setProperty("role", "pageTitle");
-    natLayout->addWidget(natTitle);
-    auto *natBody = new QLabel(QStringLiteral(
-        "The policy model, database schema and rule editor already carry NAT fields "
-        "(source, destination and port translation). NAT compilation is scheduled for the "
-        "next milestone and is deliberately not faked here: this page will show the real "
-        "NAT editor once the nftables nat chain compiler is implemented."));
-    natBody->setWordWrap(true);
-    natBody->setProperty("role", "dim");
-    natLayout->addWidget(natBody);
-    natLayout->addStretch(1);
-    m_pageIndices.insert(static_cast<int>(PageId::NatPolicies), m_pages->addWidget(natPage));
+    m_natPage = new NatPage(m_workspace, m_theme, m_icons, m_undo);
+    connect(m_natPage, &NatPage::statusMessage, this,
+            [this](const QString &text) { statusBar()->showMessage(text, 4000); });
+    m_pageIndices.insert(static_cast<int>(PageId::NatPolicies), m_pages->addWidget(m_natPage));
 
     m_objectLibrary = new ObjectLibraryPage(m_workspace, m_theme, m_icons, m_undo);
     connect(m_objectLibrary, &ObjectLibraryPage::showRulesUsing, this,
@@ -764,6 +753,8 @@ void MainWindow::refreshIcons()
     for (const auto &binding : m_iconBindings)
         binding.first->setIcon(m_icons.icon(binding.second, m_theme.tokens().text, 16));
     m_policyEditor->refreshIcons();
+    if (m_natPage != nullptr)
+        m_natPage->refreshIcons();
     if (m_objectLibrary != nullptr)
         m_objectLibrary->refreshIcons();
     if (m_objectLibraryDock != nullptr)
@@ -855,6 +846,8 @@ void MainWindow::onThemeChanged()
 
 void MainWindow::refreshAllPages()
 {
+    if (m_natPage != nullptr)
+        m_natPage->refresh();
     if (m_dashboard != nullptr)
         m_dashboard->refresh();
     if (m_topology != nullptr)
