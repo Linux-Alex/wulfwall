@@ -627,6 +627,13 @@ void TestGuiShell::deployDialogGatesTheLiveBackend()
     QVERIFY(persist->isVisibleTo(&dialog));
     QVERIFY2(!persist->text().trimmed().isEmpty(), "a persist path is required for the live backend");
 
+    // Show the dialog so geometry is real: the consent label must fit, not be clipped.
+    dialog.show();
+    QTest::qWait(80);
+    QVERIFY2(consent->width() >= consent->sizeHint().width(),
+             "the consent checkbox is narrower than its own text");
+    QVERIFY2(persist->width() > 80, "the persist path field has no usable width");
+
     consent->setChecked(true);
     QVERIFY2(deploy->isEnabled(), "consent was given but Deploy stayed disabled");
     consent->setChecked(false);

@@ -949,8 +949,9 @@ void MainWindow::deploySelectedPolicy()
         QMessageBox::information(
             this, QStringLiteral("Remote deployment not enabled"),
             QStringLiteral("Remote deployment requires the SSH transport, which is not part of "
-                           "this build. Only the simulated backend is available, and it rehearses "
-                           "the full staged workflow locally."));
+                           "this build, so the backend can only act on this machine. The "
+                           "deployment will be planned against the local kernel if you choose the "
+                           "live backend, or rehearsed if you keep the simulated one."));
     }
     DeployPreviewDialog dialog(m_workspace, m_theme, m_icons, node->id, this);
     dialog.exec();
@@ -1110,6 +1111,27 @@ void MainWindow::capturePages(const QString &directory)
         if (!grab().save(path))
             qWarning("cannot write %s", qPrintable(path));
     }
+
+    // The deployment dialog carries the backend choice and the consent gate, so it is
+    // rendered as well. A development node is used: production would ask for the node
+    // name and hide the backend controls behind a disabled Deploy button.
+    core::Uuid developmentNode;
+    for (const domain::Node &node : m_workspace.nodeList()) {
+        if (node.environment == domain::NodeEnvironment::Development) {
+            developmentNode = node.id;
+            break;
+        }
+    }
+    if (!developmentNode.isNull()) {
+        DeployPreviewDialog dialog(m_workspace, m_theme, m_icons, developmentNode, this);
+        dialog.resize(900, 760);
+        dialog.show();
+        QCoreApplication::processEvents();
+        const QString dialogPath = QStringLiteral("%1/deploy-dialog.png").arg(directory);
+        if (!dialog.grab().save(dialogPath))
+            qWarning("cannot write %s", qPrintable(dialogPath));
+        dialog.close();
+    }
 }
 
 void MainWindow::aboutDialog()
@@ -1124,8 +1146,10 @@ void MainWindow::aboutDialog()
                        "WireGuard and reverse proxies — through one policy model. It is not a new "
                        "packet filter and it never claims enforcement it cannot verify.</p>"
                        "<p>Policies are stored in SQLite at<br><code>%2</code></p>"
-                       "<p>Deployments in this build use the simulated backend: the full staged "
-                       "workflow runs, but the host firewall is never modified.</p>")
+                       "<p>Deployments run against a simulated backend by default. The live "
+                       "nftables backend has to be chosen explicitly, refuses to act unless it "
+                       "can prove it runs in an isolated network namespace, and owns only the "
+                       "tables it creates.</p>")
             .arg(QStringLiteral(WULFWALL_VERSION), m_workspace.databasePath()));
 }
 

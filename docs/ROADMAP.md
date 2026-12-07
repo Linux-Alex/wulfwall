@@ -108,8 +108,8 @@ Details: `GUI_DESIGN.md`, `TUI_DESIGN.md`, `CLI_REFERENCE.md`.
 
 ## Phase 9 — Hardening and release
 
-**Partial.** Fourteen CTest entries pass — twelve Qt Test executables plus the
-network-namespace integration test — an ASan/UBSan preset exists, `-Werror` is
+**Partial.** Fourteen CTest entries pass — thirteen Qt Test executables plus the
+network-namespace integration script — an ASan/UBSan preset exists, `-Werror` is
 wired into the release preset, and the documentation set in `docs/` is written.
 
 **Next:**

@@ -61,8 +61,10 @@ to the name, without turning the application into a themed game.
 
 ![Object library](screenshots/object-library-dark.png)
 
-Columns: `#`, On, Rule name, Source, Destination, Service, Action, Logging,
-Schedule, Interface/Zone, Target, Comment, Check, Hits.
+Columns: `#`, Rule name, Source, Destination, Service, Action, Logging,
+Schedule, Interface/Zone, Target, Comment, Check, Hits. There is no separate
+*enabled* column: a disabled rule is struck through across the whole row, and its
+state is toggled from the context menu or the rule dialog.
 
 Interaction model:
 
@@ -162,6 +164,8 @@ are never overwritten.
 | `F2` / `Return` | Inline edit the focused cell |
 
 ## Deployment dialog
+
+![Deployment dialog](screenshots/deploy-dialog.png)
 
 *Policy ▸ Deploy* (and the tool bar button) opens a dialog that renders the whole
 plan before anything runs: the compiled artefact, a unified diff against what the
