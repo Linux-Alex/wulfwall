@@ -51,13 +51,14 @@ Directories, as globbed by `src/CMakeLists.txt`:
 | `src/application` | `Command`, `Commands`, `Workspace`, `SeedData` |
 | `src/validation` | `ValidationReport`, `PolicyValidator` |
 | `src/compiler` | `CompiledRuleset`, `NftablesCompiler`, `ConfigDiff` |
-| `src/deployment` | `FirewallBackend`, `MockNftablesBackend`, `DeploymentEngine` |
+| `src/deployment` | `FirewallBackend`, `MockNftablesBackend`, `NftablesBackend`, `DeploymentEngine` |
 | `src/discovery` | `DiscoveryParsers`, `LocalDiscovery` |
 | `src/transport` | `ProcessRunner` |
 
 `src/CMakeLists.txt` also lists `backends`, `monitoring` and `security` in its
 glob list. Those directories do not exist yet; the glob simply yields nothing,
-which is why the build reports 79 core source files rather than an error.
+which is why the build reports the number of core source files it actually finds
+rather than an error.
 
 ## Three frontends, one core
 

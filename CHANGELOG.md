@@ -4,6 +4,50 @@ All notable changes to Wulfwall are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Live nftables backend** (`deployment/NftablesBackend`): the real implementation of the
+  `FirewallBackend` contract, driving `nft` through argv vectors only. It owns exactly
+  `inet ww_wulfwall`, `ip ww_nat` and `ip6 ww_nat6`; it deletes only tables that exist
+  (a blind `delete` aborts the whole script), validates every candidate with `nft -c`
+  before applying it, and verifies after applying that every table and every generated
+  rule comment is actually present in the kernel. Foreign tables are untouched — the
+  integration test proves it for both apply and rollback.
+- **Fail-closed host-namespace guard.** The backend refuses to act unless it can prove
+  it runs in an isolated network namespace. An unprivileged process cannot read
+  `/proc/1/ns/net` at all, so isolation must be declared and is then verified against
+  `/proc/self/ns/net`; "cannot tell" is a refusal, not a permission.
+- **Independent rollback arming on a real kernel.** `armRollback()` writes the previous
+  configuration and a marker, then starts a *detached* `sh -c` watchdog whose body is a
+  compile-time constant with paths and timeout passed as positional parameters. Removal
+  is presence-checked per table, and disarming is the removal of the marker.
+- `--backend mock|nftables`, `--persist <path>` and `--allow-host-namespace` on
+  `wulfwall deploy`; the Deploy dialog gains a *Backend* group (simulated / live), a
+  persist path and a consent checkbox that must be ticked before *Deploy* is enabled.
+  A live deployment without `--persist` is refused before the first stage runs.
+- `tst_nftables_backend` (guards, plus the full lifecycle when a namespace is declared)
+  and `tests/integration/nftables_namespace.sh`, registered in CTest as
+  `integration_nftables_namespace`, which runs the lifecycle on a real kernel inside a
+  throw-away `unshare -rn` namespace and reports a skip (exit 77) where unprivileged
+  namespaces are unavailable.
+
+### Fixed
+
+- A rehearsal applied an identical candidate: the dry-run early return was guarded by
+  `!diff.identical()`, so when the target already ran the candidate the run continued
+  into backup, arm, apply, verify and persist. Harmless against the simulation, wrong
+  against a kernel. `tst_deployment::dryRunWithIdenticalCandidateChangesNothing` now
+  asserts that the simulated target is byte-identical afterwards.
+- A rollback could fail halfway: the restore script began with unconditional
+  `delete table` lines for all three owned tables, and `nft -f` aborts at the first
+  error, so a rollback on a target without `ip ww_nat` reported
+  *"Could not process rule: No such file or directory"* and restored nothing. Caught by
+  the live integration test on its first run.
+- `verify-backend` reported "the backend reports itself unavailable" and dropped the
+  reason; the probe's notes (privileges, namespace guard, missing `nft`) are now
+  attached as error details.
 ## [0.1.0] — first functional development build
 
 ### Added

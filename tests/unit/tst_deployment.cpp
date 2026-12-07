@@ -39,6 +39,7 @@ class TestDeployment : public QObject {
 
 private slots:
     void dryRunLeavesTargetUntouched();
+    void dryRunWithIdenticalCandidateChangesNothing();
     void applyArmsAndDisarmsRollback();
     void verificationFailureRollsBack();
     void applyRefusesWithoutArmedRollback();
@@ -85,6 +86,42 @@ void TestDeployment::applyArmsAndDisarmsRollback()
     // After a successful deployment the rollback must be disarmed, otherwise the
     // next boot would restore the old rules.
     QVERIFY(!backend.rollbackArmed());
+}
+
+void TestDeployment::dryRunWithIdenticalCandidateChangesNothing()
+{
+    ww::test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+    const core::Uuid nodeId = localNodeId(*workspace);
+    const QString workDir = core::Paths::artifactsDir() + QStringLiteral("/deployments/")
+        + core::uuidToString(nodeId);
+
+    {
+        deployment::MockNftablesBackend backend(workDir);
+        deployment::DeploymentEngine engine(*workspace, backend);
+        const auto applied = engine.run(makeRequest(nodeId, workspace->policyId(), false));
+        QCOMPARE(applied.outcome, domain::DeploymentOutcome::Succeeded);
+    }
+    QFile state(workDir + QStringLiteral("/simulated-firewall.json"));
+    QVERIFY(state.open(QIODevice::ReadOnly));
+    const QByteArray before = state.readAll();
+    state.close();
+
+    // The target now runs exactly the candidate, so a rehearsal has nothing to do.
+    // It must still stop before the apply stage instead of re-applying.
+    deployment::MockNftablesBackend backend(workDir);
+    deployment::DeploymentEngine engine(*workspace, backend);
+    const auto rehearsed = engine.run(makeRequest(nodeId, workspace->policyId(), /*dryRun=*/true));
+    QVERIFY(rehearsed.dryRun);
+    QCOMPARE(rehearsed.outcome, domain::DeploymentOutcome::Succeeded);
+    QCOMPARE(rehearsed.finalStage, deployment::DeploymentStage::Done);
+    QVERIFY(rehearsed.diff.isEmpty());
+    QVERIFY(!backend.rollbackArmed());
+
+    QVERIFY(state.open(QIODevice::ReadOnly));
+    const QByteArray after = state.readAll();
+    state.close();
+    QCOMPARE(after, before);
 }
 
 void TestDeployment::verificationFailureRollsBack()

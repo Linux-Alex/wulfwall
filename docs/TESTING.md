@@ -30,8 +30,8 @@ QT_QPA_PLATFORM=offscreen ./build/debug/tests/tst_policy_database
 Expected result on a healthy tree:
 
 ```text
-100% tests passed, 0 tests failed out of 8
-Total Test time (real) =   1.35 sec
+100% tests passed, 0 tests failed out of 14
+Total Test time (real) =  14.57 sec
 ```
 
 Sanitizer runs use the same commands through the `asan` preset; the suite is fast
@@ -41,12 +41,41 @@ enough that there is no reason to skip it:
 cmake --preset asan && cmake --build --preset asan && ctest --preset asan
 ```
 
-`tests/CMakeLists.txt` also registers a GUI-model test (`tst_gui_model`) when
-`WULFWALL_BUILD_GUI` is `ON`; it links the model sources together with
-`Qt6::Widgets`. The `headless` preset therefore runs the eight core suites, while
-a GUI-enabled build adds that ninth executable.
+With `WULFWALL_BUILD_GUI` on, `tests/CMakeLists.txt` also registers
+`tst_gui_model` (the real models and the undo bridge, linked against
+`Qt6::Widgets`) and `tst_gui_shell` (the whole GUI except `main.cpp`, so navigation
+colours, the start page, dock buttons and the real drag-and-drop path are tested
+against the shipping widgets). The `headless` preset runs only the core suites.
 
-## The eight core suites
+### The network-namespace integration test
+
+`integration_nftables_namespace` is the one test that touches a real kernel. It is
+a wrapper script, not a Qt Test executable:
+
+```bash
+./tests/integration/nftables_namespace.sh ./build/debug/tests/tst_nftables_backend
+```
+
+The script creates a throw-away user+network namespace with `unshare -rn`, gives it
+two veth pairs and a bridge, exports a namespace identity, and runs the same
+`tst_nftables_backend` binary inside it. The binary refuses the live paths unless
+`WULFWALL_NFT_TESTS` is set *and* the declared identity matches
+`/proc/self/ns/net`, so the lifecycle cannot run on the host even by mistake.
+
+| Case | Proves |
+| --- | --- |
+| `liveProbeReportsOwnedTables` | `probe()` finds only Wulfwall's own tables and reports their presence |
+| `liveApplyVerifiesAndRollsBack` | arm → syntax check → apply → verify → rollback on a real kernel, twice, with the marker gone afterwards |
+| `liveForeignTablesSurvive` | A table Wulfwall does not own is byte-identical before and after apply and rollback |
+| `liveVerifyDetectsMissingRules` | `verify()` fails when the kernel does not hold a comment the artefact claims |
+| `liveSyntaxCheckRejectsBrokenInput` | `nft -c` rejects a malformed candidate and nothing is applied |
+| `liveRollbackRefusesWithoutScript` | After disarming, `rollback()` refuses with `RollbackFailure` |
+| `livePersistWritesPrivateFile` | `persist()` writes the exact ruleset with 0600, and refuses with no path configured |
+
+Exit code 77 (`SKIP_RETURN_CODE`) means the platform has no unprivileged user
+namespaces, and CTest reports the test as skipped instead of failed.
+
+## The core suites
 
 Every test binary links the same `wulfwall_core` the frontends use, so a test
 cannot pass against a private copy of the logic.
@@ -155,6 +184,41 @@ cannot pass against a private copy of the logic.
 | `dockerPresenceWarns` | The published-port bypass warning is produced |
 | `reportJsonIsWellFormed` | `ValidationReport::toJson()` has a stable shape |
 
+
+### `tst_revisions` — the revision lifecycle
+
+| Case | Proves |
+| --- | --- |
+| capture/compare/restore cases | A revision is an immutable snapshot: capture, diff against the draft, restore reproduces it exactly |
+| approve/reject cases | Only a `draft`/`validated` revision can be approved or rejected; the actor and reason are recorded |
+| approval gate cases | A production target refuses a revision that is not approved |
+
+### `tst_nat` — translation compilation
+
+| Case | Proves |
+| --- | --- |
+| masquerade/source NAT cases | `postrouting` `srcnat` output, with and without a translated address |
+| destination NAT cases | `prerouting` `dstnat` output and the per-family split |
+| validation cases | Missing target, port translation on masquerade, destination NAT to a subnet and conflicting translations are all refused |
+
+### `tst_nftables_backend` — the live backend's guards
+
+| Case | Proves |
+| --- | --- |
+| `ownedTablesAreScoped` | Exactly three tables are owned, and the removal script never contains `flush` or `ruleset` |
+| `workDirectoryIsRequired` | A missing work directory is an `InvalidArgument` failure and no command runs |
+| `unsafeTimeoutsAreRejected` | A rollback timeout outside 10..3600 s is refused before anything is written |
+| `applyRefusesWithoutArmedRollback` | `Locked`, with an empty journal |
+| `namespaceIdentityIsReadable` | `/proc/self/ns/net` is readable and has the expected shape |
+| `isolationMustBeProven` | On a host where isolation cannot be proven, every live entry point refuses with `PermissionDenied` and runs nothing |
+| `declaredNamespaceMismatchIsRefused` | A declared identity that does not describe this process is not an authorisation |
+
+### `tst_gui_model` and `tst_gui_shell` — the frontend
+
+| Case | Proves |
+| --- | --- |
+| model cases | Chips carry the right object references per column, a disabled rule reports `DisabledRole`, the object filter keeps section headers, drag payloads name the right rule |
+| shell cases | Navigation labels and icons are set before the first paint, the start page is Access policies, dock close buttons are sized to be clickable, and the object drop path targets the row and column under the cursor |
 ## Fixtures policy
 
 - **No test touches the real database or the real artefact directory.**
@@ -168,13 +232,17 @@ cannot pass against a private copy of the logic.
 - `tests/CMakeLists.txt` exports `WULFWALL_TEST_FIXTURES=<source>/tests/fixtures`
   into the test environment. No `tests/fixtures` directory exists in this build;
   the variable is reserved for fixtures that are too large to inline.
-- **No test requires root, a network namespace, a Docker daemon, a WireGuard
-  interface or an SSH server.** The deployment tests use `MockNftablesBackend`,
-  which writes JSON under a temporary directory.
-- **No test executes a firewall command.** Nothing in the suite invokes `nft`,
-  `iptables`, `ufw` or `docker`; the only process execution in the product code
-  lives in `ProcessRunner`, and the suites exercise the parsers rather than the
-  tools.
+- **No test requires root, a Docker daemon, a WireGuard interface or an SSH
+  server.** The deployment tests use `MockNftablesBackend`, which writes JSON under
+  a temporary directory. The one test that needs privileges to *do* something gets
+  them from an unprivileged user namespace, not from the host.
+- **No test touches the host firewall.** Nine of the suites never spawn a process
+  at all. `tst_nftables_backend` runs `nft` only after the namespace guard allowed
+  it, and asserts that the journal is empty whenever the guard refused. The
+  integration test creates its own namespace, and its `nft` calls are visible in
+  the test log. `iptables`, `ufw` and `docker` are never executed.
+- **A refusal counts as a result.** The guard cases assert that nothing ran
+  (`journal().isEmpty()`), not merely that an error was returned.
 
 ## Adding a test
 
@@ -217,15 +285,18 @@ sanitizer modules, adds the source and test include directories, enables
 platform and fixtures environment.
 
 3. If the test needs a workspace, use `ww::test::TempWorkspace` rather than
-   opening the default database. If it needs privileges, a network namespace or a
-   real daemon, do not add it — describe the scenario in
-   `KNOWN_LIMITATIONS.md` instead.
+   opening the default database. If it needs root or a real daemon, do not add it —
+   describe the scenario in `KNOWN_LIMITATIONS.md` instead. If it needs a kernel
+   object, follow `nftables_namespace.sh`: an unprivileged `unshare -rn` namespace,
+   a declared identity in `WULFWALL_NFT_NS_ID`, and exit code 77 when the platform
+   cannot provide one.
 
 ## Deliberately not tested
 
 | Area | Why | Where it is acknowledged |
 | --- | --- | --- |
-| Real nftables application | Needs root, a kernel and a disposable netns; the shipped backend is simulated | `KNOWN_LIMITATIONS.md` |
+| Live deployment to a remote host | The SSH transport does not exist; the live backend only acts on this machine | `SSH_TRANSPORT.md` |
+| Rebooting a target to prove persistence works | Needs a disposable machine; `persist()` is verified by reading the file back | `KNOWN_LIMITATIONS.md` |
 | Remote discovery and deployment | The SSH transport does not exist | `SSH_TRANSPORT.md` |
 | `iptables-nft` behaviour | No such emitter exists yet | `FIREWALL_BACKENDS.md` |
 | Docker, WireGuard and proxy discovery end to end | Requires those daemons and privileges; only the parsers are covered | `DOCKER_INTEGRATION.md` |

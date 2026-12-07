@@ -4,9 +4,10 @@ Rollback is the safety net that makes a staged deployment acceptable: if the new
 configuration is wrong, or if it locks the operator out, the previous
 configuration must return without anyone logging in to fix it.
 
-Everything in this document describes the mechanism **as implemented** for the
-simulated backend, followed by the design for the real backend, which does not
-exist yet.
+Everything in this document describes the mechanism **as implemented** for both
+backends: the simulated one that every development action uses, and the live
+nftables backend, whose arming is a separate process rather than an in-memory
+marker. The last sections record what is still missing.
 
 ## The contract
 
@@ -108,15 +109,65 @@ records.
 
 ## What the simulation does *not* do
 
-The marker contains `timeout_seconds`, but **nothing in this build enforces it**.
-There is no timer, no watchdog thread and no scheduled task: if the process dies
-right after `apply`, the simulated firewall simply keeps the new JSON document.
+The simulated marker contains `timeout_seconds`, but **nothing enforces it**. There
+is no timer, no watchdog thread and no scheduled task: if the process dies right
+after `apply`, the simulated firewall simply keeps the new JSON document. Only the
+live backend arms a real timer.
 
 That is acceptable for a simulated backend (there is no kernel to lock anyone out
 of), and it is the main reason a real backend cannot be a drop-in replacement. The
 enforcement must live on the target, outside the process that applied the change.
 
-## The intended server-side mechanism (design, not implemented)
+## The live backend's watchdog (implemented)
+
+`NftablesBackend::armRollback()` turns the same contract into something that
+survives this process:
+
+| File | Content | Mode |
+| --- | --- | --- |
+| `rollback-restore.nft` | The previous Wulfwall-owned configuration, verbatim, or empty when nothing was running | 0600 |
+| `rollback.armed` | `armed_at=<ISO-8601 UTC>`, `timeout_seconds=<n>`, `pid=<n>` | 0600 |
+
+It then starts a detached `sh -c` watchdog. The script body is assembled from
+compile-time constants; the marker path, the restore path, the timeout and the
+`nft` binary are passed as positional parameters, so no runtime value is ever
+interpolated into shell code. The body is, in effect:
+
+```sh
+sleep "$3"
+if [ -f "$1" ]; then
+  rm -f "$1"
+  "$4" list table inet ww_wulfwall >/dev/null 2>&1 && "$4" delete table inet ww_wulfwall
+  # ... the same for ip ww_nat and ip6 ww_nat6
+  [ -s "$2" ] && "$4" -f "$2"
+fi
+```
+
+Three properties are worth naming, because each one was a bug first:
+
+1. **Presence-checked deletes.** `nft -f` aborts a script at its first error. An
+   unconditional `delete table ip ww_nat` when that table does not exist made the
+   whole rollback fail with *"Could not process rule: No such file or directory"*,
+   which the live integration test caught on the first run. Removal therefore
+   probes each table and deletes only what is there.
+2. **The restore file holds only the previous configuration.** It is no longer
+   prefixed with the deletions, so the same file is valid whether or not Wulfwall
+   tables exist.
+3. **Disarming is removing the marker.** The watchdog checks for the file *after*
+   it wakes, so a normal `disarmRollback()` makes the timer a no-op. Nothing has to
+   be able to reach the watchdog process — which matters, because the case rollback
+   exists for is the one where this process is gone or unreachable.
+
+`rollback()` called directly (by the engine after a failed apply or verify) does
+the same work in-process: presence-checked removal, then the restore file when it
+is non-empty, then disarm. A failure anywhere in it is reported as
+`ErrorCode::RollbackFailure`, never as a warning.
+
+Honest limits of this mechanism: it survives the death of Wulfwall, but not a
+reboot, and it is a plain process rather than a service manager unit, so nothing
+outside Wulfwall can list or cancel it. The systemd design below is what a
+production install should use; the interface does not change.
+## The intended service-manager mechanism (design, not implemented)
 
 The classic commit-confirm pattern, adapted to a Linux host with systemd:
 
@@ -184,15 +235,20 @@ target currently believes it is running.
 | `tst_deployment::verificationFailureRollsBack` | A failing `verify()` restores the previous configuration, removes the marker and reports `RolledBack` |
 | `tst_deployment::applyRefusesWithoutArmedRollback` | The backend refuses to apply with no marker |
 | `tst_deployment::stagesAreReportedInOrder` | `arm-rollback` precedes `apply`, which precedes `disarm-rollback` |
+| `tst_nftables_backend::applyRefusesWithoutArmedRollback` | The live backend refuses with `Locked` and runs no command at all |
+| `tst_nftables_backend::unsafeTimeoutsAreRejected` | A rollback timeout below 10 s or above 3600 s is refused before anything is written |
+| `liveApplyVerifiesAndRollsBack` (namespace) | arm → apply → verify → rollback on a real kernel, then a second arm/apply cycle: no leftover state is required |
+| `liveRollbackRefusesWithoutScript` (namespace) | After a disarm the restore file is gone, and `rollback()` refuses with `RollbackFailure` instead of guessing |
+| `liveForeignTablesSurvive` (namespace) | A table Wulfwall does not own is untouched by both apply and rollback |
 
 ## Known gaps
 
 | Gap | Reference |
 | --- | --- |
-| No timeout enforcement in the simulated backend | This document |
-| No manual rollback command | `CLI_REFERENCE.md` |
-| `--rollback <seconds>` on the CLI has no effect: the global option parser consumes the unregistered option before `deploy` sees it | `KNOWN_LIMITATIONS.md` |
-| No server-side arming exists until a real backend does | `ROADMAP.md`, `FIREWALL_BACKENDS.md` |
+| No timeout enforcement in the simulated backend (by design: there is no kernel to lock anyone out of) | This document |
+| No manual rollback command; recovery means `rollback()` from the engine or the restore file by hand | `CLI_REFERENCE.md` |
+| The live watchdog is a detached process, not a systemd unit: it does not survive a reboot and cannot be listed | This document |
+| The engine's `persist` failure leaves the deployment applied with the rollback still armed; the record says so | `DEPLOYMENT_SAFETY.md` |
 
 ## Related reading
 
@@ -200,3 +256,4 @@ target currently believes it is running.
 - `FIREWALL_BACKENDS.md` — the `armRollback`/`disarmRollback`/`rollback` contract.
 - `SSH_TRANSPORT.md` — why the arming step must not depend on the session.
 - `THREAT_MODEL.md` — threat 12, "deployment without a recovery path".
+- `FIREWALL_BACKENDS.md` — the live backend's arming and verification steps.

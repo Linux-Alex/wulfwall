@@ -16,7 +16,7 @@ Status vocabulary: **done** — implemented and usable in this build;
 | 3 | Application layer (workspace facade, commands, seed data) | Done |
 | 4 | Validation engine | Done |
 | 5 | nftables compiler and configuration diff | Done (access policies) |
-| 6 | Deployment safety (backend interface, staged engine, rollback) | Done against the simulated backend |
+| 6 | Deployment safety (backend interface, staged engine, rollback) | Done: simulated and live nftables backends |
 | 7 | Discovery (parsers, local collection, asynchronous runner) | Partial — local only |
 | 8 | Frontends (desktop GUI, CLI) | Done (GUI and CLI); TUI not built |
 | 9 | Hardening, documentation, packaging | Partial |
@@ -72,13 +72,20 @@ traceable comments, counters and `WULFWALL:wulfwall:<n>` log prefixes.
 
 ## Phase 6 — Deployment safety
 
-**Done against the simulated backend.** The `FirewallBackend` interface (probe,
-syntax check, arm, apply, verify, rollback, persist, disarm),
-`MockNftablesBackend` and the twenty-one-stage `DeploymentEngine` with drift
+**Done for both backends.** The `FirewallBackend` interface (probe, syntax
+check, arm, apply, verify, rollback, persist, disarm), `MockNftablesBackend`, the
+live `NftablesBackend` and the twenty-one-stage `DeploymentEngine` with drift
 detection, backups, production confirmation and automatic rollback.
 
-**Next:** a real nftables backend, which is the gate for every remaining
-deployment feature. Details: `DEPLOYMENT_SAFETY.md`, `ROLLBACK.md`.
+The live backend owns exactly `inet ww_wulfwall`, `ip ww_nat` and `ip6 ww_nat6`,
+validates every candidate with `nft -c` before applying it, arms a detached
+rollback watchdog before the first change, and refuses to act at all unless
+isolation is proven or host access is granted explicitly. It is exercised end to
+end in a throw-away `unshare -rn` network namespace. Details:
+`DEPLOYMENT_SAFETY.md`, `ROLLBACK.md`, `FIREWALL_BACKENDS.md`.
+
+**Next:** the same arming as a systemd unit, and the SSH transport that would let
+this backend reach a *remote* target instead of only the local machine.
 
 ## Phase 7 — Discovery
 
@@ -101,14 +108,15 @@ Details: `GUI_DESIGN.md`, `TUI_DESIGN.md`, `CLI_REFERENCE.md`.
 
 ## Phase 9 — Hardening and release
 
-**Partial.** Nine Qt Test executables pass, an ASan/UBSan preset exists, `-Werror`
-is wired into the release preset, and the documentation set in `docs/` is written.
+**Partial.** Fourteen CTest entries pass — twelve Qt Test executables plus the
+network-namespace integration test — an ASan/UBSan preset exists, `-Werror` is
+wired into the release preset, and the documentation set in `docs/` is written.
 
 **Next:**
 
 - SSH transport (`SSH_TRANSPORT.md`) — the single largest remaining item.
-- A real nftables backend with an independent server-side rollback mechanism
-  (`ROLLBACK.md`).
+- Rollback arming as a systemd unit instead of a detached process, so it survives
+  a reboot and can be listed and cancelled (`ROLLBACK.md`).
 - Package builds: `.deb` and AppImage targets, desktop file and icon
   installation, and a documented upgrade path for schema v2.
 - Wire the GUI filter field to a proxy model; make GUI deployment asynchronous.
@@ -119,17 +127,15 @@ is wired into the release preset, and the documentation set in `docs/` is writte
 | --- | --- | --- | --- |
 | 1 | SSH transport over OpenSSH with host key pinning | — | `SSH_TRANSPORT.md` |
 | 2 | Remote discovery using that transport | 1 | `THREAT_MODEL.md` (threat 21) |
-| 3 | Real nftables backend implementing `FirewallBackend` | 1 | `FIREWALL_BACKENDS.md` |
-| 4 | Server-side rollback (systemd timer) for the real backend | 3 | `ROLLBACK.md` |
-| 5 | NAT policy compiler and editor page | 3 | `FIREWALL_BACKENDS.md` |
-| 6 | Revision creation, diff and approve workflow | — | `KNOWN_LIMITATIONS.md` |
-| 7 | Dynamic-object refresh scheduler | — | `DATABASE.md` (dynamic columns) |
-| 8 | Reverse-proxy write support (nginx/Apache/Caddy) | 1, 3 | `DOCKER_INTEGRATION.md` (read-only today) |
-| 9 | `iptables-nft` emission and generator detection | 3 | `FIREWALL_BACKENDS.md` |
-| 10 | Packaging (`.deb`, AppImage) and schema v2 migration | 3 | `BUILD.md` |
+| 3 | Deploy the live backend to a remote target through that transport | 1, 2 | `FIREWALL_BACKENDS.md` |
+| 4 | Rollback arming as a systemd unit instead of a detached process | — | `ROLLBACK.md` |
+| 5 | Dynamic-object refresh scheduler | — | `DATABASE.md` (dynamic columns) |
+| 6 | Reverse-proxy write support (nginx/Apache/Caddy) | 1, 3 | `DOCKER_INTEGRATION.md` (read-only today) |
+| 7 | `iptables-nft` emission and generator detection | 3 | `FIREWALL_BACKENDS.md` |
+| 8 | Packaging (`.deb`, AppImage) and schema v2 migration | 3 | `BUILD.md` |
 
-Items 6 and 7 are independent of the transport work and could be delivered first
-if the goal is a self-contained single-host tool.
+Done and no longer pending: the live nftables backend, the NAT compiler and editor
+page, and the revision capture/compare/approve workflow.
 
 ## Explicitly out of scope
 

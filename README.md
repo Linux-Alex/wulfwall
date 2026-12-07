@@ -91,12 +91,19 @@ implied. See `docs/BUILD.md` for the other presets (`release`, `asan`,
 
 ## Safety stance
 
-- **The only firewall backend in this build is simulated.** `wulfwall deploy`
-  runs the complete staged workflow — lock, drift detection, compile, diff,
-  validation, backup, transfer, syntax check, arm rollback, apply, verify,
-  persist, confirm, disarm — but the "firewall" is a JSON document under
+- **The default backend is simulated.** `wulfwall deploy` runs the complete
+  staged workflow — lock, drift detection, compile, diff, validation, backup,
+  transfer, syntax check, arm rollback, apply, verify, persist, confirm, disarm —
+  but the "firewall" is a JSON document under
   `~/.local/state/wulfwall/artifacts/deployments/`. No nftables, iptables or
   Docker command is executed with intent to modify the host.
+- **The live backend has to be asked for, twice.** `--backend nftables` (or the
+  *Backend* group of the Deploy dialog) selects it, and it still refuses unless it
+  can prove it runs in an isolated network namespace — otherwise
+  `--allow-host-namespace` / the dialog checkbox has to state that this machine is
+  the target. It owns three tables (`inet ww_wulfwall`, `ip ww_nat`, `ip6 ww_nat6`),
+  validates every candidate with `nft -c` first, and arms a detached rollback
+  before the first change. See `docs/FIREWALL_BACKENDS.md`.
 - **Nothing flushes a global ruleset.** The compiler emits a scoped
   `table inet ww_wulfwall` and the simulated backend rejects any ruleset that
   contains `flush ruleset`.

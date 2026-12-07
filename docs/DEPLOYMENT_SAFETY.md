@@ -67,11 +67,11 @@ in this order.
 | 8 | `check-management` | Re-runs the validator and refuses if blocking findings exist that are attached to the policy rather than a rule | `ValidationFailure` — *management access would be lost*, with each `security.ssh_lockout` message as a detail |
 | 9 | `backup` | Writes the **current** configuration text to `backups/<nodeUuid>/<yyyyMMdd-HHmmss>-pre-deploy.nft` (0600) | Directory or write errors |
 | 10 | `transfer` | Writes the candidate to `deployments/<nodeUuid>/candidate-<timestamp>.nft` (0600) | Write errors |
-| 11 | `syntax-validate` | `backend.syntaxCheck(candidate)` — for the simulated backend, a structural check that refuses `flush ruleset` | `BackendFailure` |
+| 11 | `syntax-validate` | `backend.syntaxCheck(candidate)` — the simulated backend's structural check refuses `flush ruleset`; the live backend runs `nft -c -f` on a 0600 candidate file | `BackendFailure` |
 | 12 | `arm-rollback` | `backend.armRollback(previousState, timeoutSeconds)` writes `rollback.nft` and `rollback.armed` | `IoFailure` |
 | 13 | `apply` | `backend.apply(candidate)`. On failure the engine **immediately calls `rollback()`** | On apply failure plus a successful rollback: outcome `RolledBack`. If the rollback also fails: outcome `Failed` with the detail *rollback also failed* |
 | 14 | `verify` | `backend.verify(candidate)` — did the target end up running the candidate? Failure triggers the same automatic rollback | As above |
-| 15 | `persist` | `backend.persist(candidate)` — write the configuration somewhere that survives a reboot (`persisted.nft` in the simulation) | `IoFailure` |
+| 15 | `persist` | `backend.persist(candidate)` — write the configuration somewhere that survives a reboot (`persisted.nft` in the simulation, the operator's `--persist` path in the live backend) | `IoFailure`, `Unsupported` when no persistence path is configured |
 | 16 | `confirm` | Inserts the `deployments` row with outcome `succeeded` **and `rollback_armed = 1`** | `DatabaseFailure` |
 | 17 | `disarm-rollback` | `backend.disarmRollback()` removes the marker; the row is then updated to `rollback_armed = 0` | `IoFailure` |
 | 18 | `done` | Terminal success; audit event `deployment.succeeded` | — |
@@ -184,11 +184,11 @@ rollback, apply, verify or persist.
 
 Two consequences must be stated plainly:
 
-1. **A dry run with an identical candidate does not stop.** When the diff is empty,
-   execution continues past `validate` into backup, transfer, arm, apply, verify,
-   persist, confirm and disarm. With the simulated backend this is harmless (it
-   re-applies the same JSON), but it is a defect that must be fixed before a real
-   backend exists.
+1. **A dry run with an identical candidate still stops.** A non-empty diff here
+   means the target is already running the candidate: the run ends at `validate`
+   with outcome `succeeded` and nothing is written, transferred, armed or applied.
+   (This was a real defect — the check was inverted — and it mattered: the live
+   backend would have re-applied an identical ruleset and bumped counters.)
 2. A dry run against a production node skips the confirmation requirement, which is
    intended: it cannot change anything.
 
@@ -204,10 +204,10 @@ exact `nft` lines that would be written.
 | Compilation, diff, validation | Real |
 | Pre-deploy backup file | Real (a real file with real previous content) |
 | `deployments` rows and audit events | Real (in the local database) |
-| Reaching a target host | **Simulated** — no command leaves the process |
-| Applying a ruleset to a kernel | **Simulated** — a JSON document is rewritten |
-| Verifying the running configuration | **Simulated** — the JSON document is compared with the candidate |
-| Persisting across reboot | **Simulated** — `persisted.nft` is written to disk |
+| Reaching a target host | **Simulated** — no command leaves the process. (The live backend also only reaches *this* machine: there is no SSH transport yet) |
+| Applying a ruleset to a kernel | **Simulated** by default (`MockNftablesBackend` rewrites a JSON document). `--backend nftables` applies it for real with `nft -f`, inside an isolated namespace or with explicit host consent |
+| Verifying the running configuration | **Simulated** (JSON compared with the candidate) or **real**: the live backend checks that every declared table exists and every emitted rule comment is present in `nft list ruleset` |
+| Persisting across reboot | **Simulated** — `persisted.nft` is written to disk. The live backend writes the operator's `--persist` path; making it load at boot is the operator's include |
 
 ## Failure classification
 
@@ -229,10 +229,10 @@ recoverable event, a rollback that failed is not.
 | Gap | Consequence | Reference |
 | --- | --- | --- |
 | `check-management` cannot currently fire | The earlier `validate` stage refuses the same report, so this defensive guard is unreachable | This document |
-| Dry run does not short-circuit on an identical candidate | Continues into the applying stages | This document, `KNOWN_LIMITATIONS.md` |
-| No revision capture | `deployments.revision_id` stays null; nothing freezes the policy being deployed | `DATABASE.md` |
-| Deployment runs on the GUI thread | Acceptable only while the backend is simulated | `ARCHITECTURE.md` |
+| Deployment runs on the GUI thread | Long enough to freeze the window; the live backend's `nft` calls happen there too | `ARCHITECTURE.md` |
 | No `--policy` selection in the CLI | The currently selected policy is deployed | `CLI_REFERENCE.md` |
+| The live backend cannot reach a remote target | Deployment is local-only until the SSH transport exists | `SSH_TRANSPORT.md`, `KNOWN_LIMITATIONS.md` |
+| Rollback arming is a detached process, not a unit | It does not survive a reboot and cannot be listed or cancelled with `systemctl` | `ROLLBACK.md` |
 | `allowDrift` has no CLI switch | Drift can only be overridden by code | This document |
 
 ## Related reading

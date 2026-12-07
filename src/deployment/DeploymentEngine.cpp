@@ -211,10 +211,13 @@ DeploymentReport DeploymentEngine::run(const DeploymentRequest &request, const S
 
     // ------------------------------------------------------------ backend ---
     if (!backendState->available) {
-        return fail(report, DeploymentStage::VerifyBackend,
-                    core::Error(core::ErrorCode::Unsupported,
-                                QStringLiteral("the backend reports itself unavailable"), kCtx),
-                    callback);
+        // The backend's own notes say *why* it refused (missing privileges, the host
+        // namespace guard, an unreachable kernel): pass them on instead of a generic line.
+        core::Error error(core::ErrorCode::Unsupported,
+                          QStringLiteral("the backend reports itself unavailable"), kCtx);
+        for (const QString &note : backendState->notes)
+            error.withDetail(note);
+        return fail(report, DeploymentStage::VerifyBackend, error, callback);
     }
     reportStage(callback, DeploymentStage::VerifyBackend, true, report.stages);
 
@@ -308,14 +311,16 @@ DeploymentReport DeploymentEngine::run(const DeploymentRequest &request, const S
         }
         return fail(report, DeploymentStage::Validate, error, callback);
     }
-    if (!diff.identical() && request.dryRun) {
-        reportStage(callback, DeploymentStage::Validate, true, report.stages);
+    reportStage(callback, DeploymentStage::Validate, true, report.stages);
+    // A rehearsal never touches the target, whether or not there is anything to do.
+    // Stopping only when the diff was non-empty would have applied an identical
+    // candidate — harmless for the simulation, wrong for a real kernel.
+    if (request.dryRun) {
         report.outcome = domain::DeploymentOutcome::Succeeded;
         report.finalStage = DeploymentStage::Done;
         reportStage(callback, DeploymentStage::Done, true, report.stages);
         return report;
     }
-    reportStage(callback, DeploymentStage::Validate, true, report.stages);
 
     // ------------------------------------------------- management exposure --
     const validation::PolicyValidator::Options options = m_workspace.validatorOptions();

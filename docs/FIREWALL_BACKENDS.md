@@ -75,7 +75,7 @@ a SecurityZone in that column cannot be resolved to interfaces yet, so the compi
 ignores it and validation warns about it rather than emitting a rule that silently
 matches nothing.
 
-## The only implementation in this build
+## Simulated backend
 
 `MockNftablesBackend` (`key() == "mock-nftables"`, `isSimulated() == true`,
 display name *"Simulated nftables (host firewall untouched)"*). It keeps a JSON
@@ -105,6 +105,108 @@ Behaviour worth knowing:
 - `failNextApply(reason)` / `failNextVerify(reason)` let the tests inject a
   failure at a chosen stage.
 
+It is the default everywhere: `wulfwall deploy`, the Deploy dialog and every test
+use it unless another backend is named explicitly, so no development action can
+change a real firewall by accident.
+
+## Live nftables backend
+
+`NftablesBackend` (`key() == "nftables"`, `isSimulated() == false`, display name
+*"nftables (live kernel)"*, `src/deployment/NftablesBackend.cpp`) drives `nft`
+through `transport::ProcessRunner` with argv vectors only — no shell, no
+interpolation of runtime values into a command, an 8 s timeout and an 8 MiB
+output cap per call. Every invocation is recorded in `journal()`, so a test or an
+audit line can prove exactly what ran.
+
+### Scope
+
+The backend owns three tables and nothing else:
+
+| Table | Contents |
+| --- | --- |
+| `inet ww_wulfwall` | Access rules, one chain per address family |
+| `ip ww_nat` | IPv4 destination NAT, source NAT and masquerade |
+| `ip6 ww_nat6` | The same for IPv6 |
+
+`ownedTables()` is the single source of truth for that list. `apply()` deletes
+only those tables, and only the ones that exist — `nft -f` aborts a script at the
+first error, so a blind `delete` of a missing table would break the whole
+transaction. `flush`, `destroy table` of anything else and `table inet filter`
+never appear in generated input. A foreign table stays byte-identical: the
+integration test asserts that with `nft list table inet ww_foreign` before and
+after both an apply and a rollback.
+
+### Guard: the backend must be allowed to act
+
+The backend never assumes it may touch a kernel. `ensureAllowed()` runs before
+`probe`, `syntaxCheck`, `armRollback`, `apply`, `verify`, `rollback` and
+`persist`, and it fails closed:
+
+| Situation | Result |
+| --- | --- |
+| `requireIsolatedNetns = false` | Allowed. This is the explicit, auditable "act on this machine" opt-in (`--allow-host-namespace`, the Deploy dialog checkbox) |
+| `/proc/1/ns/net` is readable and differs from `/proc/self/ns/net` | Allowed: proven to be an isolated namespace |
+| `/proc/1/ns/net` is readable and identical | `PermissionDenied`: *this process is in the host network namespace* |
+| `/proc/1/ns/net` is unreadable and nothing was declared | `PermissionDenied`: isolation cannot be proven, so the kernel might be the host's |
+| A declared identity (`declaredNamespaceId`, `WULFWALL_NFT_NS_ID`) matches `/proc/self/ns/net` | Allowed: the caller's declaration is verified, not trusted |
+| A declared identity does not match | `PermissionDenied`, treated as unprovable |
+
+The unprivileged case is the important one. As a normal user — and always from
+inside a user namespace — `/proc/1/ns/net` cannot be read at all, because reading
+a namespace link of a process in a parent user namespace needs `CAP_SYS_PTRACE`
+there. An earlier version of this guard compared the two links and treated
+"cannot tell" as "isolated", which silently allowed every host write. The code
+now treats "cannot tell" as a refusal: `tst_nftables_backend` asserts it, and the
+live integration test supplies a real identity read inside the namespace it
+created.
+
+Because isolation cannot be inferred, nothing in this build lifts the guard
+implicitly: the CLI needs `--allow-host-namespace`, the GUI needs a ticked
+checkbox, and the deployment engine never sets the flag on its own.
+
+### Lifecycle
+
+| Step | Implementation |
+| --- | --- |
+| `probe()` | `nft list ruleset` plus `nft list table` per owned table; `runningConfig` holds only the Wulfwall-owned part, so the diff and the backup never contain somebody else's firewall |
+| `syntaxCheck()` | Writes the candidate to a 0600 file and runs `nft -c -f`; a rejected candidate never reaches the kernel |
+| `armRollback()` | Writes the previous configuration and a marker, then starts a **detached** `sh -c` watchdog, so the restore does not depend on this process surviving |
+| `apply()` | Refuses unless the rollback is armed, re-validates, removes the owned tables that exist, then `nft -f` the candidate |
+| `verify()` | Every table the candidate declares must exist, and every rule comment the compiler emitted must appear in `nft list ruleset` — the cheapest honest proof that the kernel holds the rules that were reviewed |
+| `persist()` | Writes the ruleset to `Options::persistPath` (0600). With no path configured it fails with `Unsupported` instead of guessing, and the CLI refuses before the first stage runs |
+| `rollback()` | Removes the owned tables that exist, restores the recorded configuration when there was one, then disarms |
+
+### Using it
+
+```bash
+# Rehearse against the live kernel: read-only, the apply stage never runs.
+wulfwall deploy --node lab-gw-01 --backend nftables --dry-run
+
+# Deploy for real, after saying so explicitly.
+wulfwall deploy --node lab-gw-01 --backend nftables \
+    --allow-host-namespace --persist /etc/nftables.d/wulfwall.nft
+```
+
+`--allow-host-namespace` is the consent; `--persist` is where the ruleset is kept
+for the next boot. Without the first the backend refuses. Without the second the
+command refuses before touching anything, because a deployment that applies and
+then fails at the persist stage would leave a changed machine and no record of
+how to reproduce it.
+
+In the GUI the choice is the *Backend* group of the Deploy dialog: a combo box
+(simulated / live), a persist path, and a checkbox that must be ticked before
+*Deploy* is enabled. *Rehearse (dry run)* stays available and read-only.
+
+### Testing
+
+| Test | What it proves |
+| --- | --- |
+| `tst_nftables_backend` (on the host) | Ownership scope, no `flush` anywhere in the removal script, missing work directory, unsafe rollback timeouts, apply without an armed rollback, and the fail-closed namespace guard — all of it with an empty `journal()`, i.e. no command ever ran |
+| `tests/integration/nftables_namespace.sh` | The full lifecycle on a real kernel inside a throw-away user+network namespace made with `unshare -rn`: probe, arm, syntax check, apply, verify, rollback, persist, a foreign table surviving both apply and rollback, verification catching a rule the kernel does not hold, and `nft -c` rejecting a broken candidate. Exit code 77 means the platform has no unprivileged namespaces and ctest reports a skip |
+
+The integration test is registered in ctest as `integration_nftables_namespace`.
+It creates `wwtest-a`, `wwtest-b` and `wwbr0` inside its own namespace only. The
+host firewall is never read or written by either test.
 ## What the compiler produces
 
 `NftablesCompiler::compile()` returns a `CompiledRuleset`:
@@ -118,9 +220,9 @@ Behaviour worth knowing:
 | `warnings` | Non-fatal ignores, e.g. an object that could not be expanded |
 | `scopedOnly` | `true`: the ruleset only adds Wulfwall's own tables |
 
-Only access policies compile. A NAT policy is refused with
-`ErrorCode::Unsupported` and the message *"only access policies are compiled by
-this backend yet"*; a structurally invalid policy is refused with its own error.
+An access policy compiles on its own; `compileArtifact()` adds the NAT document
+assigned to the same node and returns the single file a deployment applies. A
+structurally invalid policy is refused with its own error.
 
 ### Real output
 
@@ -195,8 +297,9 @@ Reading the output:
 Two deliberate omissions:
 
 - No `flush ruleset`, no `table inet filter`, no `destroy table` of anything but
-  Wulfwall's own name.
-- No `nat` chain, because no NAT compiler exists yet.
+  Wulfwall's own names.
+- No `nat` chain in the access table: translation lives in its own tables
+  (`ip ww_nat`, `ip6 ww_nat6`), see the NAT compilation section above.
 
 ## The ownership model
 
@@ -219,8 +322,10 @@ end the session that performed the flush. Wulfwall therefore manages a namespace
 it fully controls, and leaves everything else untouched — including everything it
 cannot attribute.
 
-The same reasoning applies to a real backend's delete step: it must remove and
-re-create `table inet ww_wulfwall`, never the filter table.
+The same reasoning applies to the live backend's delete step: it removes and
+re-creates `inet ww_wulfwall`, `ip ww_nat` and `ip6 ww_nat6`, and only those —
+after checking that each exists, because `nft -f` aborts at the first error and a
+half-executed deletion is worse than none.
 
 ## What an iptables-nft emitter would require
 
@@ -292,4 +397,5 @@ firewalld node.
 - `DEPLOYMENT_SAFETY.md` — how a compiled ruleset reaches a backend.
 - `ROLLBACK.md` — what `arm`/`rollback` must guarantee in a real backend.
 - `DOCKER_INTEGRATION.md` — why Docker's own rules are out of scope.
-- `KNOWN_LIMITATIONS.md` — the honest list, including "no real backend".
+- `KNOWN_LIMITATIONS.md` — the honest list, including "no SSH transport, so the
+  live backend can only act on this machine".

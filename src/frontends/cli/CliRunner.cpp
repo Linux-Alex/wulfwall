@@ -13,6 +13,7 @@
 #include "discovery/LocalDiscovery.h"
 #include "deployment/DeploymentEngine.h"
 #include "deployment/MockNftablesBackend.h"
+#include "deployment/NftablesBackend.h"
 
 #include <QCommandLineParser>
 #include <QFile>
@@ -24,6 +25,7 @@
 #include <QTextStream>
 
 #include <algorithm>
+#include <memory>
 
 namespace ww::cli {
 namespace {
@@ -187,13 +189,26 @@ int CliRunner::run()
                                            QStringLiteral("format"));
     const QCommandLineOption followOption(QStringLiteral("follow"),
                                           QStringLiteral("Follow new log entries."));
+    const QCommandLineOption backendOption(
+        QStringLiteral("backend"),
+        QStringLiteral("Deployment backend: mock (default, simulated) or nftables (live kernel)."),
+        QStringLiteral("name"));
+    const QCommandLineOption persistOption(
+        QStringLiteral("persist"),
+        QStringLiteral("File the live backend writes so the configuration survives a reboot."),
+        QStringLiteral("path"));
+    const QCommandLineOption allowHostOption(
+        QStringLiteral("allow-host-namespace"),
+        QStringLiteral("Allow the live backend to change this machine's own firewall. Without "
+                       "it the backend only acts inside an isolated network namespace."));
 
     // Every flag any sub-command accepts is registered here, so QCommandLineParser
     // never silently drops an unknown option.
     parser.addOptions({dbOption, jsonOption, verboseOption, quietOption, dryRunOption, yesOption,
                        noSeedOption, nodeOption, actorOption, policyOption, revisionOption,
                        rollbackOption, noteOption, nameOption, addressOption, userOption,
-                       environmentOption, formatOption, followOption});
+                       environmentOption, formatOption, followOption, backendOption,
+                       persistOption, allowHostOption});
     parser.addPositionalArgument(QStringLiteral("command"),
                                  QStringLiteral("Command to run (see --help)."));
 
@@ -217,10 +232,15 @@ int CliRunner::run()
     const QList<QCommandLineOption> commandOptions{nodeOption, policyOption, revisionOption,
                                                   rollbackOption, noteOption, nameOption,
                                                   addressOption, userOption, environmentOption,
-                                                  formatOption};
+                                                  formatOption, backendOption, persistOption,
+                                                  allowHostOption};
     for (const QCommandLineOption &option : commandOptions) {
-        if (parser.isSet(option))
-            m_optionValues.insert(option.names().first(), parser.value(option));
+        if (parser.isSet(option)) {
+            // Flags carry no value: "true" is recorded so optionValue() can see them.
+            m_optionValues.insert(option.names().first(),
+                                  option.valueName().isEmpty() ? QStringLiteral("true")
+                                                               : parser.value(option));
+        }
     }
 
     QStringList positional = parser.positionalArguments();
@@ -763,12 +783,49 @@ int CliRunner::handleDeploy(const QStringList &args)
         return failure(core::Error(core::ErrorCode::NotFound,
                                    QStringLiteral("no node matching \"%1\"").arg(nodeName)));
 
-    // This build only ships the simulated backend, so a real deployment cannot
-    // happen by accident. The engine, stages, backups and rollback are real.
+    // The simulated backend is the default, so a real deployment cannot happen by
+    // accident. The live backend is opt-in twice over: --backend nftables names it, and
+    // it still refuses to act unless isolation is proven or --allow-host-namespace says
+    // in so many words that this machine's own firewall is the target.
+    const QString requestedBackend = optionValue(QStringLiteral("backend")).trimmed().toLower();
+    if (!requestedBackend.isEmpty() && requestedBackend != QStringLiteral("mock")
+        && requestedBackend != QStringLiteral("nftables")) {
+        return failure(core::Error(core::ErrorCode::InvalidArgument,
+                                   QStringLiteral("--backend must be \"mock\" or \"nftables\"")));
+    }
+    const bool liveBackend = requestedBackend == QStringLiteral("nftables");
     const QString workDir = core::Paths::artifactsDir() + QStringLiteral("/deployments/")
         + core::uuidToString(nodeId);
-    deployment::MockNftablesBackend backend(workDir);
-    deployment::DeploymentEngine engine(workspace, backend);
+
+    std::unique_ptr<deployment::FirewallBackend> backend;
+    if (liveBackend) {
+        deployment::NftablesBackend::Options options;
+        options.workDir = workDir;
+        options.persistPath = optionValue(QStringLiteral("persist"));
+        options.declaredNamespaceId = qEnvironmentVariable("WULFWALL_NFT_NS_ID");
+        options.requireIsolatedNetns =
+            optionValue(QStringLiteral("allow-host-namespace")) != QStringLiteral("true");
+        if (!m_settings.dryRun && options.persistPath.isEmpty()) {
+            // Applying first and discovering at the persist stage that the configuration
+            // cannot survive a reboot would leave the target changed but unrecorded.
+            return failure(core::Error(
+                core::ErrorCode::InvalidArgument,
+                QStringLiteral("the live backend needs --persist <path> (for example "
+                               "/etc/nftables.d/wulfwall.nft) so the deployed ruleset is not lost "
+                               "on reboot")));
+        }
+        backend = std::make_unique<deployment::NftablesBackend>(std::move(options));
+    } else {
+        backend = std::make_unique<deployment::MockNftablesBackend>(workDir);
+    }
+    deployment::DeploymentEngine engine(workspace, *backend);
+    if (!m_settings.quiet) {
+        printLine(QStringLiteral("backend: %1%2")
+                      .arg(backend->displayName(),
+                           liveBackend ? QStringLiteral(" — only the tables inet ww_wulfwall, "
+                                                        "ip ww_nat and ip6 ww_nat6 are touched")
+                                      : QString()));
+    }
 
     deployment::DeploymentRequest request;
     request.nodeId = nodeId;
@@ -849,6 +906,9 @@ int CliRunner::handleDeploy(const QStringList &args)
         printLine(report.stages.join(QLatin1Char('\n')));
         if (!report.diff.isEmpty())
             printLine(QStringLiteral("\n-- diff --\n") + report.diff);
+        else
+            printLine(QStringLiteral("\nthe target already runs this configuration: no "
+                                     "change would be made"));
         printLine(QStringLiteral("\noutcome: %1 (stage %2)")
                       .arg(domain::deploymentOutcomeTable.labelOf(
                                static_cast<int>(report.outcome)),

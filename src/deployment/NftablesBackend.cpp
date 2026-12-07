@@ -1,0 +1,448 @@
+// Wulfwall — the real nftables backend.
+// SPDX-License-Identifier: MIT
+#include "deployment/NftablesBackend.h"
+
+#include "core/Logging.h"
+#include "core/Paths.h"
+#include "transport/ProcessRunner.h"
+
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QProcess>
+
+#include <unistd.h>
+
+namespace ww::deployment {
+namespace {
+
+const QString kContext = QStringLiteral("nftables backend");
+
+/// Identity of a process's network namespace ("net:[inode]"), or empty when
+/// /proc/<pid>/ns/net cannot be read. readlink is used directly: the kernel's nsfs
+/// links are refused by the usual file APIs and their target is the identity.
+QString namespaceIdOf(const QString &pid)
+{
+    const QByteArray path = QStringLiteral("/proc/%1/ns/net").arg(pid).toUtf8();
+    char buffer[128] = {};
+    const ssize_t length = ::readlink(path.constData(), buffer, sizeof(buffer) - 1);
+    if (length <= 0)
+        return {};
+    return QString::fromLatin1(buffer, int(length));
+}
+
+} // namespace
+
+QStringList NftablesBackend::ownedTables()
+{
+    // Every table Wulfwall creates, and nothing else.
+    return {QStringLiteral("inet ww_wulfwall"), QStringLiteral("ip ww_nat"),
+            QStringLiteral("ip6 ww_nat6")};
+}
+
+QString NftablesBackend::deleteOwnedTablesScript()
+{
+    QString script;
+    for (const QString &table : ownedTables())
+        script += QStringLiteral("delete table %1\n").arg(table);
+    return script;
+}
+
+QString NftablesBackend::currentNamespaceId()
+{
+    return namespaceIdOf(QStringLiteral("self"));
+}
+
+NftablesBackend::NamespaceState NftablesBackend::networkNamespaceState(const QString &declaredId)
+{
+    const QString self = currentNamespaceId();
+    if (self.isEmpty())
+        return NamespaceState::Unknown;
+    // The initial namespace is the reference whenever the caller may read it: as root
+    // on the target, or inside a privileged namespace.
+    const QString initial = namespaceIdOf(QStringLiteral("1"));
+    if (!initial.isEmpty())
+        return self == initial ? NamespaceState::Host : NamespaceState::Isolated;
+    // An unprivileged caller (and any caller inside a user namespace) cannot read
+    // /proc/1/ns/net: ptrace access to a process in a parent user namespace is denied.
+    // Isolation must then be declared, and the declaration is verified here.
+    if (!declaredId.isEmpty())
+        return self == declaredId ? NamespaceState::Isolated : NamespaceState::Unknown;
+    return NamespaceState::Unknown;
+}
+
+NftablesBackend::NftablesBackend(Options options) : m_options(std::move(options))
+{
+    if (m_options.nftBinary.isEmpty())
+        m_options.nftBinary = QStringLiteral("nft");
+}
+
+NftablesBackend::~NftablesBackend() = default;
+
+QString NftablesBackend::markerPath() const
+{
+    return m_options.workDir + QStringLiteral("/rollback.armed");
+}
+
+QString NftablesBackend::backupPath() const
+{
+    return m_options.workDir + QStringLiteral("/rollback-restore.nft");
+}
+
+QString NftablesBackend::candidatePath() const
+{
+    return m_options.workDir + QStringLiteral("/candidate.nft");
+}
+
+core::Status NftablesBackend::ensureAllowed(const char *operation) const
+{
+    if (m_options.workDir.isEmpty()) {
+        return core::fail(core::ErrorCode::InvalidArgument,
+                          QStringLiteral("no work directory configured"), kContext);
+    }
+    if (!m_options.requireIsolatedNetns)
+        return core::okStatus(); // explicit, auditable opt-in to acting on the host
+    const auto operationName = QString::fromUtf8(operation);
+    switch (networkNamespaceState(m_options.declaredNamespaceId)) {
+    case NamespaceState::Isolated:
+        return core::okStatus();
+    case NamespaceState::Host:
+        return core::fail(core::ErrorCode::PermissionDenied,
+                          QStringLiteral("%1 refused: this process is in the host network "
+                                         "namespace. Host access has to be granted explicitly")
+                              .arg(operationName),
+                          kContext);
+    case NamespaceState::Unknown:
+        break;
+    }
+    return core::fail(
+        core::ErrorCode::PermissionDenied,
+        QStringLiteral("%1 refused: cannot prove that this process runs in an isolated network "
+                       "namespace. An unprivileged caller only sees /proc/self/ns/net, so the "
+                       "namespace has to be declared (and is then verified) or host access has "
+                       "to be granted explicitly")
+            .arg(operationName),
+        kContext);
+}
+
+core::Result<QString> NftablesBackend::runNft(const QStringList &arguments) const
+{
+    const auto result = transport::ProcessRunner::run(
+        m_options.nftBinary, arguments, {m_options.commandTimeoutMs, 8 * 1024 * 1024});
+    if (!result) {
+        return core::fail(result.error().code(), result.error().message(), kContext);
+    }
+    m_journal.append(QStringLiteral("%1 %2").arg(m_options.nftBinary, arguments.join(QLatin1Char(' '))));
+    if (result->timedOut) {
+        return core::fail(core::ErrorCode::Timeout,
+                          QStringLiteral("nft %1 timed out").arg(arguments.join(QLatin1Char(' '))),
+                          kContext);
+    }
+    if (result->exitCode != 0) {
+        return core::fail(core::ErrorCode::BackendFailure,
+                          QStringLiteral("nft %1 failed (%2): %3")
+                              .arg(arguments.join(QLatin1Char(' ')))
+                              .arg(result->exitCode)
+                              .arg(result->errorText().trimmed().left(400)),
+                          kContext);
+    }
+    return result->outputText();
+}
+
+core::Result<QString> NftablesBackend::listRuleset() const
+{
+    return runNft({QStringLiteral("list"), QStringLiteral("ruleset")});
+}
+
+core::Result<BackendState> NftablesBackend::probe()
+{
+    BackendState state;
+    state.kind = domain::FirewallBackendKind::Nftables;
+
+    if (const auto allowed = ensureAllowed("probe"); !allowed) {
+        state.notes.append(allowed.error().message());
+        return state;
+    }
+    if (!transport::ProcessRunner::executableExists(m_options.nftBinary)) {
+        state.notes.append(QStringLiteral("%1 is not installed").arg(m_options.nftBinary));
+        return state;
+    }
+
+    auto ruleset = listRuleset();
+    if (!ruleset) {
+        // Not fatal: an unprivileged or namespaced caller may not read the ruleset.
+        state.available = false;
+        state.notes.append(ruleset.error().message());
+        return state;
+    }
+    state.available = true;
+    // Only Wulfwall's own tables are captured: the running configuration the engine
+    // diffs and backs up is the part it is allowed to change.
+    QStringList ours;
+    for (const QString &table : ownedTables()) {
+        const QStringList parts = table.split(QLatin1Char(' '));
+        if (parts.size() != 2)
+            continue;
+        const auto listing = runNft({QStringLiteral("list"), QStringLiteral("table"), parts.at(0),
+                                    parts.at(1)});
+        if (listing)
+            ours.append(listing->trimmed());
+    }
+    state.runningConfig = ours.join(QStringLiteral("\n"));
+    state.wulfwallPresent = !ours.isEmpty();
+    state.notes.append(QStringLiteral("live nftables; %1 owned table(s) present")
+                           .arg(ours.size()));
+    if (rollbackArmed())
+        state.notes.append(QStringLiteral("a rollback is armed"));
+    return state;
+}
+
+core::Status NftablesBackend::syntaxCheck(const compiler::CompiledRuleset &ruleset)
+{
+    if (const auto status = ensureAllowed("syntax check"); !status)
+        return status;
+    // The candidate must never contain a global flush; the structural check runs in
+    // the compiler, and this is the native validation on top of it.
+    const auto written = core::Paths::writePrivateFile(candidatePath(), ruleset.content.toUtf8(),
+                                                      QStringLiteral("nft candidate"));
+    if (!written)
+        return written;
+    const auto result = runNft({QStringLiteral("-c"), QStringLiteral("-f"), candidatePath()});
+    if (!result)
+        return std::unexpected(result.error());
+    return core::okStatus();
+}
+
+core::Status NftablesBackend::apply(const compiler::CompiledRuleset &ruleset)
+{
+    if (const auto status = ensureAllowed("apply"); !status)
+        return status;
+    if (!rollbackArmed()) {
+        return core::fail(core::ErrorCode::Locked,
+                          QStringLiteral("refusing to apply without an armed rollback"), kContext);
+    }
+    if (const auto status = syntaxCheck(ruleset); !status)
+        return status;
+    // Replace only our own tables: delete them, then load the candidate. Anything
+    // this application does not own is left exactly as it is.
+    if (const auto status = removeOwnedTables(); !status)
+        return status;
+    const auto written = core::Paths::writePrivateFile(candidatePath(), ruleset.content.toUtf8(),
+                                                      QStringLiteral("nft candidate"));
+    if (!written)
+        return written;
+    const auto result = runNft({QStringLiteral("-f"), candidatePath()});
+    if (!result)
+        return std::unexpected(result.error());
+    return core::okStatus();
+}
+
+core::Status NftablesBackend::verify(const compiler::CompiledRuleset &ruleset)
+{
+    if (const auto status = ensureAllowed("verify"); !status)
+        return status;
+    const auto rulesetText = listRuleset();
+    if (!rulesetText)
+        return std::unexpected(rulesetText.error());
+
+    // Every table the candidate declares must exist afterwards.
+    int missing = 0;
+    for (const QString &table : ownedTables()) {
+        const QStringList parts = table.split(QLatin1Char(' '));
+        if (parts.size() != 2)
+            continue;
+        const bool declared = ruleset.content.contains(
+            QStringLiteral("table %1 %2 ").arg(parts.at(0), parts.at(1)))
+            || ruleset.content.contains(
+                QStringLiteral("table %1 %2{").arg(parts.at(0), parts.at(1)));
+        if (!declared)
+            continue;
+        const auto listing =
+            runNft({QStringLiteral("list"), QStringLiteral("table"), parts.at(0), parts.at(1)});
+        if (!listing)
+            ++missing;
+    }
+    if (missing > 0) {
+        return core::fail(core::ErrorCode::BackendFailure,
+                          QStringLiteral("%1 declared table(s) are not present after apply")
+                              .arg(missing),
+                          kContext);
+    }
+
+    // Comments are preserved by nftables, so every emitted rule comment must be live.
+    // This is the cheapest honest proof that the rules the compiler emitted are the
+    // rules the kernel holds.
+    int missingComments = 0;
+    const QStringList lines = ruleset.content.split(QLatin1Char('\n'));
+    for (const QString &line : lines) {
+        const QString trimmed = line.trimmed();
+        if (!trimmed.startsWith(QLatin1Char('#')))
+            continue;
+        const QString comment = trimmed.mid(1).trimmed();
+        if (comment.isEmpty() || comment.startsWith(QStringLiteral("Wulfwall"))
+            || comment.startsWith(QStringLiteral("Only"))
+            || comment.contains(QStringLiteral("flushed"))
+            || comment.startsWith(QStringLiteral("----")))
+            continue;
+        if (!rulesetText->contains(comment))
+            ++missingComments;
+    }
+    if (missingComments > 0) {
+        return core::fail(core::ErrorCode::BackendFailure,
+                          QStringLiteral("%1 generated rule comment(s) are missing from the live "
+                                         "ruleset")
+                              .arg(missingComments),
+                          kContext);
+    }
+    return core::okStatus();
+}
+
+core::Status NftablesBackend::removeOwnedTables() const
+{
+    // Deleting a table that does not exist is an error in nft, so absence is checked
+    // first rather than ignored with a shell "|| true".
+    for (const QString &table : ownedTables()) {
+        const QStringList parts = table.split(QLatin1Char(' '));
+        if (parts.size() != 2)
+            continue;
+        const auto existing =
+            runNft({QStringLiteral("list"), QStringLiteral("table"), parts.at(0), parts.at(1)});
+        if (!existing)
+            continue; // not present
+        const auto removed =
+            runNft({QStringLiteral("delete"), QStringLiteral("table"), parts.at(0), parts.at(1)});
+        if (!removed)
+            return std::unexpected(removed.error());
+    }
+    return core::okStatus();
+}
+
+core::Status NftablesBackend::armRollback(const BackendState &previous, int timeoutSeconds)
+{
+    if (const auto status = ensureAllowed("arm rollback"); !status)
+        return status;
+    if (timeoutSeconds < 10 || timeoutSeconds > 3600) {
+        return core::fail(core::ErrorCode::InvalidArgument,
+                          QStringLiteral("rollback timeout must be between 10 and 3600 seconds"),
+                          kContext);
+    }
+    const auto dirStatus =
+        core::Paths::ensurePrivateDir(m_options.workDir, QStringLiteral("deployment work dir"));
+    if (!dirStatus)
+        return dirStatus;
+
+    // The restore file holds exactly what was running before this deployment. It is
+    // *not* prefixed with "delete table ..." lines: nft aborts at the first error, and an
+    // unconditional delete of a table that does not exist would make a rollback fail
+    // halfway. Removal happens with a presence check first (see rollback() and the
+    // watchdog below), so a rollback is safe whether or not a table is present.
+    const QString restore = previous.runningConfig.trimmed();
+    const auto backupStatus = core::Paths::writePrivateFile(
+        backupPath(), restore.toUtf8(), QStringLiteral("rollback script"));
+    if (!backupStatus)
+        return backupStatus;
+
+    const QString marker = QStringLiteral("armed_at=%1\ntimeout_seconds=%2\npid=%3\n")
+                               .arg(QDateTime::currentDateTimeUtc().toString(Qt::ISODate))
+                               .arg(timeoutSeconds)
+                               .arg(QCoreApplication::applicationPid());
+    const auto markerStatus = core::Paths::writePrivateFile(
+        markerPath(), marker.toUtf8(), QStringLiteral("rollback marker"));
+    if (!markerStatus)
+        return markerStatus;
+
+    // A separate process performs the restore if this application disappears without
+    // disarming. Paths and the timeout are positional parameters, so no runtime value is
+    // ever interpolated into shell code; only the compile-time table names are, and only
+    // in their reviewed literal form.
+    QString removals;
+    for (const QString &table : ownedTables()) {
+        const QString family = table.section(QLatin1Char(' '), 0, 0);
+        const QString name = table.section(QLatin1Char(' '), 1, 1);
+        if (family.isEmpty() || name.isEmpty())
+            continue;
+        removals += QStringLiteral("\"$4\" list table %1 %2 >/dev/null 2>&1 && "
+                                   "\"$4\" delete table %1 %2; ")
+                        .arg(family, name);
+    }
+    const QString watchdog = QStringLiteral("sleep \"$3\"; "
+                                            "if [ -f \"$1\" ]; then "
+                                            "rm -f \"$1\"; ")
+        + removals
+        + QStringLiteral("[ -s \"$2\" ] && \"$4\" -f \"$2\" >/dev/null 2>&1; fi");
+    const bool started = QProcess::startDetached(
+        QStringLiteral("/bin/sh"),
+        {QStringLiteral("-c"), watchdog, QStringLiteral("wulfwall-rollback"), markerPath(),
+         backupPath(), QString::number(timeoutSeconds), m_options.nftBinary});
+    if (!started) {
+        return core::fail(core::ErrorCode::DeploymentFailure,
+                          QStringLiteral("cannot start the rollback watchdog"), kContext);
+    }
+    qCInfo(lcDeployment) << "armed nftables rollback, timeout" << timeoutSeconds << "seconds";
+    return core::okStatus();
+}
+
+core::Status NftablesBackend::disarmRollback()
+{
+    // Removing the marker is what disarms the watchdog: it checks for the file before
+    // restoring anything.
+    if (QFileInfo::exists(markerPath()) && !QFile::remove(markerPath())) {
+        return core::fail(core::ErrorCode::IoFailure,
+                          QStringLiteral("cannot remove the rollback marker"), kContext);
+    }
+    QFile::remove(backupPath());
+    return core::okStatus();
+}
+
+bool NftablesBackend::rollbackArmed() const
+{
+    return QFileInfo::exists(markerPath());
+}
+
+core::Status NftablesBackend::rollback()
+{
+    if (const auto status = ensureAllowed("rollback"); !status)
+        return status;
+    const QFileInfo backup(backupPath());
+    if (!backup.isFile()) {
+        return core::fail(core::ErrorCode::RollbackFailure,
+                          QStringLiteral("the armed rollback script is missing; refusing to guess"),
+                          kContext);
+    }
+    // Remove what we own (presence is checked per table, so a missing table is not an
+    // error) and then restore whatever was running before.
+    if (const auto removed = removeOwnedTables(); !removed) {
+        return core::fail(core::ErrorCode::RollbackFailure, removed.error().message(), kContext);
+    }
+    if (backup.size() > 0) {
+        const auto restored = runNft({QStringLiteral("-f"), backupPath()});
+        if (!restored) {
+            return core::fail(core::ErrorCode::RollbackFailure, restored.error().message(),
+                              kContext);
+        }
+    }
+    const auto disarmStatus = disarmRollback();
+    if (!disarmStatus)
+        return disarmStatus;
+    return core::okStatus();
+}
+
+core::Status NftablesBackend::persist(const compiler::CompiledRuleset &ruleset)
+{
+    if (m_options.persistPath.isEmpty()) {
+        // No persistence configured: the caller is responsible, and we say so instead
+        // of writing somewhere unexpected.
+        return core::fail(core::ErrorCode::Unsupported,
+                          QStringLiteral("no persistence path configured for this target"),
+                          kContext);
+    }
+    const auto guardStatus = ensureAllowed("persist");
+    if (!guardStatus && m_options.requireIsolatedNetns)
+        return guardStatus;
+    return core::Paths::writePrivateFile(m_options.persistPath, ruleset.content.toUtf8(),
+                                        QStringLiteral("persisted ruleset"));
+}
+
+} // namespace ww::deployment

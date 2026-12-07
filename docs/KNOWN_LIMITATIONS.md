@@ -8,8 +8,11 @@ a defect, and nothing here is silently worked around.
 
 | Limitation | Consequence |
 | --- | --- |
-| The only firewall backend is `MockNftablesBackend` | The host firewall is never modified. The full staged workflow (lock, drift check, backup, armed rollback, verification) runs, but against a JSON state file. See `docs/FIREWALL_BACKENDS.md`. |
-| No systemd rollback unit is installed | Rollback survives a crash of *this* process (the marker file persists) but not a reboot on a real target. See `docs/ROLLBACK.md`. |
+| The default backend is `MockNftablesBackend` | Development never modifies a real firewall. The full staged workflow (lock, drift check, backup, armed rollback, verification) runs against a JSON state file. See `docs/FIREWALL_BACKENDS.md`. |
+| The live backend only acts on **this** machine | `--backend nftables` drives the local kernel. There is no SSH transport yet, so a remote node can be described and its policy compiled and reviewed, but not deployed to. |
+| Host access has to be granted explicitly | The live backend refuses unless isolation is proven or `--allow-host-namespace` / the Deploy dialog checkbox says so. An unprivileged process cannot read `/proc/1/ns/net`, so "probably fine" is never assumed. See `docs/FIREWALL_BACKENDS.md`. |
+| The live rollback watchdog is a detached process, not a systemd unit | It survives the death of Wulfwall but not a reboot, cannot be listed by `systemctl`, and leaves one `sleep` behind per armed deployment until its timeout expires. See `docs/ROLLBACK.md`. |
+| Persistence is a path, not an install | `persist()` writes the ruleset to the file the operator names (`--persist`, default `/etc/nftables.d/wulfwall.nft` in the GUI); Wulfwall does not create the boot-time include for it. |
 | No iptables-nft compiler | Hosts that only expose iptables cannot be managed yet; validation warns when the detected backend is UFW or firewalld. |
 | Security zones are not resolved to interfaces | The interface column only matches Interface objects; a zone in that column is ignored by the compiler and flagged by validation. Zone-to-interface mapping is a later milestone. |
 | No multi-backend transaction | Nothing claims atomicity across Docker plus nftables. |
@@ -59,9 +62,13 @@ a defect, and nothing here is silently worked around.
 
 ## What has actually been tested
 
-- 9 automated suites (see `docs/TESTING.md`) pass in Debug, in Release with
+- 14 automated tests (see `docs/TESTING.md`) pass in Debug, in Release with
   `-Werror` and under AddressSanitizer + UndefinedBehaviorSanitizer.
 - Read-only discovery has been exercised against the reference workstation.
 - The GUI has been rendered offscreen for all 16 navigation pages in both themes.
-- **No deployment has ever touched a real firewall**, local or remote, and no
-  remote system has been contacted.
+- The live nftables backend has been exercised end to end — probe, arm, apply,
+  verify, rollback, persist, plus a bystander table surviving both — on a real
+  kernel, inside a throw-away `unshare -rn` network namespace created for the test.
+- **No deployment has ever touched the host firewall**, local or remote, and no
+  remote system has been contacted. The live backend has not been run against the
+  host namespace at all, and its guard refuses to.

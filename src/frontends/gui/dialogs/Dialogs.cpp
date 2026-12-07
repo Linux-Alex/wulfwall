@@ -7,6 +7,7 @@
 #include "database/DeploymentRepository.h"
 #include "deployment/DeploymentEngine.h"
 #include "deployment/MockNftablesBackend.h"
+#include "deployment/NftablesBackend.h"
 #include "domain/BuiltinObjects.h"
 #include "domain/ObjectType.h"
 
@@ -28,6 +29,8 @@
 #include <QTableWidget>
 #include <QTextBrowser>
 #include <QVBoxLayout>
+
+#include <memory>
 
 namespace ww::gui {
 namespace {
@@ -869,12 +872,53 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
     confirmLayout->addWidget(confirmEdit);
     layout->addWidget(confirmGroup);
 
+    // Where the ruleset actually goes. The simulated backend is the default; the live
+    // one also requires the operator to tick that this machine is the target, which is
+    // the only way the backend's host-namespace guard is lifted.
+    auto *backendGroup = new QGroupBox(QStringLiteral("Backend"));
+    auto *backendLayout = new QVBoxLayout(backendGroup);
+    auto *backendCombo = new QComboBox;
+    backendCombo->addItem(QStringLiteral("Simulated — rehearse in a private sandbox"),
+                          QStringLiteral("mock"));
+    backendCombo->addItem(QStringLiteral("Live nftables — this machine's kernel"),
+                          QStringLiteral("nftables"));
+    backendLayout->addWidget(backendCombo);
+
+    auto *persistRow = new QWidget;
+    auto *persistLayout = new QHBoxLayout(persistRow);
+    persistLayout->setContentsMargins(0, 0, 0, 0);
+    auto *persistLabel = new QLabel(QStringLiteral("Persist to"));
+    auto *persistEdit = new QLineEdit(QStringLiteral("/etc/nftables.d/wulfwall.nft"));
+    backendCombo->setObjectName(QStringLiteral("DeployBackendCombo"));
+    persistEdit->setObjectName(QStringLiteral("DeployPersistPath"));
+    persistLayout->addWidget(persistLabel);
+    persistLayout->addWidget(persistEdit, 1);
+    backendLayout->addWidget(persistRow);
+
+    auto *liveNote = new QLabel;
+    liveNote->setWordWrap(true);
+    liveNote->setProperty("role", "dim");
+    liveNote->setText(
+        QStringLiteral("Only the tables inet ww_wulfwall, ip ww_nat and ip6 ww_nat6 are ever "
+                       "created, replaced or deleted — the rest of the ruleset is left alone. The "
+                       "candidate is validated with \"nft -c\" before anything is applied and an "
+                       "independent rollback restores the previous configuration if this "
+                       "application disappears. Rules become active immediately: Wulfwall does "
+                       "not talk to a remote host yet, so the target is always this machine."));
+    backendLayout->addWidget(liveNote);
+    auto *consentBox = new QCheckBox(
+        QStringLiteral("I understand that the deployed rules take effect on this machine now"));
+    consentBox->setObjectName(QStringLiteral("DeployHostConsent"));
+    backendLayout->addWidget(consentBox);
+    layout->addWidget(backendGroup);
+
     auto *buttons = new QDialogButtonBox;
     auto *dryRunButton = buttons->addButton(QStringLiteral("Rehearse (dry run)"),
                                            QDialogButtonBox::ActionRole);
     auto *deployButton = buttons->addButton(QStringLiteral("Deploy"),
                                            QDialogButtonBox::AcceptRole);
     deployButton->setProperty("accent", true);
+    deployButton->setObjectName(QStringLiteral("DeployButton"));
     auto *closeButton = buttons->addButton(QDialogButtonBox::Close);
     layout->addWidget(buttons);
 
@@ -907,12 +951,35 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
         production ? QStringLiteral("This node is production. Type its name to enable Deploy:")
                    : QString());
     confirmLabel->setProperty("role", "dim");
-    deployButton->setEnabled(!production);
+
+    const auto liveSelected = [backendCombo] {
+        return backendCombo->currentData().toString() == QStringLiteral("nftables");
+    };
+    const auto refreshBackendView = [persistRow, liveNote, consentBox, liveSelected] {
+        const bool live = liveSelected();
+        persistRow->setVisible(live);
+        liveNote->setVisible(live);
+        consentBox->setVisible(live);
+    };
+    const auto refreshDeployEnabled = [deployButton, production, node, confirmEdit, consentBox,
+                                       liveSelected] {
+        bool enabled = !production
+            || (node != nullptr && confirmEdit->text().trimmed() == node->displayName);
+        // The live backend only acts on this machine once the operator says so.
+        if (liveSelected() && !consentBox->isChecked())
+            enabled = false;
+        deployButton->setEnabled(enabled);
+    };
+    refreshBackendView();
+    refreshDeployEnabled();
     connect(confirmEdit, &QLineEdit::textChanged, this,
-            [deployButton, production, node, confirmEdit](const QString &text) {
-                if (!production)
-                    return;
-                deployButton->setEnabled(node != nullptr && text.trimmed() == node->displayName);
+            [refreshDeployEnabled](const QString &) { refreshDeployEnabled(); });
+    connect(consentBox, &QCheckBox::toggled, this,
+            [refreshDeployEnabled](bool) { refreshDeployEnabled(); });
+    connect(backendCombo, &QComboBox::currentIndexChanged, this,
+            [refreshBackendView, refreshDeployEnabled](int) {
+                refreshBackendView();
+                refreshDeployEnabled();
             });
 
     // Show the plan before anything runs.
@@ -935,11 +1002,11 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
     // revision instead of capturing a new one.
     auto *captureBox = new QCheckBox(QStringLiteral("Capture the current draft as a new revision"));
     captureBox->setChecked(true);
-    diffView->parentWidget();
     layout->insertWidget(layout->count() - 2, captureBox);
 
-    const auto runDeployment = [this, stages, diffView, buttons, deployButton,
-                                captureBox](bool dryRun) {
+    const auto runDeployment = [this, stages, diffView, buttons, deployButton, captureBox,
+                                backendCombo, persistEdit, consentBox,
+                                refreshDeployEnabled](bool dryRun) {
         deployButton->setEnabled(false);
         buttons->setEnabled(false);
         stages->clear();
@@ -951,10 +1018,21 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
             if (target->isProduction())
                 confirmPhrase = target->displayName;
         }
-        deployment::MockNftablesBackend backend(
-            core::Paths::artifactsDir() + QStringLiteral("/deployments/")
-            + core::uuidToString(m_nodeId));
-        deployment::DeploymentEngine engine(m_workspace, backend);
+        const QString workDir = core::Paths::artifactsDir() + QStringLiteral("/deployments/")
+            + core::uuidToString(m_nodeId);
+        std::unique_ptr<deployment::FirewallBackend> backend;
+        if (backendCombo->currentData().toString() == QStringLiteral("nftables")) {
+            deployment::NftablesBackend::Options options;
+            options.workDir = workDir;
+            options.persistPath = persistEdit->text().trimmed();
+            options.declaredNamespaceId = qEnvironmentVariable("WULFWALL_NFT_NS_ID");
+            options.requireIsolatedNetns = !consentBox->isChecked();
+            backend = std::make_unique<deployment::NftablesBackend>(std::move(options));
+            stages->addItem(QStringLiteral("Backend: %1").arg(backend->displayName()));
+        } else {
+            backend = std::make_unique<deployment::MockNftablesBackend>(workDir);
+        }
+        deployment::DeploymentEngine engine(m_workspace, *backend);
         deployment::DeploymentRequest request;
         request.nodeId = m_nodeId;
         request.policyId = m_workspace.policyId();
@@ -998,7 +1076,7 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
                      deployment::stageName(report.finalStage)));
         stages->addItem(outcome);
         buttons->setEnabled(true);
-        deployButton->setEnabled(true);
+        refreshDeployEnabled();
     };
 
     connect(dryRunButton, &QPushButton::clicked, this,

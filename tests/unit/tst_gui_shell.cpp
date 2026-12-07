@@ -20,6 +20,8 @@
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QDockWidget>
 #include <QLabel>
 #include <QLineEdit>
@@ -73,6 +75,7 @@ private slots:
     void objectFilterKeepsSectionHeaders();
     void doubleClickOpensRuleProperties();
     void chipLabelsAreFullyLaidOut();
+    void deployDialogGatesTheLiveBackend();
 
 private:
     std::unique_ptr<test::TempWorkspace> m_fixture;
@@ -584,6 +587,54 @@ void TestGuiShell::chipLabelsAreFullyLaidOut()
              qPrintable(QStringLiteral("service chip is %1 px for a %2 px label")
                             .arg(serviceChips.first().rect.width())
                             .arg(labelled)));
+}
+
+void TestGuiShell::deployDialogGatesTheLiveBackend()
+{
+    // The live backend changes this machine's firewall, so the dialog must not allow
+    // it on a single click: choosing it has to disable Deploy until the operator
+    // ticks the consent box.
+    auto *workspace = m_fixture->workspace();
+    core::Uuid nodeId;
+    for (const domain::Node &node : workspace->nodeList()) {
+        if (node.environment == domain::NodeEnvironment::Development)
+            nodeId = node.id;
+    }
+    QVERIFY2(!nodeId.isNull(), "the demonstration environment has no development node");
+
+    ThemeManager theme;
+    IconProvider icons;
+    DeployPreviewDialog dialog(*workspace, theme, icons, nodeId);
+    auto *combo = dialog.findChild<QComboBox *>(QStringLiteral("DeployBackendCombo"));
+    auto *consent = dialog.findChild<QCheckBox *>(QStringLiteral("DeployHostConsent"));
+    auto *deploy = dialog.findChild<QAbstractButton *>(QStringLiteral("DeployButton"));
+    auto *persist = dialog.findChild<QLineEdit *>(QStringLiteral("DeployPersistPath"));
+    QVERIFY(combo != nullptr);
+    QVERIFY(consent != nullptr);
+    QVERIFY(deploy != nullptr);
+    QVERIFY(persist != nullptr);
+
+    QCOMPARE(combo->count(), 2);
+    // Simulated is the default and never needs consent.
+    QCOMPARE(combo->currentData().toString(), QStringLiteral("mock"));
+    QVERIFY(deploy->isEnabled());
+    QVERIFY(!consent->isVisibleTo(&dialog));
+
+    combo->setCurrentIndex(1);
+    QCOMPARE(combo->currentData().toString(), QStringLiteral("nftables"));
+    QVERIFY2(!deploy->isEnabled(), "the live backend must not be deployable without consent");
+    QVERIFY(consent->isVisibleTo(&dialog));
+    QVERIFY(persist->isVisibleTo(&dialog));
+    QVERIFY2(!persist->text().trimmed().isEmpty(), "a persist path is required for the live backend");
+
+    consent->setChecked(true);
+    QVERIFY2(deploy->isEnabled(), "consent was given but Deploy stayed disabled");
+    consent->setChecked(false);
+    QVERIFY(!deploy->isEnabled());
+
+    // Back to the simulation: consent no longer applies.
+    combo->setCurrentIndex(0);
+    QVERIFY(deploy->isEnabled());
 }
 
 int main(int argc, char *argv[])

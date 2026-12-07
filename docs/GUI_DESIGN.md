@@ -161,6 +161,23 @@ are never overwritten.
 | `Ctrl+T` | Toggle dark/light |
 | `F2` / `Return` | Inline edit the focused cell |
 
+## Deployment dialog
+
+*Policy ▸ Deploy* (and the tool bar button) opens a dialog that renders the whole
+plan before anything runs: the compiled artefact, a unified diff against what the
+target currently runs, and the *Backend* group.
+
+| Control | Behaviour |
+| --- | --- |
+| Backend combo | *Simulated — rehearse in a private sandbox* (default) or *Live nftables — this machine's kernel* |
+| Persist to | Path the live backend writes so the ruleset survives a reboot (`/etc/nftables.d/wulfwall.nft` by default); only shown for the live backend |
+| Consent checkbox | *I understand that the deployed rules take effect on this machine now*; **Deploy stays disabled until it is ticked**, so choosing the live backend is never a single click |
+| Rehearse (dry run) | Runs the staged workflow without applying: probe, compile, diff, validate; nothing is written, armed or applied, even when the diff is empty |
+| Deploy | Runs the deployment and lists every stage with ✔ or ✕, then the outcome |
+
+Production nodes additionally require the node name to be typed before *Deploy*
+is enabled, and the dialog states which revision would be deployed and whether it
+is approved.
 ## Pages
 
 | Page | Content |

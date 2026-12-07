@@ -80,3 +80,13 @@ if(WULFWALL_BUILD_GUI)
     add_test(NAME tst_gui_shell COMMAND tst_gui_shell)
     set_tests_properties(tst_gui_shell PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
+wulfwall_add_test(tst_nftables_backend unit/tst_nftables_backend.cpp)
+
+# The live backend test needs an isolated network namespace; the wrapper creates one
+# with unprivileged user namespaces. Exit code 77 means "namespace support missing".
+add_test(NAME integration_nftables_namespace
+         COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/integration/nftables_namespace.sh $<TARGET_FILE:tst_nftables_backend>)
+set_tests_properties(integration_nftables_namespace PROPERTIES
+    SKIP_RETURN_CODE 77
+    TIMEOUT 180
+)

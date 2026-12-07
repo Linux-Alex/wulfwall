@@ -98,10 +98,10 @@ Policy: Edge access policy
   [Warning ] dynamic object "intranet.example.com" has not been resolved
 ```
 
-### `revisions list | capture | compare | restore`
+### `deploy --node <name>`
 
-Runs the staged deployment workflow against the simulated backend and prints every
-stage, the diff and the outcome.
+Runs the staged deployment workflow and prints every stage, the diff and the
+outcome.
 
 - **Production targets require an approved revision.** Without `--revision` the CLI
   captures the draft, prints the new revision number and exits `6`, telling you to
@@ -116,6 +116,36 @@ stage, the diff and the outcome.
 - A verification failure restores the previous configuration and exits `1` with
   `rolled back` in the stage log.
 - Drift since the last deployment is refused with exit code `5`.
+- `--backend mock` (the default) rehearses against the simulated backend.
+  `--backend nftables` deploys to the local kernel and needs two more flags:
+  `--allow-host-namespace` (the explicit consent to change this machine's
+  firewall) and `--persist <path>` (where the ruleset is written so it survives a
+  reboot). With neither, the backend refuses:
+
+```text
+$ wulfwall deploy --node lab-gw-01 --backend nftables --dry-run
+backend: nftables (live kernel) — only the tables inet ww_wulfwall, ip ww_nat and ip6 ww_nat6 are touched
+[ok]   acquire-lock — Acquire the per-node deployment lock
+[ok]   refresh-target — Read the target's current configuration
+[ok]   detect-drift — Compare against the last deployed revision
+[FAIL] verify-backend — Verify the backend can express the policy
+error: Deployment: the backend reports itself unavailable
+  - probe refused: cannot prove that this process runs in an isolated network namespace.
+    An unprivileged caller only sees /proc/self/ns/net, so the namespace has to be declared
+    (and is then verified) or host access has to be granted explicitly
+```
+
+  A `--dry-run` with the live backend is read-only: it probes, diffs and stops before
+  the apply stage. Inside an isolated namespace the identity can instead be declared
+  with `WULFWALL_NFT_NS_ID=net:[...]`.
+
+### `revisions list | capture | compare | restore | approve | reject`
+
+`list` shows number, state, actor, timestamp and summary. `capture --note <text>`
+freezes the draft. `compare` diffs two revisions, `restore` rewrites the draft from
+one. `approve <n>` / `reject <n> --note <text>` move a revision through the
+lifecycle and record the actor; a revision with blocking findings cannot be
+approved.
 
 ### `logs`
 

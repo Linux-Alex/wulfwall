@@ -150,6 +150,10 @@ controls the managed target's kernel.
 - `MockNftablesBackend::syntaxCheck()` fails a candidate that contains
   `flush ruleset`, that has unbalanced braces, or that declares no table. This is
   a structural stand-in for `nft --check` that also encodes the ownership rule.
+- `NftablesBackend` never generates a script of its own from a template: it applies
+  the compiled artefact and deletes only the three tables it owns, after checking
+  that each exists. Native validation (`nft -c -f`) runs on a 0600 file before the
+  apply step, so a candidate the kernel would reject never reaches it.
 - `tst_compiler::neverFlushesTheGlobalRuleset` and `scopesItsOwnTable` assert both
   properties.
 
@@ -175,9 +179,15 @@ controls the managed target's kernel.
 ### Armed rollback
 
 - The engine arms rollback before `apply` and disarms it only after `persist` and
-  `confirm`. `MockNftablesBackend::apply()` refuses with `Locked` when no marker
-  exists, so the ordering cannot be skipped by a buggy caller.
-- `tst_deployment::applyRefusesWithoutArmedRollback` proves it.
+  `confirm`. Both backends refuse with `Locked` when no marker exists, so the
+  ordering cannot be skipped by a buggy caller.
+- The live backend arms a watchdog that is a **separate process**, so it still
+  fires when Wulfwall is killed, frozen or locked out by the rules it just applied.
+  The restore script is generated with compile-time table names only; every path,
+  the timeout and the `nft` binary are positional parameters, never interpolated.
+- `tst_deployment::applyRefusesWithoutArmedRollback` and
+  `tst_nftables_backend::applyRefusesWithoutArmedRollback` prove it, the latter
+  with an empty command journal.
 
 ### Production guard
 
