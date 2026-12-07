@@ -92,14 +92,24 @@ QIcon IconProvider::icon(const QString &name, const QColor &color, int logicalSi
     return icon;
 }
 
-QPixmap IconProvider::brandPixmap(int logicalSize, bool darkSurface, qreal devicePixelRatio) const
+QColor IconProvider::emblemPlateColour()
+{
+    // The pale steel of the artwork's own highlights, so the plate looks like part of
+    // the mark rather than a widget behind it.
+    return QColor(0xdf, 0xe7, 0xf0);
+}
+
+QPixmap IconProvider::brandPixmap(int logicalSize, const QColor &plate,
+                                  qreal devicePixelRatio) const
 {
     const int size = logicalSize > 0 ? logicalSize : 32;
     const qreal dpr = devicePixelRatio > 0.0 ? devicePixelRatio : 1.0;
-    const QString name = darkSurface ? QStringLiteral("logo-wulfwall-dark")
-                                     : QStringLiteral("logo-wulfwall");
-    const QString key = QStringLiteral("brand|%1|%2|%3")
-                            .arg(name, QString::number(size), QString::number(dpr, 'f', 2));
+    // The emblem is a painted mark, not a tinted glyph: it carries its own palette and
+    // is rendered verbatim, which is why it has no currentColor and no per-theme variant.
+    const QString name = QStringLiteral("logo-wulfwall-emblem");
+    const QString key = QStringLiteral("brand|%1|%2|%3|%4")
+                            .arg(name, QString::number(size), QString::number(dpr, 'f', 2),
+                                 plate.isValid() ? plate.name() : QStringLiteral("none"));
     if (const auto it = m_pixmapCache.constFind(key); it != m_pixmapCache.constEnd())
         return it.value();
 
@@ -111,18 +121,30 @@ QPixmap IconProvider::brandPixmap(int logicalSize, bool darkSurface, qreal devic
         QPainter painter(&result);
         painter.setRenderHint(QPainter::Antialiasing, true);
         painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-        renderer.render(&painter, QRectF(0, 0, pixelSize, pixelSize));
+        if (plate.isValid() && plate.alpha() > 0) {
+            // A rounded plate the size of the tile, with the emblem inset so its rim is
+            // not cropped by the plate edge.
+            const qreal radius = pixelSize * 0.22;
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(plate);
+            painter.drawRoundedRect(QRectF(0, 0, pixelSize, pixelSize), radius, radius);
+            const qreal inset = pixelSize * 0.06;
+            renderer.render(&painter,
+                            QRectF(inset, inset, pixelSize - 2 * inset, pixelSize - 2 * inset));
+        } else {
+            renderer.render(&painter, QRectF(0, 0, pixelSize, pixelSize));
+        }
     }
     result.setDevicePixelRatio(dpr);
     m_pixmapCache.insert(key, result);
     return result;
 }
 
-QIcon IconProvider::brandIcon(int logicalSize, bool darkSurface) const
+QIcon IconProvider::brandIcon(int logicalSize, const QColor &plate) const
 {
     QIcon icon;
     for (const int scale : {1, 2, 3})
-        icon.addPixmap(brandPixmap(logicalSize, darkSurface, static_cast<qreal>(scale)));
+        icon.addPixmap(brandPixmap(logicalSize, plate, static_cast<qreal>(scale)));
     return icon;
 }
 

@@ -93,6 +93,13 @@ The remaining error sits in the painted gradient, not in the silhouette: banding
 a 6-8 tone trace cannot avoid. A hand-cleaned version, or an SVG with a real
 `linearGradient` on the shield body, would be smaller and smoother still; the trace is a
 faithful starting point for that, not the final artwork.
+
+**Status:** `logo-icon-badge.svg` is now the application brand mark. It was copied to
+`resources/icons/logo-wulfwall-emblem.svg` and replaced the earlier hand-drawn
+`logo-wulfwall.svg` / `logo-wulfwall-dark.svg` pair; the sidebar header, the window
+icon and the About dialog all render it. `logo-icon-shield.svg` is installed as
+`logo-wulfwall-emblem-shield.svg` as well, so switching to the bare shield is a
+one-name change in `IconProvider::brandPixmap()`.
 - Judged criteria, in order: legibility at 16 px, distinction from generic
   `shield + padlock` security logos, a hint of the wolf without illustration, and
   a silhouette that still reads when flattened to one colour (for favicons and

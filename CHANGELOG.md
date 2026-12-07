@@ -33,6 +33,20 @@ All notable changes to Wulfwall are recorded here. The format follows
   throw-away `unshare -rn` namespace and reports a skip (exit 77) where unprivileged
   namespaces are unavailable.
 
+### Changed
+
+- The application mark is now the operator's own emblem: a crenellated shield with the
+  wolf and the keep inside a rounded badge, traced from the supplied artwork with
+  potrace (42 paths, 8 tones, 2.9 % mean error against the source). It replaces the
+  hand-drawn `logo-wulfwall.svg` / `logo-wulfwall-dark.svg` pair in the sidebar header,
+  the window icon and the About dialog. The mark carries its own palette and a dark rim,
+  so one file serves both themes; `brandPixmap()`/`brandIcon()` lost the `darkSurface`
+  argument with it. The bare-shield variant is installed as
+  `logo-wulfwall-emblem-shield.svg` for a one-line swap. In the dark theme the emblem
+  renders on a pale rounded plate (`IconProvider::emblemPlateColour()`), because dark
+  navy artwork on the dark sidebar had no contrast; the light theme needs no plate.
+  `tst_gui_shell::brandMarkIsRendered` asserts the mark has its palette *and* that it
+  stands out from the surface where it is actually drawn.
 ### Fixed
 
 - Collapsing a policy section hid the *next* section's name. The click toggled the model,

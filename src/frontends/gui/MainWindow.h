@@ -62,6 +62,9 @@ private:
     void deploySelectedPolicy();
     void aboutDialog();
     void showValidationDock();
+    /// Plate behind the brand mark: the emblem is dark navy artwork, so it needs a pale
+    /// tile on the dark theme and none at all on the light one.
+    [[nodiscard]] QColor brandPlate() const;
 
 public:
     /// Apply a theme and density to the whole window. Also used by tests to

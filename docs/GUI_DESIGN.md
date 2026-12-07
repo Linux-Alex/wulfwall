@@ -11,7 +11,7 @@ policy editor is a model/view table with custom painting, and the topology is a
 
 | Region | Contents |
 | --- | --- |
-| Brand header | The Wulfwall mark (the operator's shield-and-wolf logo), the product name and a one-line tagline, at the top of the sidebar |
+| Brand header | The Wulfwall emblem — the operator's crenellated shield with the wolf and keep, inside a rounded badge (`logo-wulfwall-emblem.svg`), rendered untinted at 34 px on a pale rounded plate in the dark theme (the emblem is dark navy artwork and would otherwise merge into the sidebar) — plus the product name and a one-line tagline |
 | Menu bar | File (new object, export, backup, quit), Edit (undo/redo, filter), View (theme, density, docks, reset layout), Policy (validate, preview, deploy), Tools (discovery, integrity check), Help |
 | Tool bar | Refresh, Validate, Preview, Deploy, spacer, theme toggle |
 | Left navigation | 16 destinations in four groups. Policy (Access policies, NAT policies, Revisions, Deployments) comes first because that is the primary task; then Objects (Network objects); Infrastructure (Firewall nodes, Topology, Interfaces, Routing, Docker, VPN, Reverse proxies); Operations (Dashboard, Monitoring, Logs); System (Settings). The window opens on **Access policies**. Group titles are non-selectable rows. |

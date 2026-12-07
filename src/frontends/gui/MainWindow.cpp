@@ -244,7 +244,7 @@ void MainWindow::buildUi()
     auto *logo = new QLabel;
     logo->setObjectName(QStringLiteral("BrandLogo"));
     logo->setFixedSize(34, 34);
-    logo->setPixmap(m_icons.brandPixmap(34, m_theme.tokens().dark, devicePixelRatioF()));
+    logo->setPixmap(m_icons.brandPixmap(34, brandPlate(), devicePixelRatioF()));
     logo->setScaledContents(true);
     m_brandLogo = logo;
     brandLayout->addWidget(logo, 0, Qt::AlignVCenter);
@@ -303,7 +303,7 @@ void MainWindow::buildUi()
     refreshIcons();
     // Window/task-bar icon: the mark is brand-coloured, so it is rendered untinted
     // for both the window and the window manager.
-    setWindowIcon(m_icons.brandIcon(64, m_theme.tokens().dark));
+    setWindowIcon(m_icons.brandIcon(64, brandPlate()));
 }
 
 void MainWindow::buildPages()
@@ -811,8 +811,8 @@ void MainWindow::refreshIcons()
 {
     if (m_brandLogo != nullptr) {
         m_brandLogo->setPixmap(
-            m_icons.brandPixmap(34, m_theme.tokens().dark, devicePixelRatioF()));
-        setWindowIcon(m_icons.brandIcon(64, m_theme.tokens().dark));
+            m_icons.brandPixmap(34, brandPlate(), devicePixelRatioF()));
+        setWindowIcon(m_icons.brandIcon(64, brandPlate()));
     }
     for (const auto &binding : m_iconBindings)
         binding.first->setIcon(m_icons.icon(binding.second, m_theme.tokens().text, 16));
@@ -1207,11 +1207,16 @@ void MainWindow::capturePages(const QString &directory)
     }
 }
 
+QColor MainWindow::brandPlate() const
+{
+    return m_theme.tokens().dark ? IconProvider::emblemPlateColour() : QColor();
+}
+
 void MainWindow::aboutDialog()
 {
     QMessageBox::about(
         this, QStringLiteral("About Wulfwall"),
-        QStringLiteral("<p><img src=\":/wulfwall/icons/logo-wulfwall.svg\" width=\"56\" "
+        QStringLiteral("<p><img src=\":/wulfwall/icons/logo-wulfwall-emblem.svg\" width=\"56\" "
                        "height=\"56\"></p>"
                        "<h3>Wulfwall %1</h3>"
                        "<p>Unified Network Security Management.</p>"

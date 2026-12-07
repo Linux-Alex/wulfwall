@@ -60,14 +60,19 @@ QIcon icon(QStringLiteral(":/icons/nav-access-policy.svg"));
 ```
 
 Recommended sizes: 16 (inline rows, tree views), 20 (toolbars), 24 (navigation
-rail), 32 and up for `logo-wulfwall.svg`.
+rail), 32 and up for the brand emblem.
 
 ## Wolf / brand
 
+These four are the exception to the contract above: they are **painted** marks,
+not `currentColor` glyphs. They carry their own palette, are rendered untinted by
+`IconProvider::brandPixmap()` (or used verbatim as `data:`-free SVG files), and have
+a dark rim so the same file reads on both the dark and the light theme.
+
 | File | Intended use |
 | --- | --- |
-| `logo-wolf-shield.svg` | Compact brand mark: heraldic shield with a geometric wolf-head silhouette. 16–24 px window icon, tray, about dialog. |
-| `logo-wulfwall.svg` | Full brand mark (32 px and above): shield, wolf head with muzzle line and eye marks. Application icon, splash, documentation header. |
+| `logo-wulfwall-emblem.svg` | The brand mark: crenellated shield, wolf and keep inside a rounded badge. Traced from the operator's artwork (448 x 437, 42 paths, 8 tones). Sidebar header, window icon, About dialog. |
+| `logo-wulfwall-emblem-shield.svg` | The same emblem without the badge frame (397 x 448, 32 paths). Kept for a one-line swap if the bare shield reads better at large sizes. |
 
 ## Navigation (main sections)
 

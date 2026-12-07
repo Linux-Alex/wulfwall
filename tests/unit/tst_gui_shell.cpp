@@ -82,6 +82,7 @@ private slots:
     void collapsingASectionKeepsHeadersReadable();
     void actionCombosKeepTheirLabel();
     void dockCloseButtonIsAPlainCross();
+    void brandMarkIsRendered();
 
 private:
     std::unique_ptr<test::TempWorkspace> m_fixture;
@@ -789,6 +790,72 @@ void TestGuiShell::dockCloseButtonIsAPlainCross()
         ++checked;
     }
     QVERIFY2(checked >= 4, "expected every dock to carry its own title bar");
+}
+
+void TestGuiShell::brandMarkIsRendered()
+{
+    // The brand mark is a painted emblem resource, rendered untinted. A missing or
+    // broken file renders as nothing, which is invisible in a screenshot review.
+    auto *logo = m_window->findChild<QLabel *>(QStringLiteral("BrandLogo"));
+    QVERIFY2(logo != nullptr, "the sidebar has no brand logo");
+    const QPixmap pixmap = logo->pixmap();
+    QVERIFY2(!pixmap.isNull(), "the brand logo has no pixmap");
+    const QImage image = pixmap.toImage().convertToFormat(QImage::Format_ARGB32);
+
+    int ink = 0;
+    QSet<QRgb> colours;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            const QColor colour = image.pixelColor(x, y);
+            if (colour.alpha() > 128) {
+                ++ink;
+                colours.insert(qRgb(colour.red() / 16, colour.green() / 16, colour.blue() / 16));
+            }
+        }
+    }
+    const int pixels = image.width() * image.height();
+    QVERIFY2(ink > pixels / 4,
+             qPrintable(QStringLiteral("the brand mark covers only %1 of %2 pixels" )
+                            .arg(ink)
+                            .arg(pixels)));
+    // A tinted glyph would be one colour; the emblem keeps its own palette.
+    QVERIFY2(colours.size() >= 4,
+             qPrintable(QStringLiteral("the brand mark renders in only %1 colour(s), so the "
+                                       "palette was lost")
+                            .arg(colours.size())));
+
+    // Where is it, and is it visible there? A mark that renders into its own pixmap but
+    // is clipped, hidden or painted on a same-colour surface still fails the operator.
+    const QPoint origin = logo->mapTo(m_window.get(), QPoint(0, 0));
+    const QRect logoRect(origin, logo->size());
+    const QImage window = m_window->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+    const QColor surface = window.pixelColor(logoRect.left() - 4, logoRect.center().y());
+    int visible = 0;
+    for (int y = logoRect.top(); y <= logoRect.bottom(); ++y) {
+        for (int x = logoRect.left(); x <= logoRect.right(); ++x) {
+            if (!window.rect().contains(x, y))
+                continue;
+            const QColor colour = window.pixelColor(x, y);
+            const int delta = qMax(qAbs(colour.red() - surface.red()),
+                                   qMax(qAbs(colour.green() - surface.green()),
+                                        qAbs(colour.blue() - surface.blue())));
+            if (delta > 26)
+                ++visible;
+        }
+    }
+    const int logoPixels = logoRect.width() * logoRect.height();
+    QVERIFY2(visible > logoPixels / 5,
+             qPrintable(QStringLiteral("only %1 of %2 brand-mark pixels stand out from the "
+                                       "surface (logo at %3,%4 on a %5)")
+                            .arg(visible)
+                            .arg(logoPixels)
+                            .arg(logoRect.left())
+                            .arg(logoRect.top())
+                            .arg(surface.name())));
+
+    QVERIFY2(!m_window->windowIcon().isNull(), "the window icon is empty");
+    QSvgRenderer renderer(QStringLiteral(":/wulfwall/icons/logo-wulfwall-emblem.svg"));
+    QVERIFY2(renderer.isValid(), "the emblem resource is missing or not valid SVG");
 }
 
 int main(int argc, char *argv[])
