@@ -121,6 +121,15 @@ Validation results appear in the Check column (severity icon plus count), in the
 tooltip, in the inspector, and in the validation dock, where activating a finding
 jumps to the offending rule.
 
+## Docks
+
+The four panels (Network objects, Validation, Inspector, Activity log) are dockable and
+carry their own title bar: the panel name plus a detach and a close button. Those
+buttons are Wulfwall widgets, not the platform's dock buttons, because the style draws
+its own glyph inside a frame — small, framed and impossible to restyle. Each is a plain
+⨯ in a 24 px target, tinted with the theme like any other icon, with a hover tint and no
+border. The title bar ignores mouse presses so dragging a panel still works.
+
 ## Object library
 
 The library is a searchable tree grouped by category (Addresses, Services,

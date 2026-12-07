@@ -626,6 +626,13 @@ bool PolicyTableModel::dropMimeData(const QMimeData *data, Qt::DropAction action
     return false;
 }
 
+bool PolicyTableModel::isSectionCollapsed(int row) const
+{
+    if (row < 0 || row >= m_rows.size())
+        return false;
+    return m_collapsedSections.contains(m_rows.at(row).sectionId);
+}
+
 void PolicyTableModel::toggleSectionCollapsed(int row)
 {
     const domain::PolicySection *section = sectionAt(row);

@@ -230,25 +230,28 @@ QDockWidget::title {
     border-bottom: 1px solid %%border%%;
     font-weight: 600;
 }
-/* The close and float buttons live inside the title bar. They need an explicit
-   size and a hover state, otherwise the clickable area collapses and they become
-   almost impossible to hit. */
-QDockWidget::close-button, QDockWidget::float-button {
+/* The dock title bar is our own widget (MainWindow's DockTitleBar), because the
+   platform style draws Qt's built-in dock buttons — often a small framed glyph — and
+   a stylesheet cannot replace that shape. The buttons here are plain glyphs in a
+   22x22 hit area: no frame, no border, no inner margin. */
+QWidget#DockTitleBar {
+    background: %%surfaceAlt%%;
+    border-bottom: 1px solid %%border%%;
+}
+QLabel#DockTitleLabel {
+    color: %%text%%;
+}
+QToolButton#DockCloseButton, QToolButton#DockFloatButton {
     background: transparent;
-    border: 1px solid transparent;
-    border-radius: 4px;
-    icon-size: 12px;
-    subcontrol-position: center right;
-    subcontrol-origin: margin;
-    width: 20px;
-    height: 20px;
-    margin-right: 2px;
+    border: none;
+    border-radius: 5px;
+    padding: 0;
+    margin: 0;
 }
-QDockWidget::close-button:hover, QDockWidget::float-button:hover {
+QToolButton#DockCloseButton:hover, QToolButton#DockFloatButton:hover {
     background: %%hover%%;
-    border-color: %%borderStrong%%;
 }
-QDockWidget::close-button:pressed, QDockWidget::float-button:pressed {
+QToolButton#DockCloseButton:pressed, QToolButton#DockFloatButton:pressed {
     background: %%selection%%;
 }
 QDockWidget > QWidget {

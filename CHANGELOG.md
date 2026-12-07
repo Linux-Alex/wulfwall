@@ -35,6 +35,17 @@ All notable changes to Wulfwall are recorded here. The format follows
 
 ### Fixed
 
+- Collapsing a policy section hid the *next* section's name. The click toggled the model,
+  the model reset dropped the column spans, and without its span a header is a 52 px cell
+  whose name elides away. The page now owns the toggle and rebuilds spans and row heights
+  on every structural change (collapse, filter, undo, drag reorder). Covered by
+  `tst_gui_shell::collapsingASectionKeepsHeadersReadable`.
+- The *Set action* and *Set logging* combo boxes went blank after applying one: the
+  handler set the index to -1. Both controls now keep a permanent label row and return to
+  it, so the text is always visible.
+- The panel close button was the platform's dock glyph — small, framed, with an inner
+  margin. The docks now use their own title bar with a plain ⨯ (and a detach glyph) in a
+  24 px target, tinted per theme, with no frame.
 - A rehearsal applied an identical candidate: the dry-run early return was guarded by
   `!diff.identical()`, so when the target already ran the candidate the run continued
   into backup, arm, apply, verify and persist. Harmless against the simulation, wrong

@@ -29,8 +29,11 @@
 #include <QMimeData>
 #include <QStackedWidget>
 #include <QTest>
+#include <QPainter>
 #include <QSignalSpy>
+#include <QSvgRenderer>
 #include <QTableView>
+#include <QToolButton>
 #include <QTreeView>
 
 using namespace ww;
@@ -76,6 +79,9 @@ private slots:
     void doubleClickOpensRuleProperties();
     void chipLabelsAreFullyLaidOut();
     void deployDialogGatesTheLiveBackend();
+    void collapsingASectionKeepsHeadersReadable();
+    void actionCombosKeepTheirLabel();
+    void dockCloseButtonIsAPlainCross();
 
 private:
     std::unique_ptr<test::TempWorkspace> m_fixture;
@@ -192,17 +198,21 @@ void TestGuiShell::lightThemeStaysLegible()
 
 void TestGuiShell::dockTitleButtonsAreClickable()
 {
+    // The title bar is ours, so both controls have to be a real target: the platform
+    // default for dock buttons is about 13 px and almost impossible to hit.
     const auto docks = m_window->findChildren<QDockWidget *>();
     QVERIFY(!docks.isEmpty());
     int checked = 0;
     for (QDockWidget *dock : docks) {
-        for (QAbstractButton *button : dock->findChildren<QAbstractButton *>()) {
-            if (button->objectName().isEmpty())
-                continue;
-            // 20x20 is the minimum usable target; the default style is ~13 px.
+        for (const QString &name : {QStringLiteral("DockCloseButton"),
+                                    QStringLiteral("DockFloatButton")}) {
+            auto *button = dock->findChild<QAbstractButton *>(name);
+            QVERIFY2(button != nullptr,
+                     qPrintable(QStringLiteral("dock \"%1\" has no %2")
+                                    .arg(dock->windowTitle(), name)));
             QVERIFY2(button->minimumWidth() >= 18 && button->minimumHeight() >= 18,
-                     qPrintable(QStringLiteral("dock button in \"%1\" is only %2x%3")
-                                    .arg(dock->windowTitle())
+                     qPrintable(QStringLiteral("%1 in \"%2\" is only %3x%4")
+                                    .arg(name, dock->windowTitle())
                                     .arg(button->minimumWidth())
                                     .arg(button->minimumHeight())));
             ++checked;
@@ -642,6 +652,143 @@ void TestGuiShell::deployDialogGatesTheLiveBackend()
     // Back to the simulation: consent no longer applies.
     combo->setCurrentIndex(0);
     QVERIFY(deploy->isEnabled());
+}
+
+void TestGuiShell::collapsingASectionKeepsHeadersReadable()
+{
+    // Collapsing a section rebuilds the row list, which drops the column spans. A
+    // header without its span is a 52 px cell, so its name is elided away — that is
+    // the "the next section's text hides" defect.
+    auto *model = m_editor->model();
+    PolicyTableView *view = m_editor->view();
+    QVERIFY(model != nullptr);
+    QVERIFY(view != nullptr);
+    QVERIFY(view->model() == model);
+
+    const auto headerName = [model](int row) {
+        return model->index(row, PolicyTableModel::RuleNumber).data(Qt::DisplayRole).toString();
+    };
+    const auto headerRowNamed = [model, headerName](const QString &name) {
+        for (int row = 0; row < model->rowCount(); ++row) {
+            if (model->isSectionRow(row) && headerName(row) == name)
+                return row;
+        }
+        return -1;
+    };
+    const auto spanCoversRow = [view, model](int row) {
+        if (row < 0)
+            return false;
+        const QRect rect = view->visualRect(model->index(row, 0));
+        return view->columnSpan(row, 0) == PolicyTableModel::ColumnCount
+            && rect.width() > view->viewport()->width() - 40;
+    };
+
+    const int rulesBefore = model->ruleRows().size();
+    const int publicRow = headerRowNamed(QStringLiteral("Public services"));
+    QVERIFY2(publicRow >= 0, "the demonstration policy has no \"Public services\" section");
+    QVERIFY2(spanCoversRow(publicRow), "a section header does not span the table before collapsing");
+
+    // Click the header the way an operator does.
+    const QRect headerRect = view->visualRect(model->index(publicRow, 0));
+    QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, headerRect.center());
+    QTRY_VERIFY2(model->isSectionCollapsed(publicRow), "clicking a section header did not collapse it");
+    QVERIFY(model->ruleRows().size() < rulesBefore);
+
+    // Every remaining header must still be a full-width band with readable text.
+    int headers = 0;
+    for (int row = 0; row < model->rowCount(); ++row) {
+        if (!model->isSectionRow(row))
+            continue;
+        ++headers;
+        QVERIFY2(!headerName(row).isEmpty(), "a section header lost its name");
+        QVERIFY2(spanCoversRow(row),
+                 qPrintable(QStringLiteral("section header \"%1\" lost its band after collapsing")
+                                .arg(headerName(row))));
+    }
+    QVERIFY(headers >= 2);
+
+    // Expanding again restores the rules and keeps every band intact.
+    const int collapsedRow = headerRowNamed(QStringLiteral("Public services"));
+    QVERIFY(collapsedRow >= 0);
+    const QRect collapsedRect = view->visualRect(model->index(collapsedRow, 0));
+    QTest::mouseClick(view->viewport(), Qt::LeftButton, Qt::NoModifier, collapsedRect.center());
+    QTRY_VERIFY2(!model->isSectionCollapsed(collapsedRow), "the section did not expand again");
+    QCOMPARE(model->ruleRows().size(), rulesBefore);
+    for (int row = 0; row < model->rowCount(); ++row) {
+        if (model->isSectionRow(row))
+            QVERIFY2(spanCoversRow(row), "a section header lost its band after expanding");
+    }
+}
+
+void TestGuiShell::actionCombosKeepTheirLabel()
+{
+    // Both combos are action menus with a permanent label row. Setting the index to
+    // -1 after applying blanked the control, which is what the operator saw.
+    auto *actionCombo = m_editor->findChild<QComboBox *>(QStringLiteral("ActionCombo"));
+    auto *logCombo = m_editor->findChild<QComboBox *>(QStringLiteral("LogCombo"));
+    QVERIFY2(actionCombo != nullptr, "the action combo is missing");
+    QVERIFY2(logCombo != nullptr, "the logging combo is missing");
+    QVERIFY(!actionCombo->currentText().isEmpty());
+    QVERIFY(!logCombo->currentText().isEmpty());
+
+    QVERIFY(QMetaObject::invokeMethod(actionCombo, "activated", Q_ARG(int, 2)));
+    QVERIFY2(!actionCombo->currentText().isEmpty(),
+             "the action combo went blank after an action was applied");
+    QCOMPARE(actionCombo->currentIndex(), 0);
+
+    QVERIFY(QMetaObject::invokeMethod(logCombo, "activated", Q_ARG(int, 1)));
+    QVERIFY2(!logCombo->currentText().isEmpty(),
+             "the logging combo went blank after a mode was applied");
+    QCOMPARE(logCombo->currentIndex(), 0);
+}
+
+void TestGuiShell::dockCloseButtonIsAPlainCross()
+{
+    // The close control is our own widget: a single ✕ in a 22 px hit area, with no
+    // frame and no platform glyph. Qt's built-in dock buttons are drawn by the style
+    // and cannot be replaced from a stylesheet.
+    const auto docks = m_window->findChildren<QDockWidget *>();
+    QVERIFY(!docks.isEmpty());
+    int checked = 0;
+    for (QDockWidget *dock : docks) {
+        QVERIFY2(dock->titleBarWidget() != nullptr,
+                 qPrintable(QStringLiteral("dock \"%1\" still uses the platform title bar")
+                                .arg(dock->windowTitle())));
+        auto *close = dock->findChild<QToolButton *>(QStringLiteral("DockCloseButton"));
+        auto *detach = dock->findChild<QToolButton *>(QStringLiteral("DockFloatButton"));
+        QVERIFY2(close != nullptr, "a dock has no close button of its own");
+        QVERIFY2(detach != nullptr, "a dock has no detach button of its own");
+        QVERIFY(close->width() >= 20 && close->height() >= 20);
+        QVERIFY(!close->icon().isNull());
+
+        // The icon must be a plain cross: ink in the middle, nothing in the corners,
+        // i.e. no frame drawn around it.
+        const QImage glyph = close->icon()
+                                 .pixmap(QSize(15, 15))
+                                 .toImage()
+                                 .convertToFormat(QImage::Format_ARGB32);
+        int ink = 0;
+        for (int y = 0; y < glyph.height(); ++y)
+            for (int x = 0; x < glyph.width(); ++x)
+                if (qAlpha(glyph.pixel(x, y)) > 40)
+                    ++ink;
+        QVERIFY2(ink >= 20, qPrintable(QStringLiteral("the close glyph has only %1 px of ink")
+                                       .arg(ink)));
+        const int cornerInk = qAlpha(glyph.pixel(0, 0)) + qAlpha(glyph.pixel(glyph.width() - 1, 0))
+            + qAlpha(glyph.pixel(0, glyph.height() - 1))
+            + qAlpha(glyph.pixel(glyph.width() - 1, glyph.height() - 1));
+        QVERIFY2(cornerInk == 0, "the close glyph draws a box around the cross");
+
+        // And it really closes the panel.
+        const bool wasVisible = dock->isVisible();
+        close->click();
+        if (wasVisible) {
+            QVERIFY2(!dock->isVisible(), "clicking the close button did not close the panel");
+            dock->show();
+        }
+        ++checked;
+    }
+    QVERIFY2(checked >= 4, "expected every dock to carry its own title bar");
 }
 
 int main(int argc, char *argv[])

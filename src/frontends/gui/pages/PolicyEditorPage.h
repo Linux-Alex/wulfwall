@@ -53,6 +53,9 @@ private:
 signals:
     /// A rule was activated (double click). The page opens its properties.
     void ruleActivated(int row);
+    /// A section header was double-clicked. The page owns the toggle, because
+    /// collapsing changes the row layout (spans and heights) as well as the model.
+    void sectionToggleRequested(int row);
     /// A single chip was dragged out of the table.
     void chipDragStarted(const core::Uuid &objectId);
 
@@ -97,6 +100,9 @@ signals:
 private:
     void buildUi();
     void buildToolBar(QToolBar *toolBar);
+    void toggleSection(int row);
+    /// Re-apply section spans and row heights after the model changed shape.
+    void relayoutRows();
     void updateSectionSpans();
     void updateActions();
     void showRuleProperties(int row);

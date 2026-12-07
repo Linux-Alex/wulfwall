@@ -93,6 +93,8 @@ public:
     /// Toggle a section header's collapsed state (persisted).
     void toggleSectionCollapsed(int row);
     void setSectionsCollapsed(const QList<core::Uuid> &sectionIds, bool collapsed);
+    /// True when the section of that row is collapsed.
+    [[nodiscard]] bool isSectionCollapsed(int row) const;
 
     // Editing operations (all routed through the undo stack)
     [[nodiscard]] bool insertRule(const core::Uuid &sectionId, int beforeRow);

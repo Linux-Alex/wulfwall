@@ -19,6 +19,7 @@
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QJsonDocument>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
 #include <QMenuBar>
@@ -30,11 +31,85 @@
 #include <QStatusBar>
 #include <QTimer>
 #include <QToolBar>
+#include <QToolButton>
 #include <QTreeView>
 #include <QVBoxLayout>
 
 namespace ww::gui {
 namespace {
+
+/// Title bar of a dock: the panel name plus two plain glyph buttons.
+///
+/// Qt draws its own dock title buttons from the platform style, which on some desktops
+/// is a small framed glyph with an inner margin, and a stylesheet cannot replace the
+/// shape — only decorate it. Rendering the bar ourselves keeps the close control a
+/// single ✕ in a 22 px hit area, tinted with the theme like every other icon.
+class DockTitleBar : public QWidget {
+public:
+    /// Rendered glyph size; the shapes fill about two thirds of it, so the visible
+    /// cross is ~13 px inside a 24 px target.
+    static constexpr int kGlyphSize = 19;
+
+    DockTitleBar(const QString &title, QWidget *parent) : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("DockTitleBar"));
+        auto *layout = new QHBoxLayout(this);
+        layout->setContentsMargins(9, 3, 4, 3);
+        layout->setSpacing(2);
+
+        m_title = new QLabel(title, this);
+        m_title->setObjectName(QStringLiteral("DockTitleLabel"));
+        QFont font = m_title->font();
+        font.setBold(true);
+        m_title->setFont(font);
+        layout->addWidget(m_title, 1);
+
+        m_float = makeButton(QStringLiteral("DockFloatButton"),
+                             QStringLiteral("Detach this panel into its own window"));
+        m_close = makeButton(QStringLiteral("DockCloseButton"), QStringLiteral("Close this panel"));
+        layout->addWidget(m_float);
+        layout->addWidget(m_close);
+    }
+
+    [[nodiscard]] QToolButton *closeButton() const { return m_close; }
+    [[nodiscard]] QToolButton *floatButton() const { return m_float; }
+
+    void setIcons(const IconProvider &icons, const QColor &colour)
+    {
+        // Dedicated glyphs: the generic action icons are drawn inside a large canvas
+        // inset, which turns a 15 px close icon into an 8 px cross — too small to hit
+        // or even to see on a title bar.
+        m_float->setIcon(icons.icon(QStringLiteral("dock-detach"), colour, kGlyphSize));
+        m_close->setIcon(icons.icon(QStringLiteral("dock-close"), colour, kGlyphSize));
+    }
+
+    void setTitle(const QString &title) { m_title->setText(title); }
+
+protected:
+    // The bar must not swallow mouse events: dragging an undocked or docked panel by
+    // its title is handled by QDockWidget, and it only sees the events if they bubble
+    // up from here.
+    void mousePressEvent(QMouseEvent *event) override { event->ignore(); }
+    void mouseMoveEvent(QMouseEvent *event) override { event->ignore(); }
+    void mouseReleaseEvent(QMouseEvent *event) override { event->ignore(); }
+
+private:
+    QToolButton *makeButton(const QString &objectName, const QString &toolTip)
+    {
+        auto *button = new QToolButton(this);
+        button->setObjectName(objectName);
+        button->setAutoRaise(true);
+        button->setToolTip(toolTip);
+        button->setIconSize(QSize(kGlyphSize, kGlyphSize));
+        button->setFixedSize(24, 24);
+        button->setFocusPolicy(Qt::NoFocus);
+        return button;
+    }
+
+    QLabel *m_title{nullptr};
+    QToolButton *m_float{nullptr};
+    QToolButton *m_close{nullptr};
+};
 
 /// One navigation row. Header rows are non-selectable group titles.
 struct NavigationEntry {
@@ -412,30 +487,19 @@ void MainWindow::buildDocks()
     tabifyDockWidget(m_validationDock, m_inspectorDock);
     m_validationDock->raise();
 
-    // Qt draws the close/float buttons with the style's tiny default size. Set a
-    // usable hit area explicitly: a 20x20 target, with the title bar padding
-    // removed around it.
+    // Every panel gets our own title bar, so the close control is a plain ✕ instead
+    // of whatever glyph the platform style draws inside a themed frame.
     m_docks = {m_objectDock, m_validationDock, m_inspectorDock, m_logDock};
     for (QDockWidget *dock : m_docks) {
         dock->setFeatures(dock->features() | QDockWidget::DockWidgetClosable
                           | QDockWidget::DockWidgetMovable);
-        const auto buttons = dock->findChildren<QAbstractButton *>();
-        for (QAbstractButton *button : buttons) {
-            if (button->objectName().isEmpty())
-                continue; // the toggle button of the title bar, not close/float
-            button->setMinimumSize(20, 20);
-            button->setCursor(Qt::PointingHandCursor);
-        }
-        // The style creates the title buttons lazily, so repeat once it exists.
-        QTimer::singleShot(0, dock, [dock] {
-            const auto late = dock->findChildren<QAbstractButton *>();
-            for (QAbstractButton *button : late) {
-                if (button->objectName().isEmpty())
-                    continue;
-                button->setMinimumSize(20, 20);
-                button->setCursor(Qt::PointingHandCursor);
-            }
+        auto *titleBar = new DockTitleBar(dock->windowTitle(), dock);
+        titleBar->setIcons(m_icons, tokens.text);
+        connect(titleBar->closeButton(), &QToolButton::clicked, dock, [dock] { dock->close(); });
+        connect(titleBar->floatButton(), &QToolButton::clicked, dock, [dock] {
+            dock->setFloating(!dock->isFloating());
         });
+        dock->setTitleBarWidget(titleBar);
     }
 
     // Selecting a rule updates the inspector with its full definition.
@@ -761,6 +825,15 @@ void MainWindow::refreshIcons()
         m_objectLibraryDock->refreshIcons();
     if (m_nodesPage != nullptr)
         m_nodesPage->refreshIcons();
+    // The dock title buttons are plain widgets of ours, so they are re-tinted here
+    // together with everything else instead of through a stylesheet image.
+    const QColor dockInk = m_theme.tokens().text;
+    for (QToolButton *button : findChildren<QToolButton *>(QStringLiteral("DockCloseButton")))
+        button->setIcon(m_icons.icon(QStringLiteral("dock-close"), dockInk,
+                                     DockTitleBar::kGlyphSize));
+    for (QToolButton *button : findChildren<QToolButton *>(QStringLiteral("DockFloatButton")))
+        button->setIcon(m_icons.icon(QStringLiteral("dock-detach"), dockInk,
+                                     DockTitleBar::kGlyphSize));
 }
 
 void MainWindow::refreshNavigation()

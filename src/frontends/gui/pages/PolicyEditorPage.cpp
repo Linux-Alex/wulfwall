@@ -313,7 +313,9 @@ void PolicyTableView::mouseDoubleClickEvent(QMouseEvent *event)
     }
     auto *policyModel = qobject_cast<PolicyTableModel *>(model());
     if (policyModel != nullptr && policyModel->isSectionRow(index.row())) {
-        policyModel->toggleSectionCollapsed(index.row());
+        // The page performs the toggle: collapsing removes rows, so the column
+        // spans and the row heights have to be rebuilt at the same time.
+        emit sectionToggleRequested(index.row());
         return;
     }
     // Double click on any part of a rule opens its properties. Picking replacement
@@ -384,8 +386,18 @@ void PolicyEditorPage::buildUi()
             [this] { updateActions(); });
     connect(m_view, &QTableView::clicked, this, [this](const QModelIndex &index) {
         if (m_model->isSectionRow(index.row()))
-            m_model->toggleSectionCollapsed(index.row());
+            toggleSection(index.row());
     });
+    connect(m_view, &PolicyTableView::sectionToggleRequested, this,
+            [this](int row) { toggleSection(row); });
+    // Any structural change (collapse, filter, undo, drag reorder) invalidates both
+    // the header spans and the multi-line row heights. A span that is missing turns
+    // a section header into a 52 px cell whose name is elided away.
+    const auto relayout = [this] { relayoutRows(); };
+    connect(m_model, &QAbstractItemModel::modelReset, this, relayout);
+    connect(m_model, &QAbstractItemModel::layoutChanged, this, relayout);
+    connect(m_model, &QAbstractItemModel::rowsInserted, this, relayout);
+    connect(m_model, &QAbstractItemModel::rowsRemoved, this, relayout);
     connect(m_view->horizontalHeader(), &QHeaderView::sectionResized, this,
             [this] {
                 updateSectionSpans();
@@ -478,26 +490,37 @@ void PolicyEditorPage::buildToolBar(QToolBar *toolBar)
         (void)m_model->setRulesEnabled(selectedRows(), false);
     });
 
+    // Both combos are action menus, not state displays. They keep a permanent label
+    // row at index 0 and return to it after applying, so the control never becomes an
+    // empty button (setting the index to -1 blanked it).
     auto *actionCombo = new QComboBox;
-    actionCombo->addItem(QStringLiteral("Set action: Allow"), static_cast<int>(domain::RuleAction::Allow));
-    actionCombo->addItem(QStringLiteral("Set action: Deny"), static_cast<int>(domain::RuleAction::Deny));
-    actionCombo->addItem(QStringLiteral("Set action: Reject"), static_cast<int>(domain::RuleAction::Reject));
+    actionCombo->setObjectName(QStringLiteral("ActionCombo"));
+    actionCombo->addItem(QStringLiteral("Set action: …"), -1);
+    actionCombo->addItem(QStringLiteral("Allow"), static_cast<int>(domain::RuleAction::Allow));
+    actionCombo->addItem(QStringLiteral("Deny"), static_cast<int>(domain::RuleAction::Deny));
+    actionCombo->addItem(QStringLiteral("Reject"), static_cast<int>(domain::RuleAction::Reject));
     actionCombo->setToolTip(QStringLiteral("Apply an action to every selected rule"));
     connect(actionCombo, &QComboBox::activated, this, [this, actionCombo](int index) {
-        const auto action = static_cast<domain::RuleAction>(actionCombo->itemData(index).toInt());
-        (void)m_model->setRulesAction(selectedRows(), action);
-        actionCombo->setCurrentIndex(-1);
+        const int value = actionCombo->itemData(index).toInt();
+        actionCombo->setCurrentIndex(0);
+        if (value < 0)
+            return;
+        (void)m_model->setRulesAction(selectedRows(), static_cast<domain::RuleAction>(value));
     });
     m_toolBar->addWidget(actionCombo);
 
     auto *logCombo = new QComboBox;
+    logCombo->setObjectName(QStringLiteral("LogCombo"));
+    logCombo->addItem(QStringLiteral("Set logging: …"), -1);
     for (const int value : domain::logModeTable.values())
         logCombo->addItem(domain::logModeTable.labelOf(value), value);
     logCombo->setToolTip(QStringLiteral("Apply logging to every selected rule"));
     connect(logCombo, &QComboBox::activated, this, [this, logCombo](int index) {
-        (void)m_model->setRulesLogging(
-            selectedRows(), static_cast<domain::LogMode>(logCombo->itemData(index).toInt()));
-        logCombo->setCurrentIndex(-1);
+        const int value = logCombo->itemData(index).toInt();
+        logCombo->setCurrentIndex(0);
+        if (value < 0)
+            return;
+        (void)m_model->setRulesLogging(selectedRows(), static_cast<domain::LogMode>(value));
     });
     m_toolBar->addWidget(logCombo);
 
@@ -548,17 +571,37 @@ void PolicyEditorPage::buildToolBar(QToolBar *toolBar)
     });
 }
 
+void PolicyEditorPage::toggleSection(int row)
+{
+    if (m_model == nullptr || !m_model->isSectionRow(row))
+        return;
+    m_model->toggleSectionCollapsed(row);
+    // The model reset clears the spans, so they have to be rebuilt here; without
+    // this the header of the *next* section lost its band and its name.
+    relayoutRows();
+    updateActions();
+    const domain::PolicySection *section = m_model->sectionAt(row);
+    emit statusMessage(QStringLiteral("%1 %2")
+                           .arg(section != nullptr ? section->name : QStringLiteral("Section"),
+                                m_model->isSectionCollapsed(row) ? QStringLiteral("collapsed")
+                                                                 : QStringLiteral("expanded")));
+}
+
+void PolicyEditorPage::relayoutRows()
+{
+    updateSectionSpans();
+    m_view->refreshRowHeights();
+}
+
 void PolicyEditorPage::updateSectionSpans()
 {
-    // Section headers span every column.
-    int row = 0;
-    while (row < m_model->rowCount()) {
-        if (m_model->isSectionRow(row)) {
+    // Section headers span every column. Old spans are dropped first: after a model
+    // reset they are gone anyway, and a span left on a row that is no longer a
+    // header would hide a rule.
+    m_view->clearSpans();
+    for (int row = 0; row < m_model->rowCount(); ++row) {
+        if (m_model->isSectionRow(row))
             m_view->setSpan(row, 0, 1, PolicyTableModel::ColumnCount);
-            ++row;
-            continue;
-        }
-        ++row;
     }
 }
 
