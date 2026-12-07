@@ -18,6 +18,7 @@
 #include <QHeaderView>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QAction>
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QToolBar>
@@ -160,15 +161,32 @@ RevisionsPage::RevisionsPage(application::Workspace &workspace, ThemeManager &th
         toolBar->addAction(m_icons.icon(QStringLiteral("action-compare"), tokens.text, 16),
                            QStringLiteral("Compare"));
     compare->setToolTip(QStringLiteral("Select two revisions to see what would change"));
+    m_compareAction = compare;
+    toolBar->addSeparator();
+    // The approval gate: an approved revision is what a production deployment needs.
+    QAction *approve =
+        toolBar->addAction(m_icons.icon(QStringLiteral("action-shield-check"), tokens.text, 16),
+                           QStringLiteral("Approve"));
+    approve->setToolTip(QStringLiteral("Approve the selected validated revision for deployment"));
+    m_approveAction = approve;
+    QAction *reject =
+        toolBar->addAction(m_icons.icon(QStringLiteral("action-remove"), tokens.text, 16),
+                           QStringLiteral("Reject"));
+    reject->setToolTip(QStringLiteral("Reject the selected revision with a reason"));
+    m_rejectAction = reject;
+    toolBar->addSeparator();
     QAction *restore =
         toolBar->addAction(m_icons.icon(QStringLiteral("action-rollback"), tokens.text, 16),
                            QStringLiteral("Restore to draft"));
     restore->setToolTip(QStringLiteral("Replace the editable draft with the selected revision"));
+    m_restoreAction = restore;
     toolBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     layout->addWidget(toolBar);
     connect(capture, &QAction::triggered, this, [this] { captureRevision(); });
     connect(compare, &QAction::triggered, this, [this] { compareSelected(); });
     connect(restore, &QAction::triggered, this, [this] { restoreSelected(); });
+    connect(approve, &QAction::triggered, this, [this] { approveSelected(); });
+    connect(reject, &QAction::triggered, this, [this] { rejectSelected(); });
 
     m_summary = new QLabel;
     m_summary->setProperty("role", "dim");
@@ -195,6 +213,7 @@ RevisionsPage::RevisionsPage(application::Workspace &workspace, ThemeManager &th
     layout->addWidget(splitter, 1);
 
     connect(m_table, &QTableWidget::itemSelectionChanged, this, [this] {
+        updateActionState();
         const int row = m_table->currentRow();
         if (row < 0)
             return;
@@ -235,6 +254,80 @@ void RevisionsPage::captureRevision()
                            .arg(revision->number)
                            .arg(domain::revisionStateTable.labelOf(
                                static_cast<int>(revision->state))));
+}
+
+void RevisionsPage::updateActionState()
+{
+    const QModelIndexList rows = m_table->selectionModel() != nullptr
+        ? m_table->selectionModel()->selectedRows()
+        : QModelIndexList{};
+    if (m_compareAction != nullptr)
+        m_compareAction->setEnabled(rows.size() == 2);
+    if (m_restoreAction != nullptr)
+        m_restoreAction->setEnabled(rows.size() == 1);
+    if (m_approveAction == nullptr || m_rejectAction == nullptr)
+        return;
+
+    bool canApprove = rows.size() == 1;
+    bool canReject = rows.size() == 1;
+    if (rows.size() == 1) {
+        const int column = 1;
+        const QString state = m_table->item(rows.first().row(), column) != nullptr
+            ? m_table->item(rows.first().row(), column)->text()
+            : QString();
+        const QString validated = domain::revisionStateTable.labelOf(
+            static_cast<int>(domain::RevisionState::Validated));
+        const QString deployed = domain::revisionStateTable.labelOf(
+            static_cast<int>(domain::RevisionState::Deployed));
+        canApprove = state == validated;
+        canReject = state != deployed;
+    }
+    m_approveAction->setEnabled(canApprove);
+    m_rejectAction->setEnabled(canReject);
+}
+
+void RevisionsPage::approveSelected()
+{
+    const QModelIndexList rows = m_table->selectionModel()->selectedRows();
+    if (rows.isEmpty())
+        return;
+    const int row = rows.first().row();
+    const auto revisionId =
+        core::uuidFromString(m_table->item(row, 0)->data(Qt::UserRole).toString());
+    if (!revisionId)
+        return;
+    if (const auto status = m_workspace.approveRevision(*revisionId); !status) {
+        QMessageBox::warning(this, QStringLiteral("Approve failed"), status.error().toString());
+        return;
+    }
+    refresh();
+    emit statusMessage(QStringLiteral("Revision %1 approved by %2")
+                           .arg(m_table->item(row, 0)->text(), m_workspace.actor()));
+}
+
+void RevisionsPage::rejectSelected()
+{
+    const QModelIndexList rows = m_table->selectionModel()->selectedRows();
+    if (rows.isEmpty())
+        return;
+    const int row = rows.first().row();
+    const auto revisionId =
+        core::uuidFromString(m_table->item(row, 0)->data(Qt::UserRole).toString());
+    if (!revisionId)
+        return;
+    bool ok = false;
+    const QString reason = QInputDialog::getText(
+        this, QStringLiteral("Reject revision"), QStringLiteral("Reason (recorded in the audit "
+                                                                "trail):"),
+        QLineEdit::Normal, QString(), &ok);
+    if (!ok || reason.trimmed().isEmpty())
+        return;
+    if (const auto status = m_workspace.rejectRevision(*revisionId, reason); !status) {
+        QMessageBox::warning(this, QStringLiteral("Reject failed"), status.error().toString());
+        return;
+    }
+    refresh();
+    emit statusMessage(QStringLiteral("Revision %1 rejected").arg(m_table->item(row, 0)->text()));
 }
 
 void RevisionsPage::compareSelected()
@@ -320,6 +413,7 @@ void RevisionsPage::refresh()
                              QStringLiteral("yyyy-MM-dd HH:mm"))));
         m_table->setItem(row, 4, new QTableWidgetItem(revision.createdBy));
     }
+    updateActionState();
 }
 
 // ------------------------------------------------------------ deployments ---

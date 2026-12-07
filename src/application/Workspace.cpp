@@ -464,6 +464,88 @@ core::Result<compiler::CompiledRuleset> Workspace::compileRevision(const core::U
     return compiler::NftablesCompiler::compile(*policy, m_objectIndex, context);
 }
 
+
+bool Workspace::approvalRequired(const domain::Node &node)
+{
+    return node.environment == domain::NodeEnvironment::Production;
+}
+
+core::Status Workspace::approveRevision(const core::Uuid &revisionId, const QString &note)
+{
+    if (m_options.readOnly)
+        return core::fail(core::ErrorCode::PermissionDenied, QStringLiteral("read-only workspace"));
+    auto revision = m_policyRepository.loadRevision(revisionId);
+    if (!revision)
+        return std::unexpected(revision.error());
+
+    switch (revision->state) {
+    case domain::RevisionState::Validated:
+    case domain::RevisionState::Approved:
+        break;
+    case domain::RevisionState::Draft:
+        return core::fail(core::ErrorCode::ValidationFailure,
+                          QStringLiteral("revision %1 was captured with blocking findings and "
+                                         "cannot be approved; fix the policy and capture again")
+                              .arg(revision->number),
+                          m_policy.name);
+    case domain::RevisionState::Deployed:
+        return core::fail(core::ErrorCode::Conflict,
+                          QStringLiteral("revision %1 is already deployed").arg(revision->number),
+                          m_policy.name);
+    case domain::RevisionState::Rejected:
+        return core::fail(core::ErrorCode::Conflict,
+                          QStringLiteral("revision %1 was rejected; capture a new revision instead")
+                              .arg(revision->number),
+                          m_policy.name);
+    case domain::RevisionState::Superseded:
+        return core::fail(core::ErrorCode::Conflict,
+                          QStringLiteral("revision %1 is superseded").arg(revision->number),
+                          m_policy.name);
+    }
+
+    if (const auto status = m_policyRepository.setRevisionState(
+            revisionId, domain::RevisionState::Approved);
+        !status) {
+        return status;
+    }
+    recordAudit(QStringLiteral("policy"), QStringLiteral("revision.approve"), m_policy.name,
+                QString::fromLatin1(domain::audit::OutcomeOk),
+                QStringLiteral("revision %1 approved by %2%3")
+                    .arg(revision->number)
+                    .arg(m_actor)
+                    .arg(note.isEmpty() ? QString() : QStringLiteral(": ") + note));
+    emit changed(WorkspaceChange::Revisions);
+    return core::okStatus();
+}
+
+core::Status Workspace::rejectRevision(const core::Uuid &revisionId, const QString &reason)
+{
+    if (m_options.readOnly)
+        return core::fail(core::ErrorCode::PermissionDenied, QStringLiteral("read-only workspace"));
+    auto revision = m_policyRepository.loadRevision(revisionId);
+    if (!revision)
+        return std::unexpected(revision.error());
+    if (revision->state == domain::RevisionState::Deployed) {
+        return core::fail(core::ErrorCode::Conflict,
+                          QStringLiteral("revision %1 is deployed and cannot be rejected")
+                              .arg(revision->number),
+                          m_policy.name);
+    }
+    if (const auto status = m_policyRepository.setRevisionState(revisionId,
+                                                               domain::RevisionState::Rejected);
+        !status) {
+        return status;
+    }
+    recordAudit(QStringLiteral("policy"), QStringLiteral("revision.reject"), m_policy.name,
+                QString::fromLatin1(domain::audit::OutcomeDenied),
+                QStringLiteral("revision %1 rejected by %2%3")
+                    .arg(revision->number)
+                    .arg(m_actor)
+                    .arg(reason.isEmpty() ? QString() : QStringLiteral(": ") + reason));
+    emit changed(WorkspaceChange::Revisions);
+    return core::okStatus();
+}
+
 core::Status Workspace::markRevisionDeployed(const core::Uuid &revisionId, const core::Uuid &nodeId)
 {
     auto revision = m_policyRepository.loadRevision(revisionId);

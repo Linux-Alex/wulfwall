@@ -763,6 +763,18 @@ int CliRunner::handleDeploy(const QStringList &args)
     request.rollbackTimeoutSeconds = rollbackSeconds;
     request.skipConfirmation = m_settings.yes;
 
+    // Resolve the target and its approval policy before anything is captured, so a
+    // production deployment never creates a revision it cannot use.
+    const domain::Node *node = workspace.findNode(nodeId);
+    request.requireApproval = node != nullptr && application::Workspace::approvalRequired(*node);
+    if (node != nullptr && node->isProduction() && !m_settings.dryRun && !m_settings.yes) {
+        err() << "target \"" << node->displayName
+              << "\" is classified as production. Re-run with --yes to confirm, or use --dry-run "
+                 "to preview.\n";
+        err().flush();
+        return static_cast<int>(ExitCode::Refused);
+    }
+
     // --revision <number|uuid> deploys an immutable snapshot; without it the
     // current draft is captured first, so every deployment has a revision.
     const QString revisionArgument = optionValue(QStringLiteral("revision"));
@@ -792,15 +804,21 @@ int CliRunner::handleDeploy(const QStringList &args)
             return failure(captured.error());
         request.revisionId = captured->id;
         printLine(QStringLiteral("captured revision %1").arg(captured->number));
-    }
-
-    const domain::Node *node = workspace.findNode(nodeId);
-    if (node != nullptr && node->isProduction() && !m_settings.dryRun && !m_settings.yes) {
-        err() << "target \"" << node->displayName
-              << "\" is classified as production. Re-run with --yes to confirm, or use --dry-run "
-                 "to preview.\n";
-        err().flush();
-        return static_cast<int>(ExitCode::Refused);
+        // A production deployment needs an approved revision. Rather than approving
+        // silently (which would defeat the gate), the command stops here and says
+        // exactly what to do next.
+        if (request.requireApproval) {
+            printLine(QStringLiteral("revision %1 is %2; production targets require an approved "
+                                     "revision")
+                          .arg(captured->number)
+                          .arg(domain::revisionStateTable.labelOf(
+                              static_cast<int>(captured->state))));
+            err() << "approve it with: wulfwall revisions approve " << captured->number
+                  << "  then deploy with: wulfwall deploy --node " << nodeName
+                  << " --revision " << captured->number << "\n";
+            err().flush();
+            return static_cast<int>(ExitCode::Refused);
+        }
     }
 
     const auto report = engine.run(request, [this](deployment::DeploymentStage stage,
@@ -907,6 +925,93 @@ int CliRunner::handleRevisions(const QStringList &args)
         }
         if (revisions->isEmpty())
             printLine(QStringLiteral("no revisions yet; run: wulfwall revisions capture"));
+        return static_cast<int>(ExitCode::Success);
+    }
+
+    if (action == QStringLiteral("approve") || action == QStringLiteral("reject")) {
+        const QString argument = args.value(1);
+        const auto findApprovalTarget = [&workspace](const QString &value)
+            -> std::optional<domain::RevisionSummary> {
+            const auto revisions = workspace.policies().listRevisions(workspace.policyId());
+            if (!revisions)
+                return std::nullopt;
+            for (const domain::RevisionSummary &summary : *revisions) {
+                if ((value.toInt() > 0 && summary.number == value.toInt())
+                    || core::uuidToString(summary.id) == value) {
+                    return summary;
+                }
+            }
+            return std::nullopt;
+        };
+        const auto target = findApprovalTarget(argument);
+        if (!target) {
+            return failure(core::Error(core::ErrorCode::NotFound,
+                                       QStringLiteral("unknown revision \"%1\"").arg(argument)));
+        }
+        const QString note = optionValue(QStringLiteral("note"));
+        if (action == QStringLiteral("approve")) {
+            if (m_settings.dryRun) {
+                printLine(QStringLiteral("would approve revision %1").arg(target->number));
+                return static_cast<int>(ExitCode::Success);
+            }
+            if (const auto status = workspace.approveRevision(target->id, note); !status)
+                return failure(status.error());
+            printLine(QStringLiteral("revision %1 approved").arg(target->number));
+            return static_cast<int>(ExitCode::Success);
+        }
+        if (m_settings.dryRun) {
+            printLine(QStringLiteral("would reject revision %1").arg(target->number));
+            return static_cast<int>(ExitCode::Success);
+        }
+        if (note.isEmpty()) {
+            return failure(core::Error(core::ErrorCode::InvalidArgument,
+                                       QStringLiteral("revisions reject requires --note <reason>")));
+        }
+        if (const auto status = workspace.rejectRevision(target->id, note); !status)
+            return failure(status.error());
+        printLine(QStringLiteral("revision %1 rejected").arg(target->number));
+        return static_cast<int>(ExitCode::Success);
+    }
+
+    if (action == QStringLiteral("approve") || action == QStringLiteral("reject")) {
+        const QString argument = args.value(1);
+        const auto revisions = workspace.policies().listRevisions(workspace.policyId());
+        if (!revisions)
+            return failure(revisions.error());
+        std::optional<domain::RevisionSummary> target;
+        for (const domain::RevisionSummary &summary : *revisions) {
+            if ((argument.toInt() > 0 && summary.number == argument.toInt())
+                || core::uuidToString(summary.id) == argument) {
+                target = summary;
+                break;
+            }
+        }
+        if (!target) {
+            return failure(core::Error(core::ErrorCode::NotFound,
+                                       QStringLiteral("unknown revision \"%1\"").arg(argument)));
+        }
+        const QString note = optionValue(QStringLiteral("note"));
+        if (action == QStringLiteral("approve")) {
+            if (m_settings.dryRun) {
+                printLine(QStringLiteral("would approve revision %1").arg(target->number));
+                return static_cast<int>(ExitCode::Success);
+            }
+            if (const auto status = workspace.approveRevision(target->id, note); !status)
+                return failure(status.error());
+            printLine(QStringLiteral("revision %1 approved").arg(target->number));
+            return static_cast<int>(ExitCode::Success);
+        }
+        if (note.isEmpty()) {
+            return failure(core::Error(core::ErrorCode::InvalidArgument,
+                                       QStringLiteral("revisions reject requires --note <reason>")));
+        }
+        if (m_settings.dryRun) {
+            printLine(QStringLiteral("would reject revision %1").arg(target->number));
+            return static_cast<int>(ExitCode::Success);
+        }
+        if (const auto status = workspace.rejectRevision(target->id, note); !status)
+            return failure(status.error());
+        printLine(QStringLiteral("revision %1 rejected").arg(target->number));
         return static_cast<int>(ExitCode::Success);
     }
 

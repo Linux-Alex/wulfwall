@@ -51,6 +51,9 @@ struct DeploymentRequest {
     /// Revision to deploy. When set, that immutable snapshot is compiled and
     /// validated instead of the editable draft, so what was reviewed is what runs.
     core::Uuid revisionId;
+    /// Require the revision to be approved before it may be applied. Set for
+    /// production targets; a validated-but-unapproved revision is refused.
+    bool requireApproval{false};
     QString confirmationPhrase;
     bool skipConfirmation{false};
 };

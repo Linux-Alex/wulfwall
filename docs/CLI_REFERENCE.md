@@ -102,6 +102,10 @@ Policy: Edge access policy
 Runs the staged deployment workflow against the simulated backend and prints every
 stage, the diff and the outcome.
 
+- **Production targets require an approved revision.** Without `--revision` the CLI
+  captures the draft, prints the new revision number and exits `6`, telling you to
+  approve it; approve with `revisions approve <n>` and re-run with `--revision <n>`.
+  Development and testing nodes deploy the freshly captured revision directly.
 - `--revision <number|uuid>` deploys that immutable snapshot; without it the current
   draft is captured first, so every deployment names a revision. On success the
   revision becomes `deployed` and the node records the revision number.

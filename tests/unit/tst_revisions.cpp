@@ -22,6 +22,11 @@ private slots:
     void restoreReplacesDraft();
     void deployedRevisionIsMarkedAndRecordedOnNode();
     void deploymentRejectsUnknownRevision();
+    void approvalRequiresValidatedRevision();
+    void rejectedRevisionCannotBeApproved();
+    void productionRequiresApprovedRevision();
+    void approvedRevisionDeploysToProduction();
+    void approvalIsAudited();
 
 private:
     [[nodiscard]] static core::Uuid localNode(application::Workspace &workspace);
@@ -192,6 +197,156 @@ void TestRevisions::deploymentRejectsUnknownRevision()
     const auto report = engine.run(request);
     QVERIFY(!report.succeeded());
     QCOMPARE(report.error.code(), core::ErrorCode::NotFound);
+}
+
+void TestRevisions::approvalRequiresValidatedRevision()
+{
+    test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+    const auto revision = workspace->captureRevision(QStringLiteral("candidate"));
+    QVERIFY(revision.has_value());
+    QCOMPARE(revision->state, domain::RevisionState::Validated);
+
+    QVERIFY(workspace->approveRevision(revision->id).has_value());
+    const auto approved = workspace->policies().loadRevision(revision->id);
+    QVERIFY(approved.has_value());
+    QCOMPARE(approved->state, domain::RevisionState::Approved);
+
+    // Approving a revision that was captured with blocking findings is refused.
+    domain::Rule denyAll;
+    denyAll.id = core::newUuid();
+    denyAll.name = QStringLiteral("Blanket deny first");
+    denyAll.action = domain::RuleAction::Deny;
+    denyAll.sources = {domain::anyObjectId()};
+    denyAll.destinations = {domain::anyObjectId()};
+    denyAll.services = {domain::anyObjectId()};
+    {
+        db::Transaction transaction(workspace->database());
+        QVERIFY(transaction.startedSuccessfully());
+        QVERIFY(workspace->policies()
+                    .insertRule(workspace->policy().sections.first().id, denyAll, 1)
+                    .has_value());
+        QVERIFY(transaction.commit().has_value());
+    }
+    QVERIFY(workspace->reloadPolicy().has_value());
+    const auto broken = workspace->captureRevision(QStringLiteral("has findings"));
+    QVERIFY(broken.has_value());
+    QCOMPARE(broken->state, domain::RevisionState::Draft);
+    const auto refused = workspace->approveRevision(broken->id);
+    QVERIFY2(!refused.has_value(), "a revision with blocking findings must not be approvable");
+    QCOMPARE(refused.error().code(), core::ErrorCode::ValidationFailure);
+}
+
+void TestRevisions::rejectedRevisionCannotBeApproved()
+{
+    test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+    const auto revision = workspace->captureRevision(QStringLiteral("candidate"));
+    QVERIFY(revision.has_value());
+    QVERIFY(workspace->rejectRevision(revision->id, QStringLiteral("wrong direction")).has_value());
+    const auto rejected = workspace->policies().loadRevision(revision->id);
+    QVERIFY(rejected.has_value());
+    QCOMPARE(rejected->state, domain::RevisionState::Rejected);
+
+    const auto refused = workspace->approveRevision(revision->id);
+    QVERIFY(!refused.has_value());
+    QCOMPARE(refused.error().code(), core::ErrorCode::Conflict);
+}
+
+void TestRevisions::productionRequiresApprovedRevision()
+{
+    test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+    core::Uuid productionNode;
+    for (const domain::Node &node : workspace->nodeList()) {
+        if (node.environment == domain::NodeEnvironment::Production)
+            productionNode = node.id;
+    }
+    QVERIFY(!productionNode.isNull());
+
+    const auto revision = workspace->captureRevision(QStringLiteral("candidate"));
+    QVERIFY(revision.has_value());
+    QCOMPARE(revision->state, domain::RevisionState::Validated);
+
+    deployment::MockNftablesBackend backend(core::Paths::artifactsDir()
+                                           + QStringLiteral("/deployments/")
+                                           + core::uuidToString(productionNode));
+    deployment::DeploymentEngine engine(*workspace, backend);
+    deployment::DeploymentRequest request;
+    request.nodeId = productionNode;
+    request.policyId = workspace->policyId();
+    request.revisionId = revision->id;
+    request.requireApproval = true;
+    request.confirmationPhrase = QStringLiteral("edge-gw-01");
+    request.skipConfirmation = true;
+
+    const auto report = engine.run(request);
+    QVERIFY2(!report.succeeded(), "an unapproved revision must not deploy to production");
+    QCOMPARE(report.error.code(), core::ErrorCode::PermissionDenied);
+    QVERIFY2(report.error.toString().contains(QStringLiteral("approve")),
+             "the refusal must tell the operator what to do next");
+}
+
+void TestRevisions::approvedRevisionDeploysToProduction()
+{
+    test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+    core::Uuid productionNode;
+    for (const domain::Node &node : workspace->nodeList()) {
+        if (node.environment == domain::NodeEnvironment::Production)
+            productionNode = node.id;
+    }
+    QVERIFY(!productionNode.isNull());
+
+    const auto revision = workspace->captureRevision(QStringLiteral("candidate"));
+    QVERIFY(revision.has_value());
+    QVERIFY(workspace->approveRevision(revision->id, QStringLiteral("reviewed")).has_value());
+
+    deployment::MockNftablesBackend backend(core::Paths::artifactsDir()
+                                           + QStringLiteral("/deployments/")
+                                           + core::uuidToString(productionNode));
+    deployment::DeploymentEngine engine(*workspace, backend);
+    deployment::DeploymentRequest request;
+    request.nodeId = productionNode;
+    request.policyId = workspace->policyId();
+    request.revisionId = revision->id;
+    request.requireApproval = true;
+    request.skipConfirmation = true;
+
+    const auto report = engine.run(request);
+    QVERIFY2(report.succeeded(), qPrintable(report.error.toString()));
+    const auto deployed = workspace->policies().loadRevision(revision->id);
+    QVERIFY(deployed.has_value());
+    QCOMPARE(deployed->state, domain::RevisionState::Deployed);
+}
+
+void TestRevisions::approvalIsAudited()
+{
+    test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+    const auto revision = workspace->captureRevision(QStringLiteral("candidate"));
+    QVERIFY(revision.has_value());
+    QVERIFY(workspace->approveRevision(revision->id, QStringLiteral("peer reviewed")).has_value());
+    QVERIFY(workspace->rejectRevision(revision->id, QStringLiteral("later revoked")).has_value());
+
+    db::AuditQuery filter;
+    filter.limit = 50;
+    const auto events = workspace->audit().query(filter);
+    QVERIFY(events.has_value());
+    bool approved = false;
+    bool rejected = false;
+    for (const domain::AuditEvent &event : *events) {
+        if (event.action == QStringLiteral("revision.approve")) {
+            approved = true;
+            QVERIFY(event.detail.contains(QStringLiteral("by test")));
+        }
+        if (event.action == QStringLiteral("revision.reject")) {
+            rejected = true;
+            QCOMPARE(event.outcome, QStringLiteral("denied"));
+        }
+    }
+    QVERIFY2(approved, "approval must be recorded in the audit trail");
+    QVERIFY2(rejected, "rejection must be recorded in the audit trail");
 }
 
 QTEST_MAIN(TestRevisions)

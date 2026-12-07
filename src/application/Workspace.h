@@ -131,6 +131,20 @@ public:
     /// engine, which deploys revisions rather than the live draft).
     [[nodiscard]] core::Result<compiler::CompiledRuleset> compileRevision(const core::Uuid &revisionId);
 
+    /// Approve a validated revision. Approval is a separate, audited act performed
+    /// by a named actor; only an approved revision may be deployed to a production
+    /// node. A revision captured with blocking findings cannot be approved.
+    [[nodiscard]] core::Status approveRevision(const core::Uuid &revisionId,
+                                               const QString &note = {});
+
+    /// Reject a revision, recording why. A rejected revision can never be deployed.
+    [[nodiscard]] core::Status rejectRevision(const core::Uuid &revisionId,
+                                              const QString &reason);
+
+    /// Approval requirement for a deployment: production always requires an
+    /// approved revision; development and testing do not.
+    [[nodiscard]] static bool approvalRequired(const domain::Node &node);
+
     /// Mark a revision deployed and point the node at it.
     [[nodiscard]] core::Status markRevisionDeployed(const core::Uuid &revisionId,
                                                     const core::Uuid &nodeId);

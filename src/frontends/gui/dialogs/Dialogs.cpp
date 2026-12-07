@@ -680,6 +680,29 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
     layout->addWidget(buttons);
 
     const bool production = node != nullptr && node->isProduction();
+    // Approval gate: a production target only accepts an approved revision, so the
+    // dialog states that up front instead of failing inside the engine.
+    if (production) {
+        const auto latest = m_workspace.policies().latestRevision(m_workspace.policyId());
+        if (latest) {
+            QString hint = QStringLiteral("Latest revision %1 is %2. ")
+                               .arg(latest->number)
+                               .arg(domain::revisionStateTable.labelOf(
+                                   static_cast<int>(latest->state)));
+            if (latest->state != domain::RevisionState::Approved
+                && latest->state != domain::RevisionState::Deployed) {
+                hint += QStringLiteral(
+                    "Approve it on the Revisions page (or 'wulfwall revisions approve %1') "
+                    "before deploying.")
+                            .arg(latest->number);
+            }
+            summary->setText(summary->text() + QStringLiteral("\n") + hint);
+        } else {
+            summary->setText(summary->text()
+                             + QStringLiteral("\nNo revision exists yet: capture one on the "
+                                              "Revisions page, approve it, then deploy."));
+        }
+    }
     confirmGroup->setVisible(production);
     confirmLabel->setText(
         production ? QStringLiteral("This node is production. Type its name to enable Deploy:")
@@ -738,6 +761,9 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
         request.policyId = m_workspace.policyId();
         request.dryRun = dryRun;
         request.confirmationPhrase = confirmPhrase;
+        const domain::Node *targetNode = m_workspace.findNode(m_nodeId);
+        request.requireApproval =
+            targetNode != nullptr && application::Workspace::approvalRequired(*targetNode);
         if (!dryRun && captureBox->isChecked()) {
             const auto captured =
                 m_workspace.captureRevision(QStringLiteral("captured for deployment"));

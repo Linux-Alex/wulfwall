@@ -8,6 +8,12 @@ All notable changes to Wulfwall are recorded here. The format follows
 
 ### Added
 
+- Approval gate in the revision lifecycle: `revisions approve` / `revisions reject`
+  (CLI and Revisions page) with an audited actor and reason. A production target only
+  accepts an approved revision; the check runs before compilation or transfer. A
+  revision captured with blocking findings is stored as `draft` and cannot be
+  approved. Development and testing targets still deploy a freshly captured revision.
+
 - **Shared core (C++23, Qt 6)** with no dependency on Qt Widgets:
   structured errors through `std::expected` and a stable `ErrorCode` set; IP value
   types (`IpAddress`, `Cidr`, `IpRange`, `AddressExpression`) with IPv6 compression,

@@ -218,6 +218,39 @@ DeploymentReport DeploymentEngine::run(const DeploymentRequest &request, const S
     }
     reportStage(callback, DeploymentStage::VerifyBackend, true, report.stages);
 
+    // ---------------------------------------------------------- approval ---
+    // The approval gate is checked before anything is compiled or transferred, so a
+    // refused deployment never leaves a candidate on the target.
+    if (request.requireApproval) {
+        if (request.revisionId.isNull()) {
+            return fail(report, DeploymentStage::Validate,
+                        core::Error(core::ErrorCode::PermissionDenied,
+                                    QStringLiteral("this target requires an approved revision; "
+                                                   "capture and approve a revision first"),
+                                    kCtx),
+                        callback);
+        }
+        const auto revision = m_workspace.policies().loadRevision(request.revisionId);
+        if (!revision)
+            return fail(report, DeploymentStage::Validate, revision.error(), callback);
+        if (revision->state != domain::RevisionState::Approved
+            && revision->state != domain::RevisionState::Deployed) {
+            auto error = core::Error(
+                core::ErrorCode::PermissionDenied,
+                QStringLiteral("revision %1 is %2, not approved; a production target requires an "
+                               "approved revision")
+                    .arg(revision->number)
+                    .arg(domain::revisionStateTable.labelOf(static_cast<int>(revision->state))),
+                kCtx);
+            error.withDetail(QStringLiteral("Approve it with 'wulfwall revisions approve %1' or "
+                                            "the Approve button on the Revisions page")
+                                 .arg(revision->number));
+            return fail(report, DeploymentStage::Validate, error, callback);
+        }
+        report.revisionId = revision->id;
+        report.revisionNumber = revision->number;
+    }
+
     // ----------------------------------------------------------- compile ---
     if (m_workspace.policyId() != request.policyId) {
         const auto selectStatus = m_workspace.selectPolicy(request.policyId);

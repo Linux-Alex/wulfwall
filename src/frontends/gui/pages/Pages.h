@@ -166,6 +166,9 @@ private:
     void captureRevision();
     void compareSelected();
     void restoreSelected();
+    void approveSelected();
+    void rejectSelected();
+    void updateActionState();
 
     application::Workspace &m_workspace;
     ThemeManager &m_theme;
@@ -173,6 +176,10 @@ private:
     QTableWidget *m_table{nullptr};
     QPlainTextEdit *m_detail{nullptr};
     QLabel *m_summary{nullptr};
+    QAction *m_approveAction{nullptr};
+    QAction *m_rejectAction{nullptr};
+    QAction *m_restoreAction{nullptr};
+    QAction *m_compareAction{nullptr};
 };
 
 class DeploymentsPage : public QWidget {
