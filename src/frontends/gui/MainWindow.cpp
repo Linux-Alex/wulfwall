@@ -1225,7 +1225,7 @@ void MainWindow::aboutDialog()
     box.setWindowTitle(QStringLiteral("About Wulfwall"));
     // The full-detail emblem, not the simplified icon: this dialog is one of the two
     // places with room for it.
-    box.setIconPixmap(m_icons.emblemPixmap(96, brandPlate(), devicePixelRatioF()));
+    box.setIconPixmap(m_icons.emblemPixmap(144, brandPlate(), devicePixelRatioF()));
     box.setTextFormat(Qt::RichText);
     box.setText(QStringLiteral("<h3>Wulfwall %1</h3>"
                                "<p>Unified Network Security Management.</p>"

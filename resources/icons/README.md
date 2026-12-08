@@ -71,7 +71,7 @@ a dark rim so the same file reads on both the dark and the light theme.
 
 | File | Intended use |
 | --- | --- |
-| `logo-wulfwall-icon.svg` | The mark for small sizes: hand-simplified 48-unit artwork with its own gradients and a pale rim, readable from 16 px up. Sidebar header and window icon. |
+| `logo-wulfwall-icon.svg` | The mark for small sizes: hand-simplified artwork with its own gradients and a pale rim, readable from 16 px up. Its viewBox (`3.8 3.8 40.4 40.4`) is cropped to the artwork so there is no transparent margin: the mark uses the whole tile it is given. Sidebar header and window icon. |
 | `logo-wulfwall-emblem.svg` | The full painted emblem: crenellated shield, wolf and keep inside a rounded badge, traced from the operator's artwork (448 x 437, 42 paths, 8 tones). Dashboard banner and About dialog, where there is room for it. |
 | `logo-wulfwall-emblem-shield.svg` | The same emblem without the badge frame (397 x 448, 32 paths). Kept for a one-line swap if the bare shield reads better at large sizes. |
 

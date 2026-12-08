@@ -35,6 +35,13 @@ All notable changes to Wulfwall are recorded here. The format follows
 
 ### Changed
 
+- The detailed emblem is shown larger where it is used: 192 px centred at the top of the
+  dashboard with the page title underneath, and 144 px in the About dialog (both were
+  96 px).
+- `logo-wulfwall-icon.svg` is cropped to its own ink bounds (`viewBox="3.8 3.8 40.4
+  40.4"` instead of `0 0 48 48`), so the small mark fills the tile it is drawn into
+  instead of sitting inside a 17 % transparent margin: ink coverage went from 53 % to
+  75-82 % of the canvas at the same displayed size.
 - Two brand marks instead of one. The detailed traced emblem is used where there is
   room for it (the dashboard banner and the About dialog, 96 px); everything small —
   sidebar header, window and task-bar icon — uses `logo-wulfwall-icon.svg`, the

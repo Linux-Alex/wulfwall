@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="3.8 3.8 40.4 40.4">
 <defs><linearGradient id="base" x1="0%" y1="0%" x2="0%" y2="100%"><stop stop-color="#365b76"/><stop offset="1" stop-color="#142c40"/></linearGradient><linearGradient id="rim" x1="0%" y1="0%" x2="0%" y2="100%"><stop stop-color="#d4e9f8"/><stop offset="1" stop-color="#77a7ca"/></linearGradient></defs>
 <path fill="#000" opacity=".2" d="M4 10Q15 8 24 5Q33 8 44 10V20Q44 35 24 44Q4 35 4 20Z"/>
 <path fill="url(#rim)" d="M4 9Q15 7 24 4Q33 7 44 9V19Q44 34 24 43Q4 34 4 19Z"/>

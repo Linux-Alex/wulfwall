@@ -30,6 +30,10 @@
 namespace ww::gui {
 namespace {
 
+/// Side of the emblem on the dashboard: twice the 96 px used in a dialog, because the
+/// page has the room and the painted detail only reads at that size.
+constexpr int kDashboardEmblemSize = 192;
+
 QString pageLabel(PageId id)
 {
     switch (id) {
@@ -130,25 +134,25 @@ DashboardPage::DashboardPage(application::Workspace &workspace, ThemeManager &th
     layout->setSpacing(12);
 
     // The dashboard is the one place with room for the full painted emblem, so it is
-    // shown here rather than the small icon mark used in the sidebar and the task bar.
-    auto *hero = new QHBoxLayout;
-    hero->setSpacing(14);
+    // shown here rather than the small icon mark used in the sidebar and the task bar:
+    // centred, at twice the size that fits a dialog, with the title underneath.
+    auto *hero = new QVBoxLayout;
+    hero->setSpacing(6);
     m_emblem = new QLabel;
     m_emblem->setObjectName(QStringLiteral("DashboardEmblem"));
-    m_emblem->setFixedSize(96, 96);
+    m_emblem->setFixedSize(kDashboardEmblemSize, kDashboardEmblemSize);
     m_emblem->setScaledContents(true);
-    hero->addWidget(m_emblem, 0, Qt::AlignTop);
-    auto *titles = new QVBoxLayout;
-    titles->setSpacing(2);
+    m_emblem->setAlignment(Qt::AlignCenter);
+    hero->addWidget(m_emblem, 0, Qt::AlignHCenter);
     auto *header = new QLabel(pageTitle(PageId::Dashboard));
     header->setProperty("role", "pageTitle");
-    titles->addWidget(header);
+    header->setAlignment(Qt::AlignHCenter);
+    hero->addWidget(header, 0, Qt::AlignHCenter);
     auto *subtitle = new QLabel(pageSubtitle(PageId::Dashboard));
     subtitle->setProperty("role", "pageSubtitle");
     subtitle->setWordWrap(true);
-    titles->addWidget(subtitle);
-    titles->addStretch(1);
-    hero->addLayout(titles, 1);
+    subtitle->setAlignment(Qt::AlignHCenter);
+    hero->addWidget(subtitle, 0, Qt::AlignHCenter);
     layout->addLayout(hero);
     refreshIcons();
 
@@ -213,7 +217,8 @@ void DashboardPage::refreshIcons()
     const ThemeTokens &tokens = m_theme.tokens();
     // Dark navy artwork on a dark page needs the pale plate; the light theme does not.
     const QColor plate = tokens.dark ? IconProvider::emblemPlateColour() : QColor();
-    m_emblem->setPixmap(m_icons.emblemPixmap(96, plate, devicePixelRatioF()));
+    m_emblem->setPixmap(
+        m_icons.emblemPixmap(kDashboardEmblemSize, plate, devicePixelRatioF()));
 }
 
 void DashboardPage::refresh()

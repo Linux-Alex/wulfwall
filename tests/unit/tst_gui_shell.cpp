@@ -911,8 +911,16 @@ void TestGuiShell::brandMarkIsRendered()
                             .arg(shownAt.y())));
     QVERIFY2(dashboardInk > dashboardImage.width() * dashboardImage.height() / 3,
              "the dashboard emblem pixmap is empty");
-    QVERIFY2(dashboardEmblem->pixmap().width() >= 64 * dashboardEmblem->devicePixelRatioF(),
+    QVERIFY2(dashboardEmblem->pixmap().width() >= 180 * dashboardEmblem->devicePixelRatioF(),
              "the dashboard emblem is too small to show the detail it exists for");
+    // It is the dashboard hero: centred, with the title underneath rather than beside it.
+    const int emblemCentre = shownAt.x() + dashboardEmblem->width() / 2;
+    const int pageCentre = dashboardEmblem->parentWidget()->mapTo(m_window.get(),
+                                                                 QPoint(0, 0)).x()
+        + dashboardEmblem->parentWidget()->width() / 2;
+    QVERIFY2(qAbs(emblemCentre - pageCentre) <= 4,
+             qPrintable(QStringLiteral("the dashboard emblem is %1 px off centre")
+                            .arg(emblemCentre - pageCentre)));
 }
 
 int main(int argc, char *argv[])
