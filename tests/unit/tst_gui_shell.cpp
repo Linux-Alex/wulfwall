@@ -854,8 +854,65 @@ void TestGuiShell::brandMarkIsRendered()
                             .arg(surface.name())));
 
     QVERIFY2(!m_window->windowIcon().isNull(), "the window icon is empty");
-    QSvgRenderer renderer(QStringLiteral(":/wulfwall/icons/logo-wulfwall-emblem.svg"));
-    QVERIFY2(renderer.isValid(), "the emblem resource is missing or not valid SVG");
+
+    // The sidebar must use the *simplified* icon artwork: the detailed emblem is
+    // unreadable at 34 px, which is why the two marks are separate resources.
+    QSvgRenderer iconArt(QStringLiteral(":/wulfwall/icons/logo-wulfwall-icon.svg"));
+    QVERIFY2(iconArt.isValid(), "the simplified icon resource is missing or invalid");
+    QSvgRenderer emblemArt(QStringLiteral(":/wulfwall/icons/logo-wulfwall-emblem.svg"));
+    QVERIFY2(emblemArt.isValid(), "the emblem resource is missing or invalid");
+    QVERIFY2(iconArt.defaultSize().width() <= 64,
+             "the icon artwork is not the small-size variant");
+
+    // The dashboard and the About dialog take the detailed emblem, on a plate when the
+    // surface is dark.
+    auto *dashboardEmblem = m_window->findChild<QLabel *>(QStringLiteral("DashboardEmblem"));
+    QVERIFY2(dashboardEmblem != nullptr, "the dashboard shows no emblem");
+    QVERIFY(!dashboardEmblem->pixmap().isNull());
+    const QImage dashboardImage =
+        dashboardEmblem->pixmap().toImage().convertToFormat(QImage::Format_ARGB32);
+    int dashboardInk = 0;
+    for (int y = 0; y < dashboardImage.height(); ++y)
+        for (int x = 0; x < dashboardImage.width(); ++x)
+            if (qAlpha(dashboardImage.pixel(x, y)) > 128)
+                ++dashboardInk;
+    // The capture helper addresses the navigation list, headers included, so it must
+    // still reach the dashboard: it used to compare that index with the page count and
+    // silently skip every entry past it, which made the dashboard screenshot show the
+    // previously selected page.
+    int dashboardRow = -1;
+    for (int row = 0; row < m_navigation->count(); ++row) {
+        if (m_navigation->item(row)->text().contains(QStringLiteral("Dashboard"))) {
+            dashboardRow = row;
+            break;
+        }
+    }
+    QVERIFY2(dashboardRow >= 0, "the dashboard is not in the navigation list");
+    m_window->selectPageForCapture(dashboardRow);
+    QTest::qWait(120);
+    QVERIFY2(dashboardEmblem->isVisible(),
+             "selecting the dashboard did not bring its page up (the capture helper skipped it)");
+    const QImage shown = m_window->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+    const QPoint shownAt = dashboardEmblem->mapTo(m_window.get(), QPoint(0, 0));
+    int plate = 0;
+    for (int y = 0; y < dashboardImage.height(); ++y) {
+        for (int x = 0; x < dashboardImage.width(); ++x) {
+            const QColor c = shown.pixelColor(shownAt.x() + x, shownAt.y() + y);
+            if (c.red() > 200 && c.green() > 200 && c.blue() > 210)
+                ++plate;
+        }
+    }
+    QVERIFY2(dashboardInk > dashboardImage.width() * dashboardImage.height() / 3,
+             "the dashboard emblem pixmap is empty");
+    QVERIFY2(plate > 500,
+             qPrintable(QStringLiteral("only %1 plate pixels reached the window at %2,%3")
+                            .arg(plate)
+                            .arg(shownAt.x())
+                            .arg(shownAt.y())));
+    QVERIFY2(dashboardInk > dashboardImage.width() * dashboardImage.height() / 3,
+             "the dashboard emblem pixmap is empty");
+    QVERIFY2(dashboardEmblem->pixmap().width() >= 64 * dashboardEmblem->devicePixelRatioF(),
+             "the dashboard emblem is too small to show the detail it exists for");
 }
 
 int main(int argc, char *argv[])

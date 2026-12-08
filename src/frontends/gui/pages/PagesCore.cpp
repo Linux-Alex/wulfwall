@@ -129,12 +129,28 @@ DashboardPage::DashboardPage(application::Workspace &workspace, ThemeManager &th
     layout->setContentsMargins(16, 14, 16, 14);
     layout->setSpacing(12);
 
+    // The dashboard is the one place with room for the full painted emblem, so it is
+    // shown here rather than the small icon mark used in the sidebar and the task bar.
+    auto *hero = new QHBoxLayout;
+    hero->setSpacing(14);
+    m_emblem = new QLabel;
+    m_emblem->setObjectName(QStringLiteral("DashboardEmblem"));
+    m_emblem->setFixedSize(96, 96);
+    m_emblem->setScaledContents(true);
+    hero->addWidget(m_emblem, 0, Qt::AlignTop);
+    auto *titles = new QVBoxLayout;
+    titles->setSpacing(2);
     auto *header = new QLabel(pageTitle(PageId::Dashboard));
     header->setProperty("role", "pageTitle");
-    layout->addWidget(header);
+    titles->addWidget(header);
     auto *subtitle = new QLabel(pageSubtitle(PageId::Dashboard));
     subtitle->setProperty("role", "pageSubtitle");
-    layout->addWidget(subtitle);
+    subtitle->setWordWrap(true);
+    titles->addWidget(subtitle);
+    titles->addStretch(1);
+    hero->addLayout(titles, 1);
+    layout->addLayout(hero);
+    refreshIcons();
 
     auto *cards = new QGridLayout;
     cards->setSpacing(10);
@@ -190,9 +206,20 @@ DashboardPage::DashboardPage(application::Workspace &workspace, ThemeManager &th
     refresh();
 }
 
+void DashboardPage::refreshIcons()
+{
+    if (m_emblem == nullptr)
+        return;
+    const ThemeTokens &tokens = m_theme.tokens();
+    // Dark navy artwork on a dark page needs the pale plate; the light theme does not.
+    const QColor plate = tokens.dark ? IconProvider::emblemPlateColour() : QColor();
+    m_emblem->setPixmap(m_icons.emblemPixmap(96, plate, devicePixelRatioF()));
+}
+
 void DashboardPage::refresh()
 {
     const ThemeTokens &tokens = m_theme.tokens();
+    refreshIcons();
     if (m_metricValues.size() == 4) {
         m_metricValues[0]->setText(QString::number(m_workspace.nodeList().size()));
         m_metricValues[1]->setText(QString::number(m_workspace.objectList().size()));

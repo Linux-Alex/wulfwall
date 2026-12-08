@@ -99,14 +99,26 @@ QColor IconProvider::emblemPlateColour()
     return QColor(0xdf, 0xe7, 0xf0);
 }
 
-QPixmap IconProvider::brandPixmap(int logicalSize, const QColor &plate,
-                                  qreal devicePixelRatio) const
+QPixmap IconProvider::brandPixmap(int logicalSize, qreal devicePixelRatio) const
+{
+    return emblemPixmapImpl(logicalSize, QColor(), devicePixelRatio, /*iconArtwork=*/true);
+}
+
+QPixmap IconProvider::emblemPixmap(int logicalSize, const QColor &plate,
+                                   qreal devicePixelRatio) const
+{
+    return emblemPixmapImpl(logicalSize, plate, devicePixelRatio, /*iconArtwork=*/false);
+}
+
+QPixmap IconProvider::emblemPixmapImpl(int logicalSize, const QColor &plate,
+                                       qreal devicePixelRatio, bool iconArtwork) const
 {
     const int size = logicalSize > 0 ? logicalSize : 32;
     const qreal dpr = devicePixelRatio > 0.0 ? devicePixelRatio : 1.0;
-    // The emblem is a painted mark, not a tinted glyph: it carries its own palette and
-    // is rendered verbatim, which is why it has no currentColor and no per-theme variant.
-    const QString name = QStringLiteral("logo-wulfwall-emblem");
+    // Both marks are painted artwork, not tinted glyphs: they carry their own palette
+    // and are rendered verbatim, which is why they have no currentColor.
+    const QString name = iconArtwork ? QStringLiteral("logo-wulfwall-icon")
+                                     : QStringLiteral("logo-wulfwall-emblem");
     const QString key = QStringLiteral("brand|%1|%2|%3|%4")
                             .arg(name, QString::number(size), QString::number(dpr, 'f', 2),
                                  plate.isValid() ? plate.name() : QStringLiteral("none"));
@@ -140,11 +152,19 @@ QPixmap IconProvider::brandPixmap(int logicalSize, const QColor &plate,
     return result;
 }
 
-QIcon IconProvider::brandIcon(int logicalSize, const QColor &plate) const
+QIcon IconProvider::brandIcon(int logicalSize) const
 {
     QIcon icon;
     for (const int scale : {1, 2, 3})
-        icon.addPixmap(brandPixmap(logicalSize, plate, static_cast<qreal>(scale)));
+        icon.addPixmap(brandPixmap(logicalSize, static_cast<qreal>(scale)));
+    return icon;
+}
+
+QIcon IconProvider::emblemIcon(int logicalSize, const QColor &plate) const
+{
+    QIcon icon;
+    for (const int scale : {1, 2, 3})
+        icon.addPixmap(emblemPixmap(logicalSize, plate, static_cast<qreal>(scale)));
     return icon;
 }
 

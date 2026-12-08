@@ -195,7 +195,7 @@ is approved.
 
 | Page | Content |
 | --- | --- |
-| Dashboard | Four metric cards, outstanding validation, node table, recent audit activity |
+| Dashboard | The full painted emblem beside the page title (the one place with room for it), four metric cards, outstanding validation, node table, recent audit activity |
 | Firewall nodes | Node table with environment, connection, backend, kernel, last discovery; detail line with capabilities |
 | Access policies | The policy editor, with the policy selector in its tool bar |
 | NAT policies | Table of translation rules (kind, source, destination, service, target, comment) with New / Edit / Duplicate / Delete / Enable / Disable / Preview; the policy selector lists NAT policies only, so editing NAT never disturbs the access editor |

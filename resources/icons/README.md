@@ -71,7 +71,8 @@ a dark rim so the same file reads on both the dark and the light theme.
 
 | File | Intended use |
 | --- | --- |
-| `logo-wulfwall-emblem.svg` | The brand mark: crenellated shield, wolf and keep inside a rounded badge. Traced from the operator's artwork (448 x 437, 42 paths, 8 tones). Sidebar header, window icon, About dialog. |
+| `logo-wulfwall-icon.svg` | The mark for small sizes: hand-simplified 48-unit artwork with its own gradients and a pale rim, readable from 16 px up. Sidebar header and window icon. |
+| `logo-wulfwall-emblem.svg` | The full painted emblem: crenellated shield, wolf and keep inside a rounded badge, traced from the operator's artwork (448 x 437, 42 paths, 8 tones). Dashboard banner and About dialog, where there is room for it. |
 | `logo-wulfwall-emblem-shield.svg` | The same emblem without the badge frame (397 x 448, 32 paths). Kept for a one-line swap if the bare shield reads better at large sizes. |
 
 ## Navigation (main sections)

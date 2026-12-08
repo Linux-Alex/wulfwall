@@ -54,11 +54,14 @@ public:
     DashboardPage(application::Workspace &workspace, ThemeManager &theme,
                   const IconProvider &icons, QWidget *parent = nullptr);
     void refresh();
+    /// Re-render the emblem for the current theme (it needs a plate on a dark surface).
+    void refreshIcons();
 
 private:
     application::Workspace &m_workspace;
     ThemeManager &m_theme;
     const IconProvider &m_icons;
+    QLabel *m_emblem{nullptr};
     QList<QLabel *> m_metricValues;
     QTableWidget *m_nodeTable{nullptr};
     QListWidget *m_activity{nullptr};

@@ -35,6 +35,13 @@ All notable changes to Wulfwall are recorded here. The format follows
 
 ### Changed
 
+- Two brand marks instead of one. The detailed traced emblem is used where there is
+  room for it (the dashboard banner and the About dialog, 96 px); everything small —
+  sidebar header, window and task-bar icon — uses `logo-wulfwall-icon.svg`, the
+  hand-simplified 48-unit artwork supplied with the icon set (1.3 kB, own gradients,
+  pale rim so it reads on both themes). The detailed emblem was unreadable at 34 px.
+  `IconProvider` now has `brandPixmap()`/`brandIcon()` (small mark) and
+  `emblemPixmap()`/`emblemIcon()` (detailed, plate-aware).
 - The application mark is now the operator's own emblem: a crenellated shield with the
   wolf and the keep inside a rounded badge, traced from the supplied artwork with
   potrace (42 paths, 8 tones, 2.9 % mean error against the source). It replaces the
@@ -49,6 +56,13 @@ All notable changes to Wulfwall are recorded here. The format follows
   stands out from the surface where it is actually drawn.
 ### Fixed
 
+- `--capture-pages` silently skipped four pages: `selectPageForCapture()` compared a
+  *navigation* index (headers included) with the page count, so every entry past that
+  count — dashboard, monitoring, logs, settings — was never selected and its capture
+  showed whichever page had been shown before. `docs/screenshots/dashboard-dark.png`
+  and `settings-light.png` were therefore pictures of the wrong pages. The helper now
+  resolves the navigation entry instead, and `tst_gui_shell::brandMarkIsRendered`
+  asserts that selecting the dashboard really brings its page up.
 - Collapsing a policy section hid the *next* section's name. The click toggled the model,
   the model reset dropped the column spans, and without its span a header is a 52 px cell
   whose name elides away. The page now owns the toggle and rebuilds spans and row heights

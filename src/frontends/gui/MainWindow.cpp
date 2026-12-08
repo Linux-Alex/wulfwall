@@ -244,7 +244,7 @@ void MainWindow::buildUi()
     auto *logo = new QLabel;
     logo->setObjectName(QStringLiteral("BrandLogo"));
     logo->setFixedSize(34, 34);
-    logo->setPixmap(m_icons.brandPixmap(34, brandPlate(), devicePixelRatioF()));
+    logo->setPixmap(m_icons.brandPixmap(34, devicePixelRatioF()));
     logo->setScaledContents(true);
     m_brandLogo = logo;
     brandLayout->addWidget(logo, 0, Qt::AlignVCenter);
@@ -303,7 +303,7 @@ void MainWindow::buildUi()
     refreshIcons();
     // Window/task-bar icon: the mark is brand-coloured, so it is rendered untinted
     // for both the window and the window manager.
-    setWindowIcon(m_icons.brandIcon(64, brandPlate()));
+    setWindowIcon(m_icons.brandIcon(64));
 }
 
 void MainWindow::buildPages()
@@ -811,8 +811,8 @@ void MainWindow::refreshIcons()
 {
     if (m_brandLogo != nullptr) {
         m_brandLogo->setPixmap(
-            m_icons.brandPixmap(34, brandPlate(), devicePixelRatioF()));
-        setWindowIcon(m_icons.brandIcon(64, brandPlate()));
+            m_icons.brandPixmap(34, devicePixelRatioF()));
+        setWindowIcon(m_icons.brandIcon(64));
     }
     for (const auto &binding : m_iconBindings)
         binding.first->setIcon(m_icons.icon(binding.second, m_theme.tokens().text, 16));
@@ -825,6 +825,8 @@ void MainWindow::refreshIcons()
         m_objectLibraryDock->refreshIcons();
     if (m_nodesPage != nullptr)
         m_nodesPage->refreshIcons();
+    if (m_dashboard != nullptr)
+        m_dashboard->refreshIcons();
     // The dock title buttons are plain widgets of ours, so they are re-tinted here
     // together with everything else instead of through a stylesheet image.
     const QColor dockInk = m_theme.tokens().text;
@@ -1160,8 +1162,13 @@ void MainWindow::applyTheme(ThemeMode mode, Density density)
 
 void MainWindow::selectPageForCapture(int index)
 {
-    if (index >= 0 && index < m_pages->count())
-        showPage(static_cast<PageId>(kNavigation[index].page));
+    // `index` addresses the navigation list, which contains group headers, so it can be
+    // larger than the number of pages. Comparing it with m_pages->count() silently
+    // skipped every entry past that count (dashboard, monitoring, logs, settings), and
+    // those captures showed whatever page had been selected before.
+    if (index < 0 || index >= kNavigationCount || kNavigation[index].header)
+        return;
+    showPage(static_cast<PageId>(kNavigation[index].page));
 }
 
 void MainWindow::capturePages(const QString &directory)
@@ -1214,21 +1221,25 @@ QColor MainWindow::brandPlate() const
 
 void MainWindow::aboutDialog()
 {
-    QMessageBox::about(
-        this, QStringLiteral("About Wulfwall"),
-        QStringLiteral("<p><img src=\":/wulfwall/icons/logo-wulfwall-emblem.svg\" width=\"56\" "
-                       "height=\"56\"></p>"
-                       "<h3>Wulfwall %1</h3>"
-                       "<p>Unified Network Security Management.</p>"
-                       "<p>Manages existing Linux firewall tooling — nftables, iptables, Docker, "
-                       "WireGuard and reverse proxies — through one policy model. It is not a new "
-                       "packet filter and it never claims enforcement it cannot verify.</p>"
-                       "<p>Policies are stored in SQLite at<br><code>%2</code></p>"
-                       "<p>Deployments run against a simulated backend by default. The live "
-                       "nftables backend has to be chosen explicitly, refuses to act unless it "
-                       "can prove it runs in an isolated network namespace, and owns only the "
-                       "tables it creates.</p>")
-            .arg(QStringLiteral(WULFWALL_VERSION), m_workspace.databasePath()));
+    QMessageBox box(this);
+    box.setWindowTitle(QStringLiteral("About Wulfwall"));
+    // The full-detail emblem, not the simplified icon: this dialog is one of the two
+    // places with room for it.
+    box.setIconPixmap(m_icons.emblemPixmap(96, brandPlate(), devicePixelRatioF()));
+    box.setTextFormat(Qt::RichText);
+    box.setText(QStringLiteral("<h3>Wulfwall %1</h3>"
+                               "<p>Unified Network Security Management.</p>"
+                               "<p>Manages existing Linux firewall tooling — nftables, iptables, "
+                               "Docker, WireGuard and reverse proxies — through one policy model. "
+                               "It is not a new packet filter and it never claims enforcement it "
+                               "cannot verify.</p>"
+                               "<p>Policies are stored in SQLite at<br><code>%2</code></p>"
+                               "<p>Deployments run against a simulated backend by default. The "
+                               "live nftables backend has to be chosen explicitly, refuses to act "
+                               "unless it can prove it runs in an isolated network namespace, and "
+                               "owns only the tables it creates.</p>")
+                    .arg(QStringLiteral(WULFWALL_VERSION), m_workspace.databasePath()));
+    box.exec();
 }
 
 } // namespace ww::gui
