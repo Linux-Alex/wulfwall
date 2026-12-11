@@ -14,6 +14,7 @@
 #include "deployment/DeploymentEngine.h"
 #include "deployment/MockNftablesBackend.h"
 #include "application/NodeBootstrap.h"
+#include "compiler/IptablesCompiler.h"
 #include "deployment/NftablesBackend.h"
 
 #include <QCommandLineParser>
@@ -190,6 +191,11 @@ int CliRunner::run()
                                            QStringLiteral("format"));
     const QCommandLineOption followOption(QStringLiteral("follow"),
                                           QStringLiteral("Follow new log entries."));
+    const QCommandLineOption emitOption(
+        QStringLiteral("emit"),
+        QStringLiteral("Emitter for 'policy compile'/'policy diff': nftables (default) or "
+                       "iptables-nft."),
+        QStringLiteral("name"));
     const QCommandLineOption methodOption(
         QStringLiteral("method"),
         QStringLiteral("Bootstrap method: password (use sudo credentials once) or script "
@@ -226,7 +232,7 @@ int CliRunner::run()
                        rollbackOption, noteOption, nameOption, addressOption, userOption,
                        environmentOption, formatOption, followOption, backendOption,
                        persistOption, allowHostOption, methodOption, adminUserOption,
-                       fingerprintOption, portOption});
+                       fingerprintOption, portOption, emitOption});
     parser.addPositionalArgument(QStringLiteral("command"),
                                  QStringLiteral("Command to run (see --help)."));
 
@@ -252,7 +258,7 @@ int CliRunner::run()
                                                   addressOption, userOption, environmentOption,
                                                   formatOption, backendOption, persistOption,
                                                   allowHostOption, methodOption, adminUserOption,
-                                                  fingerprintOption, portOption};
+                                                  fingerprintOption, portOption, emitOption};
     for (const QCommandLineOption &option : commandOptions) {
         if (parser.isSet(option)) {
             // Flags carry no value: "true" is recorded so optionValue() can see them.
@@ -607,11 +613,31 @@ int CliRunner::handlePolicy(const QStringList &args)
     }
 
     if (action == QStringLiteral("diff") || action == QStringLiteral("compile")) {
-        // What a deployment would apply: access rules plus the NAT policy assigned to
-        // the same node, in one artefact.
-        const auto compiled = workspace.compileDeploymentArtifact();
+        // Which emitter: nftables (the default, and the one deployments use) or the
+        // iptables-nft compatibility emitter, which produces a reviewable restore file.
+        const QString emitter = optionValue(QStringLiteral("emit")).trimmed().toLower();
+        if (!emitter.isEmpty() && emitter != QStringLiteral("nftables")
+            && emitter != QStringLiteral("iptables-nft")) {
+            return failure(core::Error(core::ErrorCode::InvalidArgument,
+                                       QStringLiteral("--emit must be \"nftables\" or "
+                                                      "\"iptables-nft\"")));
+        }
+        core::Result<compiler::CompiledRuleset> compiled = emitter == QStringLiteral("iptables-nft")
+            ? compiler::IptablesCompiler::compile(workspace.policy(), workspace.objectIndex(),
+                                                  workspace.compileContext())
+            : workspace.compileDeploymentArtifact();
         if (!compiled)
             return failure(compiled.error());
+        for (const QString &warning : compiled->warnings) {
+            if (!m_settings.quiet)
+                err() << "warning: " << warning << "\n";
+        }
+        if (!m_settings.quiet && emitter == QStringLiteral("iptables-nft")) {
+            err() << "the jump rule that puts the managed chain in the path is applied "
+                     "separately:\n    "
+                  << compiler::IptablesCompiler::jumpRule() << "\n";
+            err().flush();
+        }
         if (action == QStringLiteral("compile")) {
             if (m_settings.json) {
                 QJsonObject json = compiled->toJson();

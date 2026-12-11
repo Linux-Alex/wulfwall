@@ -327,35 +327,34 @@ re-creates `inet ww_wulfwall`, `ip ww_nat` and `ip6 ww_nat6`, and only those —
 after checking that each exists, because `nft -f` aborts at the first error and a
 half-executed deletion is worse than none.
 
-## What an iptables-nft emitter would require
+## The iptables-nft emitter
 
-Not implemented in this build. The design constraints, so the shape is not lost:
+`compiler/IptablesCompiler` compiles an access policy to `iptables-restore` input.
+It is the same design as the nftables emitter — a scoped, reviewable artefact that never
+flushes somebody else's firewall — expressed in what iptables can actually say:
 
-1. **Backend detection must distinguish generators.** `iptables` on a modern host
-   is usually `iptables-nft` (the nftables backend), while `iptables-legacy`
-   programs the old tables. Both may be installed and both may hold rules.
-   `LocalDiscovery` already records which binaries exist and which produced
-   output, and warns when both report rules.
-2. **A dedicated chain per concern.** The equivalent of the scoped table is a set
-   of chains with a reserved name prefix (for example `WW-INPUT`), jumped to from
-   `INPUT` by a single managed jump rule.
-3. **Idempotent restore.** Application would be
-   `iptables-restore --noflush` of a file that first flushes only the managed
-   chains (`-F WW-INPUT`, `-X`), never the built-in ones.
-4. **Comment tagging.** `-m comment --comment "WULFWALL:wulfwall:<n>"` gives the
-   same traceability as the nftables log prefix.
-5. **Rule counters** (`-v`) for the hit column, read back during monitoring.
-6. **A syntax check** that does not apply: `iptables-restore --test` where
-   available.
-7. **Persistence** through `netfilter-persistent`/`iptables-save`, which on an
-   nftables host writes `/etc/nftables.conf` anyway — hence the temptation to
-   translate rather than duplicate, and hence the decision to implement nftables
-   first and treat iptables-nft as a compatibility surface.
+| Property | How it is honoured |
+| --- | --- |
+| Ownership | Wulfwall owns the chain `WW-INPUT` and one jump rule from `INPUT` into it. The artefact declares and empties that chain and nothing else: `-F INPUT`, `-P INPUT` and `-X` never appear, and the structural check refuses them |
+| Idempotence | The first thing in the table section is `-F WW-INPUT`, so applying the artefact twice cannot duplicate rules |
+| The jump | Emitted by `jumpRule()` separately, because iptables cannot express "add if absent" inside a restore file: the backend checks with `iptables -C INPUT -j WW-INPUT` and inserts only when it is missing |
+| Logging | iptables allows one target per rule, so a logged rule becomes two rules with the same match: `-j LOG --log-prefix ...` then the verdict. The prefix is kept inside the kernel's 29-character limit |
+| Address lists | One rule per source/destination pair, capped at 512 expanded rules per policy — hitting the cap is a warning the operator can read, not a silent truncation |
+| IPv6 | iptables is IPv4-only. A rule whose match is IPv6-only is **skipped and counted**, never widened to IPv4, and the artefact carries a warning pointing at the nftables backend for dual-stack hosts |
 
-The existing `CompiledRuleset::backend` field and `FirewallBackendKind` enum
-already carry `IptablesNft` and `IptablesLegacy`, and `validation::codes::
-BackendUnsupported` warns when a target runs UFW or firewalld, which Wulfwall
-manages only after conversion to a native ruleset.
+Review it with:
+
+```bash
+wulfwall policy compile --emit iptables-nft
+```
+
+and the integration test proves the output is valid input for a real iptables-nft: the
+artefact is piped into `iptables-restore --test` inside the Ubuntu lab container.
+
+Still missing for a complete iptables path: a backend that applies it
+(`iptables-restore --noflush`), verifies it (`iptables-save`) and rolls it back.
+Until then the emitter is a reviewable artefact, not a deployment target, and the
+deployment engine keeps using the nftables backend.
 
 ## Capability and backend detection
 

@@ -219,6 +219,27 @@ else
     fail "the agent could sudo an arbitrary command: $attempt"
 fi
 
+
+# ------------------------------------------- the iptables-nft emitter, on real iptables
+echo "== the generated iptables artefact is accepted by iptables-nft"
+artefact="$(run_cli policy compile --emit iptables-nft)"
+status=$?
+if [[ $status -eq 0 && "$artefact" == *"*filter"* && "$artefact" == *":WW-INPUT - [0:0]"* ]]; then
+    ok "iptables-nft artefact generated"
+else
+    fail "iptables-nft emission failed (exit $status)"
+fi
+if [[ "$artefact" == *"-F INPUT"* || "$artefact" == *"-P INPUT"* ]]; then
+    fail "the artefact touches a built-in chain"
+else
+    ok "no built-in chain is flushed or repolicied"
+fi
+# Real iptables in the container decides whether the file is valid.
+if printf '%s\n' "$artefact" | docker exec -i wulfwall-lab iptables-restore --test >/dev/null 2>"$work/restore.err"; then
+    ok "iptables-restore --test accepts it"
+else
+    fail "iptables-restore rejected the artefact: $(tr '\n' ' ' <"$work/restore.err")"
+fi
 echo
 if [[ $failures -eq 0 ]]; then
     echo "ssh_remote: all checks passed"

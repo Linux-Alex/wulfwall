@@ -82,6 +82,7 @@ if(WULFWALL_BUILD_GUI)
 endif()
 wulfwall_add_test(tst_nftables_backend unit/tst_nftables_backend.cpp)
 wulfwall_add_test(tst_ssh_transport unit/tst_ssh_transport.cpp)
+wulfwall_add_test(tst_iptables_compiler unit/tst_iptables_compiler.cpp)
 
 # The live backend test needs an isolated network namespace; the wrapper creates one
 # with unprivileged user namespaces. Exit code 77 means "namespace support missing".

@@ -22,6 +22,14 @@ All notable changes to Wulfwall are recorded here. The format follows
   kept in a 0600 file for one connection and shredded; nothing secret is stored or logged.
 - **Remote discovery**: `wulfwall discover --node <remote>` and the node page's Discover
   action read the target over SSH, with every warning naming the target it came from.
+- **iptables-nft emitter** (`compiler/IptablesCompiler`): an access policy compiles to
+  `iptables-restore` input that owns one chain (`WW-INPUT`) plus one jump rule, flushes only
+  that chain, never touches a built-in chain or its policy, turns a logged rule into a LOG
+  line plus a verdict line (one target per rule in iptables), expands address lists with a
+  documented cap, and *skips* IPv6-only rules with a warning instead of widening them.
+  `wulfwall policy compile --emit iptables-nft` prints it, and the integration test pipes
+  it into real `iptables-restore --test` in the lab container. The backend that applies it
+  is still missing.
 - **Test lab and integration test**: `tests/remote/Dockerfile` + `lab.sh` run a disposable
   Ubuntu host, and `tests/integration/ssh_remote.sh` drives the real CLI against its real
   sshd — 19 checks including the refusals. `tst_ssh_transport` covers the offline parts.

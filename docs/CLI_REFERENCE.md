@@ -112,7 +112,7 @@ without a GUI.
 | `policy list` | Name, target node, rule count and state |
 | `policy validate [--policy <name>]` | Prints every finding; exits `3` when deployment is blocked |
 | `policy diff [--policy <name>]` | Compiles the draft and diffs it against the last deployed artefact |
-| `policy compile [--policy <name>]` | Prints the artefact a deployment would apply: access tables plus the NAT policy assigned to the same node |
+| `policy compile [--policy <name>] [--emit iptables-nft]` | Prints the artefact a deployment would apply: access tables plus the NAT policy assigned to the same node. `--emit iptables-nft` prints the `iptables-restore` form instead — reviewable, not yet deployable |
 
 ```text
 $ wulfwall policy validate
