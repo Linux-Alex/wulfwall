@@ -104,6 +104,10 @@ implied. See `docs/BUILD.md` for the other presets (`release`, `asan`,
   the target. It owns three tables (`inet ww_wulfwall`, `ip ww_nat`, `ip6 ww_nat6`),
   validates every candidate with `nft -c` first, and arms a detached rollback
   before the first change. See `docs/FIREWALL_BACKENDS.md`.
+- **Remote access is a pinned key, not a password.** Onboarding creates a dedicated
+  `wulfwall-agent` account with a generated key and a single privileged helper; the
+  operator's password is used once (from stdin) and destroyed. Host keys are pinned per
+  node, a changed key is a hard failure, and an unpinned node is never contacted.
 - **Nothing flushes a global ruleset.** The compiler emits a scoped
   `table inet ww_wulfwall` and the simulated backend rejects any ruleset that
   contains `flush ruleset`.

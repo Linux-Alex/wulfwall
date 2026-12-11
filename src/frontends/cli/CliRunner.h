@@ -59,6 +59,7 @@ private:
     int handlePolicy(const QStringList &args);
     int handleDiscover(const QStringList &args);
     int handleDeploy(const QStringList &args);
+    int handleBootstrap(const QStringList &args);
     int handleRevisions(const QStringList &args);
     int handleLogs(const QStringList &args);
     int handleExport(const QStringList &args);

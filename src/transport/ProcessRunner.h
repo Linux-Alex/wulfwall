@@ -46,9 +46,24 @@ public:
     [[nodiscard]] static core::Result<ProcessResult> run(const QString &program,
                                                          const QStringList &arguments);
 
+    /// Run a program with a fixed standard input, used to stream a file into a
+    /// remote helper without ever putting the content on a command line.
+    [[nodiscard]] static core::Result<ProcessResult> runWithInput(const QString &program,
+                                                                  const QStringList &arguments,
+                                                                  const QByteArray &input,
+                                                                  const Limits &limits);
+
     /// Locate an executable on PATH without running it.
     [[nodiscard]] static QString findExecutable(const QString &name);
     [[nodiscard]] static bool executableExists(const QString &name);
+
+private:
+    /// Shared body of run() and runWithInput(); `input` is null when the child gets
+    /// the null device instead.
+    [[nodiscard]] static core::Result<ProcessResult> runImpl(const QString &program,
+                                                             const QStringList &arguments,
+                                                             const Limits &limits,
+                                                             const QByteArray *input);
 };
 
 } // namespace ww::transport

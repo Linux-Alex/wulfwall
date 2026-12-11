@@ -117,6 +117,11 @@ QString Paths::artifactsDir()
     return stateDir() + QStringLiteral("/artifacts");
 }
 
+QString Paths::sshDir()
+{
+    return stateDir() + QStringLiteral("/ssh");
+}
+
 Status Paths::ensurePrivateDir(const QString &path, const QString &what)
 {
     if (path.isEmpty())

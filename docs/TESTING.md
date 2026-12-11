@@ -30,8 +30,8 @@ QT_QPA_PLATFORM=offscreen ./build/debug/tests/tst_policy_database
 Expected result on a healthy tree:
 
 ```text
-100% tests passed, 0 tests failed out of 14
-Total Test time (real) =  14.57 sec
+100% tests passed, 0 tests failed out of 16
+Total Test time (real) =  31.08 sec
 ```
 
 Sanitizer runs use the same commands through the `asan` preset; the suite is fast
@@ -72,8 +72,41 @@ two veth pairs and a bridge, exports a namespace identity, and runs the same
 | `liveRollbackRefusesWithoutScript` | After disarming, `rollback()` refuses with `RollbackFailure` |
 | `livePersistWritesPrivateFile` | `persist()` writes the exact ruleset with 0600, and refuses with no path configured |
 
+
 Exit code 77 (`SKIP_RETURN_CODE`) means the platform has no unprivileged user
 namespaces, and CTest reports the test as skipped instead of failed.
+
+### The SSH integration test
+
+`integration_ssh_remote` drives the **real CLI** against a **real sshd**:
+
+```bash
+./tests/integration/ssh_remote.sh ./build/debug/src/frontends/cli/wulfwall
+```
+
+It builds and starts `tests/remote/Dockerfile` — Ubuntu 26.04 with OpenSSH, sudo and the
+firewall tooling, plus an ordinary `lab` account in sudo — publishes it on
+`127.0.0.1:2222` only, and then checks, in order:
+
+| Check | What it proves |
+| --- | --- |
+| first contact refused with exit 6 and the fingerprint printed | host keys are never trusted on first use |
+| a wrong fingerprint fails | the confirmation is really compared |
+| password bootstrap succeeds | the agent account, helper and sudoers entry are installed and verified |
+| node row and files | the node uses `wulfwall-agent`, the pin exists, the key is 0600 |
+| remote discovery | the container's own host name, distribution, interfaces and nftables backend are read over SSH |
+| an unpinned node is refused | the transport never falls back to trusting anything |
+| script bootstrap | the generated script runs on the target, prints the fingerprint, and the pasted-back value completes it |
+| helper boundary | `/etc/shadow` cannot be read and the agent cannot sudo an arbitrary command |
+
+Docker unavailable means exit code 77 and a skipped test; the container is removed on exit
+unless `WULFWALL_LAB_KEEP=1`. Nothing touches the host firewall or the host's SSH
+configuration: the container has its own network namespace.
+
+`tst_ssh_transport` covers the offline half: shell quoting, host-key parsing and
+fingerprinting, the exact ssh option set (including the absence of `accept-new`), settings
+validation (a world-readable key is refused), the helper's roots and refusals, and the
+generated bootstrap script, which is validated with `sh -n`.
 
 ## The core suites
 

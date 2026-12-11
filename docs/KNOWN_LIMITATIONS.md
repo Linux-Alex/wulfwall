@@ -9,7 +9,7 @@ a defect, and nothing here is silently worked around.
 | Limitation | Consequence |
 | --- | --- |
 | The default backend is `MockNftablesBackend` | Development never modifies a real firewall. The full staged workflow (lock, drift check, backup, armed rollback, verification) runs against a JSON state file. See `docs/FIREWALL_BACKENDS.md`. |
-| The live backend only acts on **this** machine | `--backend nftables` drives the local kernel. There is no SSH transport yet, so a remote node can be described and its policy compiled and reviewed, but not deployed to. |
+| The live backend only acts on **this** machine | `--backend nftables` drives the local kernel. Remote discovery works over SSH, but remote *deployment* does not: a remote node can be discovered, its policy compiled and reviewed, and the workflow rehearsed, but the rules are not yet sent to it. |
 | Host access has to be granted explicitly | The live backend refuses unless isolation is proven or `--allow-host-namespace` / the Deploy dialog checkbox says so. An unprivileged process cannot read `/proc/1/ns/net`, so "probably fine" is never assumed. See `docs/FIREWALL_BACKENDS.md`. |
 | The live rollback watchdog is a detached process, not a systemd unit | It survives the death of Wulfwall but not a reboot, cannot be listed by `systemctl`, and leaves one `sleep` behind per armed deployment until its timeout expires. See `docs/ROLLBACK.md`. |
 | Persistence is a path, not an install | `persist()` writes the ruleset to the file the operator names (`--persist`, default `/etc/nftables.d/wulfwall.nft` in the GUI); Wulfwall does not create the boot-time include for it. |
@@ -21,9 +21,10 @@ a defect, and nothing here is silently worked around.
 
 | Limitation | Consequence |
 | --- | --- |
-| No SSH transport | Discovery and deployment work on the local system only. `docs/SSH_TRANSPORT.md` describes the intended design. |
-| No remote discovery | The node list can describe remote systems, but the Discover action reports that remote discovery is not enabled. |
-| No credential handling | Nothing stores passwords or MFA codes, because no authentication is implemented yet. |
+| Remote deployment | The SSH transport exists and remote discovery runs over it, but the deployment stages still act on the local node only. See `docs/SSH_TRANSPORT.md`. |
+| No managed credentials store | The onboarding flows handle one password once and then a generated key. There is no vault, no SSH agent forwarding and no MFA. |
+| One SSH hop | `ProxyJump` is stored and passed through; a multi-hop chain is untested. |
+| No connection reuse | Every command opens its own SSH connection, so a discovery run costs a dozen handshakes. |
 
 ## Policy features
 

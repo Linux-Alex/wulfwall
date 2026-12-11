@@ -81,6 +81,7 @@ if(WULFWALL_BUILD_GUI)
     set_tests_properties(tst_gui_shell PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 wulfwall_add_test(tst_nftables_backend unit/tst_nftables_backend.cpp)
+wulfwall_add_test(tst_ssh_transport unit/tst_ssh_transport.cpp)
 
 # The live backend test needs an isolated network namespace; the wrapper creates one
 # with unprivileged user namespaces. Exit code 77 means "namespace support missing".
@@ -90,3 +91,14 @@ set_tests_properties(integration_nftables_namespace PROPERTIES
     SKIP_RETURN_CODE 77
     TIMEOUT 180
 )
+# The SSH integration test needs a disposable Ubuntu container: it drives the real CLI
+# against a real sshd. Exit code 77 means Docker is unavailable, and the test is skipped.
+if(WULFWALL_BUILD_CLI)
+    add_test(NAME integration_ssh_remote
+             COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/integration/ssh_remote.sh
+                     $<TARGET_FILE:wulfwall>)
+    set_tests_properties(integration_ssh_remote PROPERTIES
+        SKIP_RETURN_CODE 77
+        TIMEOUT 1200
+    )
+endif()

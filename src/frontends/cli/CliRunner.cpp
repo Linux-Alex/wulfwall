@@ -10,9 +10,10 @@
 #include "database/AuditRepository.h"
 #include "database/DeploymentRepository.h"
 #include "database/DiscoveryRepository.h"
-#include "discovery/LocalDiscovery.h"
+#include "discovery/SystemDiscovery.h"
 #include "deployment/DeploymentEngine.h"
 #include "deployment/MockNftablesBackend.h"
+#include "application/NodeBootstrap.h"
 #include "deployment/NftablesBackend.h"
 
 #include <QCommandLineParser>
@@ -189,6 +190,22 @@ int CliRunner::run()
                                            QStringLiteral("format"));
     const QCommandLineOption followOption(QStringLiteral("follow"),
                                           QStringLiteral("Follow new log entries."));
+    const QCommandLineOption methodOption(
+        QStringLiteral("method"),
+        QStringLiteral("Bootstrap method: password (use sudo credentials once) or script "
+                       "(run a generated script and paste the fingerprint back)."),
+        QStringLiteral("name"));
+    const QCommandLineOption adminUserOption(
+        QStringLiteral("admin-user"),
+        QStringLiteral("Existing sudo account used once to create the agent account."),
+        QStringLiteral("name"));
+    const QCommandLineOption fingerprintOption(
+        QStringLiteral("fingerprint"),
+        QStringLiteral("Confirmed SSH host key fingerprint (SHA256:...)."),
+        QStringLiteral("sha256"));
+    const QCommandLineOption portOption(QStringLiteral("port"),
+                                        QStringLiteral("SSH port for a new node."),
+                                        QStringLiteral("port"));
     const QCommandLineOption backendOption(
         QStringLiteral("backend"),
         QStringLiteral("Deployment backend: mock (default, simulated) or nftables (live kernel)."),
@@ -208,7 +225,8 @@ int CliRunner::run()
                        noSeedOption, nodeOption, actorOption, policyOption, revisionOption,
                        rollbackOption, noteOption, nameOption, addressOption, userOption,
                        environmentOption, formatOption, followOption, backendOption,
-                       persistOption, allowHostOption});
+                       persistOption, allowHostOption, methodOption, adminUserOption,
+                       fingerprintOption, portOption});
     parser.addPositionalArgument(QStringLiteral("command"),
                                  QStringLiteral("Command to run (see --help)."));
 
@@ -233,7 +251,8 @@ int CliRunner::run()
                                                   rollbackOption, noteOption, nameOption,
                                                   addressOption, userOption, environmentOption,
                                                   formatOption, backendOption, persistOption,
-                                                  allowHostOption};
+                                                  allowHostOption, methodOption, adminUserOption,
+                                                  fingerprintOption, portOption};
     for (const QCommandLineOption &option : commandOptions) {
         if (parser.isSet(option)) {
             // Flags carry no value: "true" is recorded so optionValue() can see them.
@@ -375,6 +394,12 @@ int CliRunner::handleNodes(const QStringList &args)
             printLine(describeNodeRow(node));
         return static_cast<int>(ExitCode::Success);
     }
+
+    if (action == QStringLiteral("bootstrap"))
+        return handleBootstrap(args.mid(1));
+
+    if (action == QStringLiteral("bootstrap"))
+        return handleBootstrap(args.mid(1));
 
     if (action == QStringLiteral("inspect")) {
         const QString name = optionValue(QStringLiteral("node"));
@@ -634,6 +659,172 @@ int CliRunner::handlePolicy(const QStringList &args)
     return static_cast<int>(ExitCode::Usage);
 }
 
+int CliRunner::handleBootstrap(const QStringList &args)
+{
+    Q_UNUSED(args);
+    application::Workspace &workspace = *m_workspace;
+    const QString nodeName = optionValue(QStringLiteral("node"));
+    const QString method = optionValue(QStringLiteral("method")).trimmed().toLower();
+    const QString adminUser = optionValue(QStringLiteral("admin-user"));
+    const QString fingerprint = optionValue(QStringLiteral("fingerprint")).trimmed();
+
+    if (method != QStringLiteral("password") && method != QStringLiteral("script")) {
+        return failure(core::Error(core::ErrorCode::InvalidArgument,
+                                   QStringLiteral("--method must be \"password\" or \"script\"")));
+    }
+
+    // Find the node, or create it from --address so a brand new host can be
+    // bootstrapped in one step.
+    core::Uuid nodeId;
+    for (const domain::Node &node : workspace.nodeList()) {
+        if (node.displayName.compare(nodeName, Qt::CaseInsensitive) == 0
+            || core::uuidToString(node.id) == nodeName) {
+            nodeId = node.id;
+            break;
+        }
+    }
+    if (nodeId.isNull()) {
+        const QString address = optionValue(QStringLiteral("address"));
+        if (nodeName.isEmpty() || address.isEmpty()) {
+            return failure(core::Error(
+                core::ErrorCode::NotFound,
+                QStringLiteral("no node matches \"%1\"; create it with --name and --address, or "
+                               "use an existing node")
+                    .arg(nodeName)));
+        }
+        domain::Node node;
+        node.id = core::newUuid();
+        node.displayName = nodeName;
+        node.address = address;
+        const int port = optionValue(QStringLiteral("port")).toInt();
+        node.sshPort = static_cast<quint16>(port > 0 ? port : 22);
+        // A remote node cannot be stored without an account to reach it: the account
+        // given for the bootstrap is the one that exists now, and it is replaced by the
+        // agent account as soon as the bootstrap succeeds.
+        node.sshUser = adminUser.isEmpty() ? QStringLiteral("root") : adminUser;
+        node.authMethod = domain::AuthMethod::Password;
+        node.environment = domain::NodeEnvironment::Testing;
+        node.createdAt = QDateTime::currentDateTimeUtc();
+        node.modifiedAt = node.createdAt;
+        if (const auto status = workspace.nodes().insert(node); !status)
+            return failure(status.error());
+        nodeId = node.id;
+        if (const auto status = workspace.reloadAll(); !status)
+            return failure(status.error());
+        printLine(QStringLiteral("created node \"%1\" for %2").arg(nodeName, address));
+    }
+    const domain::Node *node = workspace.findNode(nodeId);
+    if (node == nullptr)
+        return failure(core::Error(core::ErrorCode::NotFound, QStringLiteral("node vanished")));
+
+    application::BootstrapOptions options;
+    options.host = node->address;
+    options.port = node->sshPort == 0 ? 22 : node->sshPort;
+    options.adminUser = adminUser.isEmpty() ? node->sshUser : adminUser;
+    options.identityPath = application::NodeBootstrap::identityPathFor(nodeId);
+    options.knownHostsPath = application::NodeBootstrap::knownHostsPathFor(nodeId);
+    if (options.host.isEmpty()) {
+        return failure(core::Error(core::ErrorCode::InvalidArgument,
+                                   QStringLiteral("node \"%1\" has no address")
+                                       .arg(node->displayName)));
+    }
+
+    const auto persist = [&](const application::BootstrapResult &result,
+                             const QString &detail) {
+        const domain::Node *current = workspace.findNode(nodeId);
+        if (current == nullptr)
+            return failure(core::Error(core::ErrorCode::NotFound, QStringLiteral("node vanished")));
+        domain::Node updated = *current;
+        application::NodeBootstrap::applyToNode(options, result, &updated);
+        if (const auto status = workspace.nodes().update(updated); !status)
+            return failure(status.error());
+        workspace.recordAudit(QStringLiteral("node"), QStringLiteral("node.bootstrapped"),
+                              updated.displayName,
+                              QString::fromLatin1(domain::audit::OutcomeOk), detail);
+        if (const auto loaded = workspace.reloadAll(); !loaded)
+            return failure(loaded.error());
+        return static_cast<int>(ExitCode::Success);
+    };
+
+    if (method == QStringLiteral("password")) {
+        if (options.adminUser.isEmpty()) {
+            return failure(core::Error(
+                core::ErrorCode::InvalidArgument,
+                QStringLiteral("the password flow needs the existing account: --admin-user <name>")));
+        }
+        if (fingerprint.isEmpty()) {
+            // A first connection must be confirmed by a human: scan, show, refuse.
+            const auto scanned = application::NodeBootstrap::verifyHostKey(
+                options, QString(), /*allowFirstContact=*/true);
+            if (!scanned)
+                return failure(scanned.error());
+            err() << "the host key of " << options.host << " is\n    " << scanned->fingerprint
+                  << " (" << scanned->keyType << ")\n\n"
+                  << "Compare it with the console of that machine, then re-run with:\n"
+                  << "    --fingerprint " << scanned->fingerprint << "\n";
+            err().flush();
+            return static_cast<int>(ExitCode::Refused);
+        }
+        if (m_settings.dryRun) {
+            printLine(QStringLiteral("would create %1 on %2 and install a key")
+                          .arg(options.agentUser, options.host));
+            return static_cast<int>(ExitCode::Success);
+        }
+        // The password is read from standard input, never from an argument, so it
+        // cannot appear in a process list or in shell history.
+        QByteArray rawPassword;
+        if (FILE *input = stdin) {
+            char buffer[512] = {};
+            if (std::fgets(buffer, sizeof(buffer) - 1, input) != nullptr)
+                rawPassword = QByteArray(buffer).trimmed();
+        }
+        QString password = QString::fromUtf8(rawPassword);
+        rawPassword.fill('\0');
+        if (password.isEmpty()) {
+            return failure(core::Error(
+                core::ErrorCode::InvalidArgument,
+                QStringLiteral("no password on standard input; pipe it in, for example "
+                               "printf '%s\n' \"$PASS\" | wulfwall nodes bootstrap ...")));
+        }
+        const auto result =
+            application::NodeBootstrap::withPassword(options, password, fingerprint);
+        password.fill(QLatin1Char('\0'));
+        if (!result)
+            return failure(result.error());
+        for (const QString &step : result->steps)
+            printLine(QStringLiteral("  %1").arg(step));
+        printLine(QStringLiteral("bootstrap complete: %1 may now manage %2 without a password")
+                      .arg(result->agentUser, options.host));
+        return persist(*result, QStringLiteral("agent %1 installed, host key pinned")
+                                    .arg(result->agentUser));
+    }
+
+    // Flow B: print the script, then finish once the operator pasted the fingerprint.
+    if (fingerprint.isEmpty()) {
+        application::BootstrapResult prepared;
+        const auto script =
+            application::NodeBootstrap::createScript(options, QString(), &prepared);
+        if (!script)
+            return failure(script.error());
+        printLine(QStringLiteral("-- run this on %1 as root, then paste the fingerprint back --")
+                      .arg(options.host));
+        printLine(*script);
+        printLine(QStringLiteral("-- then: wulfwall nodes bootstrap --node %1 --method script "
+                                 "--fingerprint SHA256:...")
+                      .arg(node->displayName));
+        return static_cast<int>(ExitCode::Success);
+    }
+    const auto finished = application::NodeBootstrap::finishScript(options, fingerprint);
+    if (!finished)
+        return failure(finished.error());
+    for (const QString &step : finished->steps)
+        printLine(QStringLiteral("  %1").arg(step));
+    printLine(QStringLiteral("bootstrap complete: %1 may now manage %2 without a password")
+                  .arg(finished->agentUser, options.host));
+    return persist(*finished, QStringLiteral("agent %1 verified, host key pinned")
+                                  .arg(finished->agentUser));
+}
+
 int CliRunner::handleDiscover(const QStringList &args)
 {
     Q_UNUSED(args);
@@ -653,15 +844,16 @@ int CliRunner::handleDiscover(const QStringList &args)
                                    QStringLiteral("no matching node for \"%1\"").arg(nodeName)));
     }
     const domain::Node *node = workspace.findNode(nodeId);
-    if (node != nullptr && !node->isLocal) {
-        return failure(core::Error(
-            core::ErrorCode::Unsupported,
-            QStringLiteral("remote discovery requires the SSH transport, which is not enabled yet; "
-                           "only the local system can be discovered in this build"),
-            node->displayName));
+    QString targetLabel = node != nullptr ? node->displayName : QString();
+    auto channel = workspace.channelForNode(nodeId);
+    if (!channel)
+        return failure(channel.error());
+    if (!m_settings.quiet && (*channel)->isRemote()) {
+        printLine(QStringLiteral("discovering %1 over %2")
+                      .arg(targetLabel, (*channel)->describe()));
     }
 
-    discovery::LocalDiscovery collector(nodeId);
+    discovery::SystemDiscovery collector(nodeId, *channel);
     const domain::DiscoverySnapshot snapshot = collector.collect();
 
     if (m_settings.json) {

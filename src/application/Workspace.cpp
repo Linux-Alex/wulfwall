@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: MIT
 #include "application/Workspace.h"
 
+#include "application/NodeBootstrap.h"
+#include "transport/LocalChannel.h"
+#include "transport/SshChannel.h"
+
 #include "application/SeedData.h"
 #include "application/StarterLibrary.h"
 #include "core/Logging.h"
@@ -167,6 +171,58 @@ const domain::Node *Workspace::findNode(const core::Uuid &id) const
             return &node;
     }
     return nullptr;
+}
+
+core::Result<std::shared_ptr<const transport::Channel>> Workspace::channelForNode(
+    const core::Uuid &nodeId) const
+{
+    const domain::Node *node = findNode(nodeId);
+    if (node == nullptr) {
+        return core::fail(core::ErrorCode::NotFound,
+                          QStringLiteral("no such node"), QStringLiteral("workspace"));
+    }
+    return channelForNode(*node);
+}
+
+core::Result<std::shared_ptr<const transport::Channel>> Workspace::channelForNode(
+    const domain::Node &node) const
+{
+    if (node.isLocal)
+        return std::shared_ptr<const transport::Channel>(transport::localChannel());
+
+    transport::SshSettings settings;
+    settings.host = node.address;
+    settings.port = node.sshPort;
+    settings.user = node.sshUser;
+    settings.identityFile = node.identityFile;
+    settings.proxyJump = node.proxyJump;
+    if (node.hostKeyFingerprint.trimmed().isEmpty()) {
+        return core::fail(
+            core::ErrorCode::HostKeyFailure,
+            QStringLiteral("%1 has no pinned host key; run 'wulfwall nodes bootstrap' before "
+                           "Wulfwall connects to it")
+                .arg(node.displayName),
+            QStringLiteral("workspace"));
+    }
+    if (settings.identityFile.isEmpty()) {
+        const QString defaultKey = NodeBootstrap::identityPathFor(node.id);
+        if (QFileInfo::exists(defaultKey))
+            settings.identityFile = defaultKey;
+    }
+    settings.knownHostsFile = NodeBootstrap::knownHostsPathFor(node.id);
+    if (!QFileInfo::exists(settings.knownHostsFile)) {
+        // The pin is in the database but the file is gone: rebuild it rather than
+        // trusting whatever the host offers now.
+        return core::fail(core::ErrorCode::NotFound,
+                          QStringLiteral("the pinned host key file for %1 is missing from %2; "
+                                         "run 'wulfwall nodes bootstrap' again")
+                              .arg(node.displayName, settings.knownHostsFile),
+                          QStringLiteral("workspace"));
+    }
+    if (const auto valid = settings.validate(); !valid)
+        return std::unexpected(valid.error().withContext(node.displayName));
+    return std::shared_ptr<const transport::Channel>(
+        std::make_shared<transport::SshChannel>(std::move(settings)));
 }
 
 QString Workspace::objectName(const core::Uuid &id) const

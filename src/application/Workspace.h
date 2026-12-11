@@ -25,6 +25,7 @@
 #include "domain/Node.h"
 #include "domain/ObjectIndex.h"
 #include "domain/Policy.h"
+#include "transport/Channel.h"
 #include "validation/PolicyValidator.h"
 #include "validation/ValidationReport.h"
 
@@ -92,6 +93,15 @@ public:
 
     [[nodiscard]] const domain::NetworkObject *findObject(const core::Uuid &id) const;
     [[nodiscard]] const domain::Node *findNode(const core::Uuid &id) const;
+
+    /// The command channel for a node: this machine for the local node, SSH for a
+    /// remote one. A remote node that has not been bootstrapped is an error that says
+    /// exactly what is missing, because guessing would mean guessing about trust.
+    [[nodiscard]] core::Result<std::shared_ptr<const transport::Channel>> channelForNode(
+        const domain::Node &node) const;
+    /// Same, by id.
+    [[nodiscard]] core::Result<std::shared_ptr<const transport::Channel>> channelForNode(
+        const core::Uuid &nodeId) const;
     [[nodiscard]] QString objectName(const core::Uuid &id) const;
     [[nodiscard]] QStringList objectNames(const QList<core::Uuid> &ids) const;
 

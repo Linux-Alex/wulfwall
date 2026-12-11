@@ -68,11 +68,36 @@ Runs the read-only discovery engine, prints a summary (or the full snapshot with
 `--json`) and stores the run, the interface and container tables, plus refreshed
 node capabilities. With `--dry-run` nothing is stored.
 
-Remote nodes are refused in this build:
+The node's channel decides local or remote: a remote node is read over SSH as the
+`wulfwall-agent` account, using the pinned host key. A node that has not been
+bootstrapped is refused:
 
 ```text
-error: remote discovery requires the SSH transport, which is not enabled yet
+error: workspace: edge-gw has no pinned host key; run 'wulfwall nodes bootstrap'
+       before Wulfwall connects to it
 ```
+
+### `nodes bootstrap --node <name> --method password|script`
+
+Onboards a target for passwordless management (`docs/SSH_TRANSPORT.md`).
+
+| Flag | Meaning |
+| --- | --- |
+| `--method password` | Use an existing sudo account once to create the agent account |
+| `--method script` | Print a script to run on the target, then finish with the pasted fingerprint |
+| `--admin-user <name>` | The existing sudo account (password flow) |
+| `--fingerprint SHA256:...` | The host key the operator confirmed; without it, the first run only prints it and exits 6 |
+| `--address <ip>` `--port <n>` `--name <node>` | Create the node first if it does not exist |
+
+The password is read from **standard input**, never from an argument:
+
+```bash
+printf '%s\n' "$ADMIN_PASS" | wulfwall nodes bootstrap --node edge-gw \
+    --admin-user admin --method password --fingerprint SHA256:...
+```
+
+Both flows are idempotent and end by proving the key: a key login as the agent plus a
+privileged read through the installed helper.
 
 ### `objects list` / `groups list`
 

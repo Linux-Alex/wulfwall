@@ -33,6 +33,8 @@ public:
     [[nodiscard]] static QString logDir();
     /// Directory holding deployment backups and generated candidates.
     [[nodiscard]] static QString artifactsDir();
+    /// Directory holding per-node SSH identity files and pinned known_hosts (0700).
+    [[nodiscard]] static QString sshDir();
 
     /// Create a directory (and parents) with owner-only permissions. Fails when
     /// an existing path is not a directory, is a symlink, or cannot be chmodded.

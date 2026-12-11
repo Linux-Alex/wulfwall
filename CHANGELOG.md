@@ -8,6 +8,25 @@ All notable changes to Wulfwall are recorded here. The format follows
 
 ### Added
 
+- **SSH transport.** `transport::Channel` abstracts the target, with a local and an SSH
+  implementation; discovery runs the same collectors and parsers through either. Host keys
+  are pinned per node in a private known_hosts with `StrictHostKeyChecking=yes`, no global
+  known_hosts and `-F /dev/null`; a changed key is `HostKeyFailure` (critical) and an
+  unpinned node is never contacted.
+- **Two onboarding flows** (`nodes bootstrap`). *password once* uses an existing sudo
+  account a single time to create `wulfwall-agent`, install a generated Ed25519 key, a
+  root-owned privileged helper (`/usr/local/lib/wulfwall/ctl`) and a
+  `NOPASSWD: <helper>` sudoers entry, then proves the result with a key login and a
+  privileged read. *script* prints a self-contained POSIX script the operator runs, and
+  finishes with the host-key fingerprint pasted back. The password is read from stdin,
+  kept in a 0600 file for one connection and shredded; nothing secret is stored or logged.
+- **Remote discovery**: `wulfwall discover --node <remote>` and the node page's Discover
+  action read the target over SSH, with every warning naming the target it came from.
+- **Test lab and integration test**: `tests/remote/Dockerfile` + `lab.sh` run a disposable
+  Ubuntu host, and `tests/integration/ssh_remote.sh` drives the real CLI against its real
+  sshd — 19 checks including the refusals. `tst_ssh_transport` covers the offline parts.
+
+
 - **Live nftables backend** (`deployment/NftablesBackend`): the real implementation of the
   `FirewallBackend` contract, driving `nft` through argv vectors only. It owns exactly
   `inet ww_wulfwall`, `ip ww_nat` and `ip6 ww_nat6`; it deletes only tables that exist

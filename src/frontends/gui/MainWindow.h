@@ -58,7 +58,7 @@ private:
     void refreshAllPages();
     void updateWindowTitle();
     void handleFailure(const ww::core::Error &error);
-    void runLocalDiscovery(const core::Uuid &nodeId);
+    void runDiscovery(const core::Uuid &nodeId);
     void deploySelectedPolicy();
     void aboutDialog();
     void showValidationDock();

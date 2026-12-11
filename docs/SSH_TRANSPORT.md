@@ -1,143 +1,155 @@
-# SSH transport
+# SSH transport, onboarding and remote discovery
 
-**Status: not implemented.** No code in this build opens a network connection, runs
-`ssh`, or authenticates to a remote host. This document records the design so that
-the implementation has a fixed contract to meet, and so that the documents that
-depend on it (`THREAT_MODEL.md`, `ROADMAP.md`, `DEPLOYMENT_SAFETY.md`) can be
-read without guessing.
+**Status: implemented and tested against a real host.** wulfwall discover --node <remote>
+now reads a remote system over OpenSSH, and wulfwall nodes bootstrap onboards it in one of
+two ways. The integration test drives the real CLI against a disposable Ubuntu container
+over real SSH (`tests/integration/ssh_remote.sh`).
 
-## What exists instead
+## The shape of it
 
-| Component | What it does | Limit |
+| Component | What it does |
+| --- | --- |
+| `transport::Channel` | The abstraction every remote-capable subsystem uses: `run`, `runWithInput`, `readTextFile`, `writeFile`, `pathKind`, `listFiles`, `hasTool`. A local and an SSH implementation exist; nothing above cares which it has. |
+| `transport::LocalChannel` | This machine. `privileged` is a request it cannot honour, so the command runs with Wulfwall's own privileges and discovery reports what it could not read. |
+| `transport::SshChannel` | OpenSSH as a child process, argument vector only, no shell of our own, pinned host key, batch mode. |
+| `transport::HostKeyScanner` | `ssh-keyscan` plus `ssh-keygen -lf`: a host's identity as one `SHA256:` fingerprint, in exactly the form an operator sees. |
+| `discovery::SystemDiscovery` | The collectors, unchanged in behaviour, running every command through a channel. The parsers are the same code for local and remote. |
+| `application::NodeBootstrap` | The two onboarding flows below, plus key, known_hosts and helper installation. |
+| `Workspace::channelForNode` | Picks the channel for a node and refuses a remote node that has not been bootstrapped. |
+
+## Host keys: pinned, never trusted on first use
+
+Connections are made with:
+
+    ssh -F /dev/null
+        -o BatchMode=yes                        (yes for key auth, no for the bootstrap)
+        -o StrictHostKeyChecking=yes
+        -o GlobalKnownHostsFile=/dev/null
+        -o UserKnownHostsFile=<state>/ssh/<node>.known_hosts
+        -o IdentitiesOnly=yes
+        -o PreferredAuthentications=publickey
+        -o LogLevel=ERROR
+        -i <state>/ssh/<node>.key
+        -p <port> -- <user>@<host> <quoted command>
+
+`~/.ssh/config` is ignored (`-F /dev/null`) so the operator's own SSH settings
+cannot quietly change the security properties, and the global known_hosts is disabled so
+the pin is the only source of truth. The pinned file contains exactly one line, written by
+Wulfwall:
+
+    [10.0.0.5]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI...
+
+A host that presents anything else fails the connection; ssh reports it and the transport
+maps it to `ErrorCode::HostKeyFailure`, which `isCritical()`. A node whose key is
+not pinned is never contacted: `discover` says so and stops.
+
+First contact is a two-step decision, because a fingerprint nobody looked at is not
+evidence:
+
+1. the first `nodes bootstrap` scans the host, records the key in
+   `...known_hosts.pending`, prints the fingerprint and exits `6` with instructions;
+2. the operator compares it with the machine's console and re-runs with
+   `--fingerprint SHA256:...`; the recorded key is compared with what was confirmed and
+   then promoted to the real pin.
+
+No second scan happens between the two steps. That is deliberate: a re-scan is a second
+chance for somebody else to answer, and OpenSSH 9.8+ penalises repeated unauthenticated
+connections (`PerSourcePenalties`), which is exactly what a scan looks like.
+
+## The agent account
+
+Wulfwall never uses the operator's own login. Bootstrap creates a dedicated account —
+`wulfwall-agent` by default — with:
+
+| Piece | Why |
+| --- | --- |
+| A generated Ed25519 key pair, private half at `state/ssh/<node>.key`, mode 0600 | No passwords are stored anywhere; a world-readable key is refused rather than used |
+| `usermod -aG sudo` | The operator asked for a sudo-grouped account |
+| `usermod -p '*'` | `useradd` leaves the account locked, and sshd refuses a locked account even for key logins; `*` means "no password may ever authenticate this", which is what we want |
+| `/usr/local/lib/wulfwall/ctl`, root-owned 0755 | The only program the agent may run as root |
+| `/etc/sudoers.d/wulfwall-agent`, `NOPASSWD: /usr/local/lib/wulfwall/ctl`, validated with `visudo -c` | Passwordless automation without handing out a root shell |
+
+The helper is the privilege boundary. It accepts four subcommands and validates its own
+arguments, so a compromised Wulfwall process cannot widen them by asking differently:
+
+    ctl read  <path>        read a file under the allowed roots (symlinks resolved first)
+    ctl read  --list <dir>  list a directory under the allowed roots
+    ctl write <path> <mode> atomically replace a file, content on stdin
+    ctl run   <tool> [args] run one whitelisted tool: nft, iptables, ip, ss, wg,
+                            docker, systemctl, nginx, apache2ctl, caddy, sysctl, ufw
+
+Allowed roots include `/etc/nftables*`, `/etc/nginx`, `/etc/apache2`,
+`/etc/caddy`, `/etc/docker`, `/etc/wireguard`, `/etc/sysctl.d`,
+`/var/lib/wulfwall`, `/etc/os-release` and `/usr/lib/os-release`. The
+integration test asserts the boundary: reading `/etc/shadow` through the helper is
+**refused**, and `sudo -n /bin/sh -c id` as the agent is **denied**. Writes go through
+`mktemp` + `mv` in the destination directory, so a half-written ruleset cannot
+appear.
+
+## Flow A — sudo credentials once
+
+    wulfwall nodes bootstrap --node edge-gw --address 10.0.0.5 \
+        --admin-user admin --method password --fingerprint SHA256:...
+
+1. Scan and confirm the host key (see above), pin it.
+2. Generate the key pair locally if it does not exist.
+3. Log in as the **admin account** with the password: it is written to a 0600 file inside a
+   0700 directory, ssh reads it through an `SSH_ASKPASS` helper, and both files are
+   overwritten and removed when the session ends. The password is never in argv, never in
+   the database and never in a log; the CLI reads it from **stdin**.
+4. Upload the installer script and run it once with `sudo -S sh <script>` — one
+   privileged step, so nothing secret appears in an argument list.
+5. Prove the result: log in as the agent with the key, check `id -un`, and read
+   `/etc/os-release` through the helper via `sudo -n`. Only then is the node row
+   updated.
+
+The command is idempotent: the account, key, helper and sudoers entry are all replaced in
+place, so re-running it is a repair rather than a duplicate.
+
+## Flow B — a script the operator pastes
+
+    wulfwall nodes bootstrap --node edge-gw --address 10.0.0.5 --method script
+
+Wulfwall generates the key pair and prints a self-contained POSIX `sh` script. The
+operator runs it on the target as root; it creates the same account, helper and sudoers
+entry, installs the same public key, and prints
+
+    WULFWALL_HOST_KEY=SHA256:...
+
+which the operator pastes back:
+
+    wulfwall nodes bootstrap --node edge-gw --method script --fingerprint SHA256:...
+
+That pins the key and proves the login. The script contains no secret (it is designed to be
+copied around) and the unit test validates it with `sh -n` before it can be printed.
+
+## Remote discovery
+
+    wulfwall discover --node edge-gw
+
+The collectors run unchanged, with each command routed through the channel:
+
+| Collector | Privileged? | When the agent cannot read it |
 | --- | --- | --- |
-| `transport::ProcessRunner` | Runs a **local** program with an argument vector, no shell, an enforced timeout and capped output | Local only; no SSH awareness |
-| `domain::Node` | Stores `address`, `sshPort`, `sshUser`, `sshAlias`, `proxyJump`, `authMethod`, `identityFile`, `hostKeyFingerprint` and validates them | Data only; nothing consumes it |
-| `ErrorCode` | Provides `TransportFailure`, `AuthenticationFailure`, `HostKeyFailure`; `HostKeyFailure` is classified critical by `isCritical()` | No producer yet |
-| `ConnectionState` | `unknown`/`reachable`/`degraded`/`unreachable`, shown per node | Only set to `reachable` after a *local* discovery run |
-| `AuthMethod` | `agent`, `keyfile`, `password`, `keyboard_interactive` | Stored and validated, never used to authenticate |
+| `uname -r -m`, `uname -n` | no | — |
+| `/etc/os-release` | no | warning; distribution unknown |
+| `ip -j addr`, `ip -j route` | no | warning |
+| `sysctl -n net.ipv4.ip_forward` | yes | forwarding unknown |
+| `nft -j list ruleset`, `iptables-save`, `ufw status` | yes | backend classification degrades, ownership noted |
+| `docker ps` / `inspect`, `wg show`, `ss -tulpn` | yes | warning; an empty list is never invented |
+| nginx, Apache2 and Caddy configuration | yes (helper lookup and read) | proxy inventory empty, with a warning |
+| `systemctl list-units` | no | warning |
 
-The frontends state the gap explicitly rather than failing obscurely:
+Every warning names the target, because "nft is not installed" is useless when several
+nodes are in play. The snapshot is stored per node exactly as for local discovery, so the
+node page, the topology view and the capability flags behave the same way.
 
-- `wulfwall discover --node <remote>` returns `Unsupported` with
-  *"remote discovery requires the SSH transport, which is not enabled yet; only the
-  local system can be discovered in this build"* and a non-zero exit code.
-- The GUI reports *"Remote deployment requires the SSH transport, which is not part
-  of this build"* and *"Remote discovery not enabled"*.
-- `docs/KNOWN_LIMITATIONS.md` lists it in one line.
+## What is still missing
 
-## Intended design
-
-### Process model: OpenSSH as a child process
-
-The transport will invoke the system `ssh` binary through a new
-`transport::SshTransport` class shaped like `ProcessRunner`: an argument vector,
-no shell, an enforced timeout, capped output, and a `Status`/`Result` return. No
-SSH library is planned: OpenSSH already implements the protocol, honours
-`~/.ssh/config`, and its behaviour is what operators audit.
-
-```text
-ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes \
-    -o UserKnownHostsFile=<private>/known_hosts \
-    -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3 \
-    -p <port> -l <user> <target> -- <remote command>
-```
-
-Rules for the argument vector:
-
-- Every option and value is a **separate argument**; nothing is concatenated into a
-  shell string. This is the same discipline `ProcessRunner` already enforces.
-- `<target>` is `node.sshAlias` when set (so `~/.ssh/config` supplies HostName,
-  User, Port and ProxyJump), otherwise `node.address`.
-- `<remote command>` must come from a **fixed allow-list** of command lines. No
-  discovered or operator-supplied text is ever interpolated into the remote command
-  string, because OpenSSH joins its arguments and hands them to the remote shell.
-  Where a value is unavoidable (for example a container id), it is validated against
-  a strict character class first and quoted for the remote shell explicitly.
-- `-o ProxyJump=<value>` is added when `node.proxyJump` is set and no alias is used.
-- `-o IdentitiesOnly=yes` accompanies `-i <identityFile>` so an agent cannot offer
-  unrelated keys.
-- `-tt` is added only for the interactive/MFA path described below.
-
-### Host key verification policy
-
-| Step | Behaviour |
+| Gap | Consequence |
 | --- | --- |
-| First connection to a node | The presented key is **not** trusted automatically. The operator must accept the fingerprint, which is then stored in `nodes.host_key_fingerprint` |
-| Every later connection | The key presented by the host must match the stored fingerprint; a mismatch aborts with `ErrorCode::HostKeyFailure` (critical) and nothing is executed |
-| Unknown host, strict mode | `StrictHostKeyChecking=yes` against a Wulfwall-owned `known_hosts` in a private directory (`core::Paths`, `0700`/`0600`). `StrictHostKeyChecking=no` is forbidden |
-| Changed host key | Treated as an active attack or a rebuilt host: the message says which, and the operator must clear the pin explicitly |
-
-The fingerprint column and the `HostKeyFailure` code already exist, so the pinning
-data model is in place.
-
-### Authentication
-
-Preference order, matching `AuthMethod`:
-
-1. **SSH agent** (`agent`) — default; nothing is stored or read by Wulfwall.
-2. **Private key file** (`keyfile`) — `identityFile` holds a *path*; the key itself
-   is never copied into the database, log or error message.
-3. **Keyboard-interactive / MFA** (`keyboard_interactive`) — requires a PTY
-   (`-tt`) and an interactive prompt in a terminal or dialog that is destroyed
-   afterwards. The response is never written to disk.
-4. **Password** (`password`) — last resort, same interactive handling. No
-   `sshpass`, no password in `argv`, no environment variable.
-
-Batch calls always pass `BatchMode=yes` so a missing credential fails fast instead
-of waiting for input that will never arrive.
-
-### Timeouts, cancellation and output bounds
-
-| Concern | Design |
-| --- | --- |
-| Connection timeout | `ConnectTimeout` option, default 10 s |
-| Idle connection | `ServerAliveInterval=5`, `ServerAliveCountMax=3` |
-| Whole call | The same bounded wait `ProcessRunner` uses, with `kill()` on expiry |
-| Cancellation | A cooperative flag checked between calls, plus process termination for the in-flight one; discovery is already cancellable |
-| Output | The same per-stream byte cap and `truncated` flag as `ProcessRunner` |
-| Exit codes | `0` success; `255` is SSH's own failure and must be classified from stderr into transport, authentication or host-key failure; any other non-zero is the remote command's |
-
-Repeated calls to the same node should share one connection through
-`ControlMaster`/`ControlPersist` with the socket in a private directory, so a
-discovery run does not pay the handshake cost per command.
-
-### Consumers
-
-| Feature | Would use |
-| --- | --- |
-| Remote discovery | `LocalDiscovery`'s command list, executed remotely, parsed by the same `DiscoveryParsers` |
-| Real nftables backend | `probe` (`nft -j list ruleset`), `syntaxCheck` (`nft --check -f -`), `apply`, `verify`, `persist`, `armRollback`/`rollback` |
-| Node status | A bounded probe to set `ConnectionState` |
-| Audit | Every session's outcome, without credentials |
-
-## Testing plan
-
-An `SshTransport` can be tested without a server: place a fake `ssh` executable on
-`PATH` that records its `argv` and emits canned output, then assert that
-
-- no option is ever concatenated into a shell string,
-- `StrictHostKeyChecking=no` never appears,
-- a host-key mismatch produces `HostKeyFailure` and no follow-on command,
-- a timeout produces `Timeout`/`TransportFailure` and a killed process,
-- oversized output is truncated rather than buffered.
-
-This is the same technique `ProcessRunner::findExecutable()` already allows.
-
-## What must not be built
-
-- `StrictHostKeyChecking=no`, `UserKnownHostsFile=/dev/null`, or any flag that
-  disables verification.
-- Password or passphrase values passed on the command line, in the environment, or
-  written to the database.
-- Shell string composition of remote commands, including `sh -c` wrappers around
-  interpolated data.
-- Automatic retry after a host-key failure.
-- A background daemon or an inbound listener.
-
-## Related reading
-
-- `THREAT_MODEL.md` — threats 21 and 22, both open until this exists.
-- `ROADMAP.md` — this is the first item of the next phase.
-- `FIREWALL_BACKENDS.md` — the backend contract the remote transport must feed.
-- `ROLLBACK.md` — why a remote deployment needs a rollback mechanism that does not
-  depend on the session that made the change.
+| Remote **deployment** | Policies compile for a remote node and the staged workflow runs, but `--backend nftables` still drives only the local kernel. The channel is ready for a channel-backed backend; that is the next step. |
+| No managed credentials store | Only the generated key and the operator's one-time password are handled. No vault, no agent forwarding, no MFA. |
+| One jump hop | `ProxyJump` is stored and passed through, but a multi-hop chain is untested. |
+| `ssh-keyscan` itself | The fingerprint is only as good as the operator's confirmation; the two-step flow and the out-of-band fingerprint make a careless confirmation visible rather than silent. |
+| No connection reuse | Every command opens a connection (`ControlMaster` is not used), so one discovery run costs a dozen handshakes. Fine on a LAN, noticeable over a slow link. |

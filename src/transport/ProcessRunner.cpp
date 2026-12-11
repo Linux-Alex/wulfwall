@@ -30,8 +30,24 @@ core::Result<ProcessResult> ProcessRunner::run(const QString &program, const QSt
     return run(program, arguments, Limits{});
 }
 
+core::Result<ProcessResult> ProcessRunner::runWithInput(const QString &program,
+                                                       const QStringList &arguments,
+                                                       const QByteArray &input,
+                                                       const Limits &limits)
+{
+    return runImpl(program, arguments, limits, &input);
+}
+
 core::Result<ProcessResult> ProcessRunner::run(const QString &program, const QStringList &arguments,
                                                const Limits &limits)
+{
+    return runImpl(program, arguments, limits, nullptr);
+}
+
+core::Result<ProcessResult> ProcessRunner::runImpl(const QString &program,
+                                                   const QStringList &arguments,
+                                                   const Limits &limits,
+                                                   const QByteArray *input)
 {
     const QString executable = findExecutable(program);
     if (executable.isEmpty()) {
@@ -44,13 +60,19 @@ core::Result<ProcessResult> ProcessRunner::run(const QString &program, const QSt
     process.setProgram(executable);
     process.setArguments(arguments);
     process.setProcessChannelMode(QProcess::SeparateChannels);
-    // Never inherit a shell; the program is executed directly.
-    process.setStandardInputFile(QProcess::nullDevice());
+    // Never inherit a shell; the program is executed directly. Without an input the
+    // child gets the null device, so it can never block on a terminal read.
+    if (input == nullptr)
+        process.setStandardInputFile(QProcess::nullDevice());
 
     QElapsedTimer timer;
     timer.start();
 
     process.start();
+    if (input != nullptr) {
+        process.write(*input);
+        process.closeWriteChannel();
+    }
     if (!process.waitForStarted(limits.timeoutMs)) {
         return core::fail(core::ErrorCode::TransportFailure,
                           QStringLiteral("cannot start %1: %2").arg(program, process.errorString()));

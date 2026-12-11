@@ -1,14 +1,16 @@
-// Wulfwall — read-only discovery of the local Linux system.
+// Wulfwall — read-only discovery of a target system.
 //
-// Discovery never changes the target. It runs read-only tools, records what it
-// found, and classifies ownership so that Wulfwall can later deploy without
-// touching rules it does not own.
+// Discovery never changes the target. It runs read-only tools through a command
+// channel (this machine, or a remote host over SSH), records what it found, and
+// classifies ownership so that Wulfwall can later deploy without touching rules it
+// does not own. The parsers are the same for both, because the bytes are the same.
 // SPDX-License-Identifier: MIT
 #pragma once
 
 #include "core/Error.h"
 #include "core/Ids.h"
 #include "domain/Discovery.h"
+#include "transport/Channel.h"
 
 #include <QFutureWatcher>
 #include <QObject>
@@ -31,15 +33,22 @@ struct DiscoveryOptions {
 };
 
 /// Synchronous collector. Call from a worker thread, never from the GUI thread.
-class LocalDiscovery {
+class SystemDiscovery {
 public:
-    LocalDiscovery(core::Uuid nodeId, DiscoveryOptions options = DiscoveryOptions{});
+    /// Collect from this machine.
+    SystemDiscovery(core::Uuid nodeId, DiscoveryOptions options = DiscoveryOptions{});
+    /// Collect from any target. The channel decides local versus remote.
+    SystemDiscovery(core::Uuid nodeId, std::shared_ptr<const transport::Channel> channel,
+                    DiscoveryOptions options = DiscoveryOptions{});
 
     [[nodiscard]] domain::DiscoverySnapshot collect();
 
     /// Cancel cooperatively; safe to call from another thread.
     void requestCancel() { m_cancelled->store(true); }
     [[nodiscard]] bool cancelled() const { return m_cancelled->load(); }
+    /// "local" or "ssh://user@host:port"; used in warnings so a partial result says
+    /// where it came from.
+    [[nodiscard]] QString target() const;
 
 private:
     void collectSystem(domain::DiscoverySnapshot &snapshot);
@@ -50,12 +59,18 @@ private:
     void collectProxies(domain::DiscoverySnapshot &snapshot);
     void collectServices(domain::DiscoverySnapshot &snapshot);
 
+    /// Read a configuration file from the target; \`ok\` is false when it is missing or
+    /// not readable, which callers report as a warning rather than an error.
+    [[nodiscard]] QString readConfig(const QString &path, bool privileged, bool *ok) const;
+    void warn(domain::DiscoverySnapshot &snapshot, const QString &message) const;
+
     core::Uuid m_nodeId;
+    std::shared_ptr<const transport::Channel> m_channel;
     DiscoveryOptions m_options;
     std::shared_ptr<std::atomic<bool>> m_cancelled;
 };
 
-/// Asynchronous wrapper: runs LocalDiscovery on a worker thread and delivers the
+/// Asynchronous wrapper: runs SystemDiscovery on a worker thread and delivers the
 /// snapshot on the caller's thread through a signal.
 class DiscoveryRunner : public QObject {
     Q_OBJECT
@@ -64,7 +79,11 @@ public:
     explicit DiscoveryRunner(QObject *parent = nullptr);
     ~DiscoveryRunner() override;
 
+    /// Collect from this machine.
     void start(const core::Uuid &nodeId, const DiscoveryOptions &options = DiscoveryOptions{});
+    /// Collect from a target behind a channel (local or SSH).
+    void start(const core::Uuid &nodeId, std::shared_ptr<const transport::Channel> channel,
+               const DiscoveryOptions &options = DiscoveryOptions{});
     void cancel();
     [[nodiscard]] bool isRunning() const { return m_running; }
 
@@ -75,8 +94,10 @@ signals:
     void failed(const ww::core::Error &error);
 
 private:
+    void startWith(std::shared_ptr<SystemDiscovery> collector);
+
     QFutureWatcher<ww::domain::DiscoverySnapshot> *m_watcher{nullptr};
-    std::shared_ptr<LocalDiscovery> m_collector;
+    std::shared_ptr<SystemDiscovery> m_collector;
     bool m_running{false};
 };
 

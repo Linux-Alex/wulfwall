@@ -7,7 +7,7 @@
 #include "core/Paths.h"
 #include "database/AuditRepository.h"
 #include "dialogs/Dialogs.h"
-#include "discovery/LocalDiscovery.h"
+#include "discovery/SystemDiscovery.h"
 #include "models/PolicyTableModel.h"
 
 #include <QAbstractButton>
@@ -313,7 +313,7 @@ void MainWindow::buildPages()
     m_pageIndices.insert(static_cast<int>(PageId::Dashboard), m_pages->addWidget(m_dashboard));
 
     m_nodesPage = new NodesPage(m_workspace, m_theme, m_icons);
-    connect(m_nodesPage, &NodesPage::discoverRequested, this, &MainWindow::runLocalDiscovery);
+    connect(m_nodesPage, &NodesPage::discoverRequested, this, &MainWindow::runDiscovery);
     m_pageIndices.insert(static_cast<int>(PageId::Nodes), m_pages->addWidget(m_nodesPage));
 
     m_policyEditor = new PolicyEditorPage(m_workspace, m_theme, m_icons, m_undo);
@@ -672,7 +672,7 @@ void MainWindow::buildMenus()
     connect(discover, &QAction::triggered, this, [this] {
         for (const domain::Node &node : m_workspace.nodeList()) {
             if (node.isLocal) {
-                runLocalDiscovery(node.id);
+                runDiscovery(node.id);
                 return;
             }
         }
@@ -1036,22 +1036,23 @@ void MainWindow::deploySelectedPolicy()
     }
 }
 
-void MainWindow::runLocalDiscovery(const core::Uuid &nodeId)
+void MainWindow::runDiscovery(const core::Uuid &nodeId)
 {
     const domain::Node *node = m_workspace.findNode(nodeId);
     if (node == nullptr)
         return;
-    if (!node->isLocal) {
-        QMessageBox::information(
-            this, QStringLiteral("Remote discovery not enabled"),
-            QStringLiteral("This build performs read-only discovery on the local system only. "
-                           "Remote discovery arrives with the SSH transport."));
-        return;
-    }
     if (m_busy)
         return;
+    // The channel decides local versus remote; a remote node that has not been
+    // bootstrapped fails here, with the reason, instead of pretending.
+    auto channel = m_workspace.channelForNode(nodeId);
+    if (!channel) {
+        handleFailure(channel.error());
+        return;
+    }
     m_busy = true;
-    statusBar()->showMessage(QStringLiteral("Running read-only discovery..."));
+    statusBar()->showMessage(
+        QStringLiteral("Running read-only discovery over %1...").arg((*channel)->describe()));
 
     // Runs on a worker thread; the GUI thread stays responsive.
     auto *runner = new discovery::DiscoveryRunner(this);
@@ -1147,7 +1148,7 @@ void MainWindow::runLocalDiscovery(const core::Uuid &nodeId)
                 m_busy = false;
                 handleFailure(error);
             });
-    runner->start(nodeId, options);
+    runner->start(nodeId, *channel, options);
 }
 
 void MainWindow::applyTheme(ThemeMode mode, Density density)
