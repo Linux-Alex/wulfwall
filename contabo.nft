@@ -1,0 +1,68 @@
+# Wulfwall — generated nftables ruleset
+#
+# Node ............. (unassigned)
+# Policy ........... Contabo WAN input
+# Revision ......... 0
+# Generated ........ 2026-12-13T20:49:11Z
+#
+# This file only creates the tables Wulfwall owns. It never flushes the
+# global ruleset, so Docker, systemd-networkd and third-party rules keep
+# working. Applying it twice is safe.
+table inet ww_wulfwall {
+    chain input_v4 {
+        type filter hook input priority filter; policy accept;
+        # IPv4 rules from policy "Contabo WAN input"
+        meta nfproto ipv6 return
+        # established traffic for sessions this host opened
+        ct state established,related counter accept comment "WULFWALL:wulfwall:established"
+        # loopback: the host talking to itself is never filtered
+        iifname "lo" counter accept comment "WULFWALL:wulfwall:loopback"
+        # rule 1: XRDP blocklist
+        iifname { "eth0" } ip saddr { 77.91.71.9, 184.94.220.6, 203.223.18.209, 210.180.254.249 } tcp dport { 3389 } counter log prefix "WULFWALL:wulfwall:1 " drop comment "WULFWALL:wulfwall:1"
+        # rule 2: ICMP from WAN
+        iifname { "eth0" } icmp type { echo-request } counter accept comment "WULFWALL:wulfwall:2"
+        # rule 3: WAN native TCP
+        iifname { "eth0" } tcp dport { 22, 80, 139, 443, 445, 3389, 5432, 8043, 8044, 8088, 8843, 29811, 29812, 29813, 29814, 29815, 29816, 29817 } counter accept comment "WULFWALL:wulfwall:3"
+        # rule 4: WAN native UDP
+        iifname { "eth0" } udp dport { 137, 138, 19810, 27001, 29810 } counter accept comment "WULFWALL:wulfwall:4"
+        # rule 5: Mail listeners
+        iifname { "eth0" } tcp dport { 25, 465, 587, 993, 4190 } counter accept comment "WULFWALL:wulfwall:5"
+        # rule 6: RustDesk TCP
+        iifname { "eth0" } tcp dport { 21115, 21116, 21117, 21118, 21119 } counter accept comment "WULFWALL:wulfwall:6"
+        # rule 7: RustDesk UDP
+        iifname { "eth0" } udp dport { 21116 } counter accept comment "WULFWALL:wulfwall:7"
+        # rule 8: Clavism proxy
+        iifname { "eth0" } tcp dport { 9999 } counter accept comment "WULFWALL:wulfwall:8"
+        # rule 9: WAN default deny
+        iifname { "eth0" } counter log prefix "WULFWALL:wulfwall:9 " drop comment "WULFWALL:wulfwall:9"
+        # default action for unmatched traffic
+        counter limit rate 5/second burst 10 packets log prefix "WULFWALL:wulfwall:default " accept comment "WULFWALL:wulfwall:default"
+    }
+    chain input_v6 {
+        type filter hook input priority filter; policy accept;
+        # IPv6 rules from policy "Contabo WAN input"
+        meta nfproto ipv4 return
+        # established traffic for sessions this host opened
+        ct state established,related counter accept comment "WULFWALL:wulfwall:established"
+        # loopback: the host talking to itself is never filtered
+        iifname "lo" counter accept comment "WULFWALL:wulfwall:loopback"
+        # rule 2: ICMP from WAN
+        iifname { "eth0" } icmpv6 type { echo-request } counter accept comment "WULFWALL:wulfwall:2"
+        # rule 3: WAN native TCP
+        iifname { "eth0" } tcp dport { 22, 80, 139, 443, 445, 3389, 5432, 8043, 8044, 8088, 8843, 29811, 29812, 29813, 29814, 29815, 29816, 29817 } counter accept comment "WULFWALL:wulfwall:3"
+        # rule 4: WAN native UDP
+        iifname { "eth0" } udp dport { 137, 138, 19810, 27001, 29810 } counter accept comment "WULFWALL:wulfwall:4"
+        # rule 5: Mail listeners
+        iifname { "eth0" } tcp dport { 25, 465, 587, 993, 4190 } counter accept comment "WULFWALL:wulfwall:5"
+        # rule 6: RustDesk TCP
+        iifname { "eth0" } tcp dport { 21115, 21116, 21117, 21118, 21119 } counter accept comment "WULFWALL:wulfwall:6"
+        # rule 7: RustDesk UDP
+        iifname { "eth0" } udp dport { 21116 } counter accept comment "WULFWALL:wulfwall:7"
+        # rule 8: Clavism proxy
+        iifname { "eth0" } tcp dport { 9999 } counter accept comment "WULFWALL:wulfwall:8"
+        # rule 9: WAN default deny
+        iifname { "eth0" } counter log prefix "WULFWALL:wulfwall:9 " drop comment "WULFWALL:wulfwall:9"
+        # default action for unmatched traffic
+        counter limit rate 5/second burst 10 packets log prefix "WULFWALL:wulfwall:default " accept comment "WULFWALL:wulfwall:default"
+    }
+}

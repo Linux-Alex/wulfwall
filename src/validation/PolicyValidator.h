@@ -34,7 +34,12 @@ public:
     };
 
     /// Validate object-level integrity (used for the object library panel).
-    [[nodiscard]] static ValidationReport validateObjects(const domain::ObjectIndex &index);
+    ///
+    /// a only limits the report to objects the policy actually references (and their group
+    /// members). Without it every object in the library is checked, which is what the object
+    /// panel wants; with it, warnings about unrelated demo objects stay out of a policy review.
+    [[nodiscard]] static ValidationReport validateObjects(const domain::ObjectIndex &index,
+                                                          const QSet<core::Uuid> &only = {});
 
     /// Validate a whole policy with explicit target context.
     [[nodiscard]] static ValidationReport validate(const domain::Policy &policy,

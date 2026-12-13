@@ -371,6 +371,13 @@ validation::PolicyValidator::Options Workspace::validatorOptions() const
         options.backend = node->backend;
         options.dockerPresent = node->capabilities.docker;
     }
+    // The management path the compiler prepends to every artefact. Without it the lockout
+    // analysis cannot tell "a deny would cut me off" from "a deny runs after the allow the
+    // compiler adds by construction".
+    if (!m_managementSources.isEmpty() && m_managementPort > 0) {
+        options.operatorAddresses = m_managementSources;
+        options.managementPorts = {m_managementPort};
+    }
     return options;
 }
 

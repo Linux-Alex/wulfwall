@@ -98,6 +98,16 @@ firewall tooling, plus an ordinary `lab` account in sudo — publishes it on
 | an unpinned node is refused | the transport never falls back to trusting anything |
 | script bootstrap | the generated script runs on the target, prints the fingerprint, and the pasted-back value completes it |
 | helper boundary | `/etc/shadow` cannot be read and the agent cannot sudo an arbitrary command |
+| remote deployment | the artefact reaches the target's kernel, the table exists, the `WULFWALL:` markers are in `nft list ruleset`, the ruleset was persisted, and a second deployment reports no drift |
+| the iptables emitter | the generated `iptables-restore` file passes `iptables-restore --test` on the target and touches no built-in chain |
+
+Two lessons this script taught, both now encoded in it. It asserted the phrase
+`deployment complete`, which the CLI never prints — the real success line is
+`outcome: Succeeded` — so the check only passed because a fallback clause accepted any
+exit code of zero; an assertion that cannot fail is worse than none. And it matched
+kernel state with `nft list ruleset | grep -q …` under `pipefail`, where the writer can be
+killed by SIGPIPE after grep has already matched, turning a successful match into a red
+test. It now captures the output first and matches second.
 
 Docker unavailable means exit code 77 and a skipped test; the container is removed on exit
 unless `WULFWALL_LAB_KEEP=1`. Nothing touches the host firewall or the host's SSH

@@ -41,8 +41,13 @@ bool covers(const QList<core::Uuid> &covering, const QList<core::Uuid> &covered)
 {
     if (covering == covered)
         return true;
+    // An empty column or an explicit Any means "everything", so it is only covered by
+    // another "everything". Comparing key sets alone reported a broad rule as covered by
+    // a narrow one, because an empty set contains no key that could be missing.
     if (isAnyRef(covering))
         return true;
+    if (isAnyRef(covered))
+        return false;
     const QSet<QString> outer = keySet(covering);
     for (const QString &key : keySet(covered)) {
         if (!outer.contains(key))
@@ -56,6 +61,24 @@ struct RuleRefs {
     int number{0};
 };
 
+/// True when a service spec actually matches this port. An ICMP or bare-protocol spec has
+/// no ports at all, and treating it as "every port" reported an ICMP rule as exposing the
+/// database and cache ports.
+bool specCoversPort(const domain::ServiceSpec &spec, int port)
+{
+    switch (spec.protocol) {
+    case domain::ServiceProtocol::Icmp:
+    case domain::ServiceProtocol::Icmpv6:
+    case domain::ServiceProtocol::Protocol:
+        return false;
+    case domain::ServiceProtocol::Tcp:
+    case domain::ServiceProtocol::Udp:
+    case domain::ServiceProtocol::Any:
+        return spec.isPortless() || (spec.firstPort <= port && spec.lastPort >= port);
+    }
+    return false;
+}
+
 QString ruleLabel(int number, const domain::Rule &rule)
 {
     const QString name = rule.name.trimmed();
@@ -65,10 +88,13 @@ QString ruleLabel(int number, const domain::Rule &rule)
 
 } // namespace
 
-ValidationReport PolicyValidator::validateObjects(const domain::ObjectIndex &index)
+ValidationReport PolicyValidator::validateObjects(const domain::ObjectIndex &index,
+                                                  const QSet<core::Uuid> &only)
 {
     ValidationReport report;
     for (const domain::NetworkObject &object : index.all()) {
+        if (!only.isEmpty() && !only.contains(object.id))
+            continue;
         const auto status = object.validate();
         if (!status) {
             auto issue = makeIssue(Severity::Error, codes::InvalidObjectValue,
@@ -109,6 +135,8 @@ ValidationReport PolicyValidator::validateObjects(const domain::ObjectIndex &ind
         }
     }
     for (const core::Uuid &groupId : index.cyclicGroups()) {
+        if (!only.isEmpty() && !only.contains(groupId))
+            continue;
         const domain::NetworkObject *group = index.find(groupId);
         auto issue = makeIssue(Severity::Error, codes::GroupCycle,
                                QStringLiteral("group \"%1\" is part of a membership cycle")
@@ -130,8 +158,32 @@ ValidationReport PolicyValidator::validate(const domain::Policy &policy,
                                              const domain::ObjectIndex &index,
                                              const Options &options)
 {
-    ValidationReport report = validateObjects(index);
     const QList<const domain::Rule *> rules = policy.allRules();
+
+    // Only the objects this policy touches are reviewed: a workspace usually holds a
+    // library far wider than one policy, and a warning about an object nothing references
+    // is noise in a deployment decision.
+    QSet<core::Uuid> referenced;
+    {
+        QList<core::Uuid> queue;
+        for (const domain::Rule *rule : rules) {
+            queue.append(rule->sources);
+            queue.append(rule->destinations);
+            queue.append(rule->services);
+            queue.append(rule->zones);
+        }
+        while (!queue.isEmpty()) {
+            const core::Uuid id = queue.takeFirst();
+            if (id.isNull() || id == domain::anyObjectId() || referenced.contains(id))
+                continue;
+            referenced.insert(id);
+            if (const domain::NetworkObject *object = index.find(id)) {
+                for (const core::Uuid &member : object->members)
+                    queue.append(member);
+            }
+        }
+    }
+    ValidationReport report = validateObjects(index, referenced);
     QList<const domain::Rule *> activeRules;
     for (const domain::Rule *rule : rules) {
         if (rule->enabled)
@@ -486,9 +538,7 @@ ValidationReport PolicyValidator::validate(const domain::Policy &policy,
                     continue;
                 const bool hit = std::any_of(services->cbegin(), services->cend(),
                                              [port](const domain::ServiceSpec &spec) {
-                                                 return spec.isPortless()
-                                                     || (spec.firstPort <= port
-                                                         && spec.lastPort >= port);
+                                                 return specCoversPort(spec, port);
                                              });
                 if (hit)
                     return true;
@@ -496,26 +546,28 @@ ValidationReport PolicyValidator::validate(const domain::Policy &policy,
             return false;
         };
 
-        // Ordering matters: a rule that terminates all traffic *before* the
-        // management allow makes that allow unreachable, which is the lockout.
-        bool managementAllowed = false;
+        // A port is reachable when an earlier enabled allow covers it, whatever its source
+        // set: that is what the allow says. The dangerous shape is the opposite one -- a
+        // deny covering the port that arrives before any allow does.
+        bool portAllowed = false;
         bool terminatedFirst = false;
         for (const domain::Rule *rule : activeRules) {
             if (rule->action == domain::RuleAction::Allow) {
-                if (ruleCoversPort(*rule) && !rule->sources.isEmpty())
-                    managementAllowed = true;
+                if (ruleCoversPort(*rule))
+                    portAllowed = true;
                 continue;
             }
-            if (isAnyRef(rule->sources) && isAnyRef(rule->destinations) && isAnyRef(rule->services)) {
-                if (!managementAllowed)
-                    terminatedFirst = true;
+            if (ruleCoversPort(*rule) && isAnyRef(rule->sources) && !portAllowed) {
+                terminatedFirst = true;
                 break;
             }
-            if (ruleCoversPort(*rule) && isAnyRef(rule->sources) && !managementAllowed)
-                terminatedFirst = true;
         }
+        // Every artefact the compiler emits starts with an allow for the management path,
+        // before any policy rule, so a known path cannot be cut by a deny below it.
+        const bool managementKept =
+            !options.operatorAddresses.isEmpty() && options.managementPorts.contains(port);
 
-        if (terminatedFirst) {
+        if (terminatedFirst && !managementKept) {
             auto issue = makeIssue(Severity::Critical, codes::SshLockout,
                                    QStringLiteral("management port %1 is denied before any rule "
                                                   "allows it; deploying would lock you out")
@@ -524,10 +576,9 @@ ValidationReport PolicyValidator::validate(const domain::Policy &policy,
             issue.hint = QStringLiteral("Move the management allow above the deny, or restrict the "
                                         "deny's sources. Wulfwall also arms a rollback timer.");
             report.add(std::move(issue));
-        } else if (!managementAllowed) {
+        } else if (!portAllowed && !managementKept) {
             auto issue = makeIssue(Severity::Warning, codes::SshExposure,
-                                   QStringLiteral("no enabled rule allows management port %1 from a "
-                                                  "defined source set")
+                                   QStringLiteral("no enabled rule allows management port %1")
                                        .arg(port));
             issue.policyId = policy.id;
             issue.hint = QStringLiteral("Add an explicit allow for your trusted management sources.");
@@ -547,8 +598,7 @@ ValidationReport PolicyValidator::validate(const domain::Policy &policy,
                     continue;
                 exposes = std::any_of(services->cbegin(), services->cend(),
                                       [port](const domain::ServiceSpec &spec) {
-                                          return spec.isPortless()
-                                              || (spec.firstPort <= port && spec.lastPort >= port);
+                                          return specCoversPort(spec, port);
                                       });
             }
             if (!exposes)

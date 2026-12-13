@@ -124,16 +124,26 @@ without a GUI.
 | `policy list` | Name, target node, rule count and state |
 | `policy validate [--policy <name>]` | Prints every finding; exits `3` when deployment is blocked |
 | `policy diff [--policy <name>]` | Compiles the draft and diffs it against the last deployed artefact |
-| `policy compile [--policy <name>] [--emit iptables-nft]` | Prints the artefact a deployment would apply: access tables plus the NAT policy assigned to the same node. `--emit iptables-nft` prints the `iptables-restore` form instead — reviewable, not yet deployable |
+| `policy compile [--policy <name>] [--emit iptables-nft]` | Prints the artefact a deployment would apply: access tables plus the NAT policy assigned to the same node. `--emit iptables-nft` prints the `iptables-restore` form instead |
+
+Two flags apply to `validate`, `diff` and `compile`, and both describe the file that
+will actually be applied rather than the draft:
+
+| Flag | Effect |
+| --- | --- |
+| `--default-action allow\|deny` | The verdict for traffic no rule matched. Deny is the default. Allow is the right choice when the host already has its own policy: the implicit verdict covers every interface, while the existing policy may be scoped to one |
+| `--management-source <ip> [--management-port <n>]` | The address Wulfwall deploys from. It is compiled in as an allow above every policy rule, and the lockout analysis then describes that artefact instead of guessing |
 
 ```text
-$ wulfwall policy validate
-Policy: Edge access policy
-0 critical, 0 error(s), 3 warning(s), 0 note(s)
-  [Warning ] group "Container web tier" has no members
-  [Warning ] dynamic object "Container web tier" has not been resolved
-  [Warning ] dynamic object "intranet.example.com" has not been resolved
+$ wulfwall --policy "Contabo WAN input" policy validate --management-source 203.0.113.9
+Policy: Contabo WAN input
+0 critical, 0 error(s), 2 warning(s), 0 note(s)
+  [Warning ] rule 3 ("WAN native TCP") allows port 22 from any source
+  [Warning ] rule 3 ("WAN native TCP") allows port 5432 from any source
 ```
+
+Only objects the policy references are reviewed, so a warning about an unrelated
+library object cannot block a deployment.
 
 ### `deploy --node <name>`
 

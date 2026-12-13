@@ -18,6 +18,9 @@ private slots:
     void shadowedRuleIsReported();
     void addressFamilyMismatchIsReported();
     void sshLockoutIsCritical();
+    void managementPathPreventsTheLockoutVerdict();
+    void icmpRuleDoesNotExposePorts();
+    void broadRuleIsNotCoveredByANarrowOne();
     void dockerPresenceWarns();
     void reportJsonIsWellFormed();
 };
@@ -185,6 +188,120 @@ void TestValidation::sshLockoutIsCritical()
     }
     QVERIFY(critical);
     QVERIFY(report.blocksDeployment());
+}
+
+void TestValidation::managementPathPreventsTheLockoutVerdict()
+{
+    // The compiler emits an allow for the management path before every policy rule, so a
+    // deny-all below it cannot cut that path. Reporting a lockout anyway is a false
+    // critical, and a critical blocks the deployment of a perfectly good policy.
+    ww::test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+    const domain::Policy policy = workspace->policy();
+
+    domain::Rule denyAll;
+    denyAll.id = core::newUuid();
+    denyAll.name = QStringLiteral("Deny everything first");
+    denyAll.action = domain::RuleAction::Deny;
+    denyAll.sources = {domain::anyObjectId()};
+    denyAll.destinations = {domain::anyObjectId()};
+    denyAll.services = {domain::anyObjectId()};
+    db::Transaction transaction(workspace->database());
+    QVERIFY(workspace->policies().insertRule(policy.sections.first().id, denyAll, 1).has_value());
+    QVERIFY(transaction.commit().has_value());
+    QVERIFY(workspace->reloadPolicy().has_value());
+
+    validation::PolicyValidator::Options options = workspace->validatorOptions();
+    options.operatorAddresses = {QStringLiteral("203.0.113.9")};
+    options.managementPorts = {22};
+    const auto report = validation::PolicyValidator::validate(
+        workspace->policy(), workspace->objectIndex(), options);
+    for (const validation::ValidationIssue &issue : report.issues()) {
+        QVERIFY2(issue.code != QString::fromLatin1(validation::codes::SshLockout),
+                 qPrintable(issue.message));
+    }
+    QVERIFY(!report.blocksDeployment());
+}
+
+void TestValidation::icmpRuleDoesNotExposePorts()
+{
+    // An ICMP service has no ports. Reading it as "every port" reported ICMP rules as
+    // exposing MySQL, Redis and the rest to the internet.
+    ww::test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+    const domain::NetworkObject *icmp = nullptr;
+    for (const domain::NetworkObject &object : workspace->objectList()) {
+        if (object.type == domain::ObjectType::IcmpService)
+            icmp = &object;
+    }
+    QVERIFY(icmp != nullptr);
+
+    domain::Rule ping;
+    ping.id = core::newUuid();
+    ping.name = QStringLiteral("Ping from anywhere");
+    ping.action = domain::RuleAction::Allow;
+    ping.services = {icmp->id};
+    db::Transaction transaction(workspace->database());
+    QVERIFY(workspace->policies()
+                .insertRule(workspace->policy().sections.first().id, ping, 1)
+                .has_value());
+    QVERIFY(transaction.commit().has_value());
+    QVERIFY(workspace->reloadPolicy().has_value());
+
+    const auto report = validation::PolicyValidator::validate(
+        workspace->policy(), workspace->objectIndex(), workspace->validatorOptions());
+    for (const validation::ValidationIssue &issue : report.issues()) {
+        if (issue.code != QString::fromLatin1(validation::codes::PublicExposure))
+            continue;
+        QVERIFY2(!issue.message.contains(QStringLiteral("3306")),
+                 qPrintable(issue.message));
+    }
+}
+
+void TestValidation::broadRuleIsNotCoveredByANarrowOne()
+{
+    // An empty column means "any". Comparing reference sets alone said a narrow rule
+    // covered an any/any rule, because an empty set has no key that could be missing.
+    ww::test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+    const domain::NetworkObject *host = nullptr;
+    for (const domain::NetworkObject &object : workspace->objectList()) {
+        if (object.type == domain::ObjectType::Ipv4Host)
+            host = &object;
+    }
+    QVERIFY(host != nullptr);
+
+    domain::Rule narrow;
+    narrow.id = core::newUuid();
+    narrow.name = QStringLiteral("Narrow deny");
+    narrow.action = domain::RuleAction::Deny;
+    narrow.sources = {host->id};
+
+    domain::Rule broad;
+    broad.id = core::newUuid();
+    broad.name = QStringLiteral("Broad deny");
+    broad.action = domain::RuleAction::Deny;
+
+    const core::Uuid sectionId = workspace->policy().sections.first().id;
+    db::Transaction transaction(workspace->database());
+    QVERIFY(workspace->policies().insertRule(sectionId, narrow, 1).has_value());
+    QVERIFY(workspace->policies()
+                .insertRule(sectionId, broad,
+                            static_cast<int>(workspace->policy().ruleCount()) + 1)
+                .has_value());
+    QVERIFY(transaction.commit().has_value());
+    QVERIFY(workspace->reloadPolicy().has_value());
+
+    const auto report = validation::PolicyValidator::validate(
+        workspace->policy(), workspace->objectIndex(), workspace->validatorOptions());
+    for (const validation::ValidationIssue &issue : report.issues()) {
+        if (issue.code != QString::fromLatin1(validation::codes::ShadowedRule))
+            continue;
+        // The broad rule may legitimately cover later rules; what it must never be is the
+        // one reported as covered.
+        QVERIFY2(!issue.message.contains(QStringLiteral("(\"Broad deny\") is fully covered")),
+                 qPrintable(issue.message));
+    }
 }
 
 void TestValidation::dockerPresenceWarns()

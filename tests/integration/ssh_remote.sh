@@ -224,21 +224,32 @@ fi
 echo "== a deployment over SSH reaches the target's kernel"
 # The lab is reached through a published port, so the address the target sees is the
 # docker bridge, not the loopback route this machine uses.
+#
+# The rollback timer is deliberately long: with ASan the staged workflow (two SSH
+# round-trips per stage, a syntax check on the target) can outlast a short timer, and a
+# timer that fires mid-test restores the previous ruleset while the checks below are
+# still reading the kernel -- which looks exactly like "the rules never arrived".
 out="$(run_cli deploy --node lab --backend nftables --persist /etc/nftables.d/wulfwall.nft \
-        --management-source 172.17.0.1 --management-port 22 --rollback 30 --yes)"
+        --management-source 172.17.0.1 --management-port 22 --rollback 300 --yes)"
 status=$?
-if [[ $status -eq 0 && "$(both_streams)" == *"deployment complete"* ]] || [[ $status -eq 0 ]]; then
+if [[ $status -eq 0 && "$(both_streams)" == *"outcome: Succeeded"* ]]; then
     ok "deployment completed over SSH"
 else
     fail "remote deployment failed (exit $status): $(both_streams)"
 fi
-if docker exec wulfwall-lab nft list tables 2>/dev/null | grep -q 'ww_wulfwall'; then
+# Capture first, match second: piping into 'grep -q' returns grep's early exit to the
+# pipeline, and under pipefail a writer killed by SIGPIPE turns a successful match into a
+# failed test. Reading the whole state once costs nothing here.
+tables="$(docker exec wulfwall-lab nft list tables 2>/dev/null || true)"
+if [[ "$tables" == *"ww_wulfwall"* ]]; then
     ok "the managed table exists on the target"
 else
     fail "the managed table is not on the target"
 fi
-if docker exec wulfwall-lab nft list ruleset 2>/dev/null | grep -q 'comment "WULFWALL:'; then
-    ok "the rules carry their kernel-visible markers"
+ruleset="$(docker exec wulfwall-lab nft list ruleset 2>/dev/null || true)"
+markers="$(printf '%s\n' "$ruleset" | grep -c 'comment "WULFWALL:' || true)"
+if [[ "${markers:-0}" -gt 0 ]]; then
+    ok "the rules carry their kernel-visible markers ($markers)"
 else
     fail "no rule marker reached the kernel"
 fi
@@ -249,7 +260,7 @@ else
 fi
 # A second deployment must not report drift.
 out="$(run_cli deploy --node lab --backend nftables --persist /etc/nftables.d/wulfwall.nft \
-        --management-source 172.17.0.1 --management-port 22 --rollback 30 --yes)"
+        --management-source 172.17.0.1 --management-port 22 --rollback 300 --yes)"
 status=$?
 if [[ $status -eq 0 ]]; then
     ok "a repeated deployment is idempotent (no drift, no error)"

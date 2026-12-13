@@ -707,6 +707,15 @@ int CliRunner::handlePolicy(const QStringList &args)
             return failure(status.error());
     }
 
+    // Both the analysis and the artefact have to know the path Wulfwall itself deploys
+    // through: the compiler prepends an allow for it, and the lockout analysis is only
+    // meaningful when it describes the file that will be applied.
+    const QString managementSource = optionValue(QStringLiteral("management-source"));
+    if (!managementSource.isEmpty()) {
+        const int explicitPort = optionValue(QStringLiteral("management-port")).toInt();
+        workspace.setManagementPath({managementSource}, explicitPort > 0 ? explicitPort : 22);
+    }
+
     if (action == QStringLiteral("validate")) {
         const auto report = validation::PolicyValidator::validate(
             workspace.policy(), workspace.objectIndex(), workspace.validatorOptions());
