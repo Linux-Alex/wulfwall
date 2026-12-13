@@ -18,6 +18,7 @@
 #pragma once
 
 #include "deployment/FirewallBackend.h"
+#include "transport/Channel.h"
 
 #include <QString>
 #include <QStringList>
@@ -47,6 +48,10 @@ public:
         /// Binary used for every nft invocation (a wrapper can be substituted in tests).
         QString nftBinary{QStringLiteral("nft")};
         int commandTimeoutMs{8000};
+        /// Where the commands and files go. The local channel (the default) drives this
+        /// machine; an SSH channel drives a bootstrapped remote target, which is what makes
+        /// remote deployment the same code as local deployment.
+        std::shared_ptr<const transport::Channel> channel;
     };
 
     explicit NftablesBackend(Options options);
@@ -76,6 +81,8 @@ public:
     /// declared identity is verified instead; without one the result is Unknown, and
     /// the backend then refuses to act.
     [[nodiscard]] static NamespaceState networkNamespaceState(const QString &declaredId = {});
+    /// True when the target is a remote host reached over an SSH channel.
+    [[nodiscard]] bool isRemote() const;
     /// True while the rollback marker exists.
     [[nodiscard]] bool rollbackArmed() const;
     /// Every nft invocation performed, in order. Used by the tests and the audit log.
@@ -91,6 +98,9 @@ private:
     [[nodiscard]] core::Result<QString> runNft(const QStringList &arguments) const;
     [[nodiscard]] core::Result<QString> listRuleset() const;
     [[nodiscard]] core::Status removeOwnedTables() const;
+    /// Write the candidate where the target can read it (local work dir or the helper's root).
+    [[nodiscard]] core::Status writeCandidate(const QString &content) const;
+    [[nodiscard]] QString targetDir() const;
     [[nodiscard]] QString markerPath() const;
     [[nodiscard]] QString backupPath() const;
     [[nodiscard]] QString candidatePath() const;

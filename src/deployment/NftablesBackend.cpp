@@ -4,6 +4,8 @@
 
 #include "core/Logging.h"
 #include "core/Paths.h"
+#include "transport/LocalChannel.h"
+#include "transport/PrivilegedHelper.h"
 #include "transport/ProcessRunner.h"
 
 #include <QCoreApplication>
@@ -77,31 +79,62 @@ NftablesBackend::NftablesBackend(Options options) : m_options(std::move(options)
 {
     if (m_options.nftBinary.isEmpty())
         m_options.nftBinary = QStringLiteral("nft");
+    if (!m_options.channel)
+        m_options.channel = transport::localChannel();
+}
+
+bool NftablesBackend::isRemote() const
+{
+    return m_options.channel != nullptr && m_options.channel->isRemote();
+}
+
+/// Directory for candidates, backups and markers on the target. A remote target can only
+/// write inside the helper's roots, so the documented /var/lib/wulfwall is used there.
+QString NftablesBackend::targetDir() const
+{
+    if (isRemote())
+        return transport::privileged::persistDir();
+    return m_options.workDir;
 }
 
 NftablesBackend::~NftablesBackend() = default;
 
 QString NftablesBackend::markerPath() const
 {
-    return m_options.workDir + QStringLiteral("/rollback.armed");
+    return targetDir() + QStringLiteral("/rollback.armed");
 }
 
 QString NftablesBackend::backupPath() const
 {
-    return m_options.workDir + QStringLiteral("/rollback-restore.nft");
+    return targetDir() + QStringLiteral("/rollback-restore.nft");
 }
 
 QString NftablesBackend::candidatePath() const
 {
-    return m_options.workDir + QStringLiteral("/candidate.nft");
+    return targetDir() + QStringLiteral("/candidate.nft");
+}
+
+core::Status NftablesBackend::writeCandidate(const QString &content) const
+{
+    if (isRemote()) {
+        return m_options.channel->writeFile(candidatePath(), content.toUtf8(), 0600,
+                                           /*privileged=*/true);
+    }
+    return core::Paths::writePrivateFile(candidatePath(), content.toUtf8(),
+                                         QStringLiteral("nft candidate"));
 }
 
 core::Status NftablesBackend::ensureAllowed(const char *operation) const
 {
-    if (m_options.workDir.isEmpty()) {
+    if (m_options.workDir.isEmpty() && !isRemote()) {
         return core::fail(core::ErrorCode::InvalidArgument,
                           QStringLiteral("no work directory configured"), kContext);
     }
+    // A remote target is a different machine: it was bootstrapped by the operator, which
+    // *is* the consent, and the namespace guard below exists to protect this machine's
+    // own kernel from an accidental local deployment.
+    if (isRemote())
+        return core::okStatus();
     if (!m_options.requireIsolatedNetns)
         return core::okStatus(); // explicit, auditable opt-in to acting on the host
     const auto operationName = QString::fromUtf8(operation);
@@ -129,8 +162,11 @@ core::Status NftablesBackend::ensureAllowed(const char *operation) const
 
 core::Result<QString> NftablesBackend::runNft(const QStringList &arguments) const
 {
-    const auto result = transport::ProcessRunner::run(
-        m_options.nftBinary, arguments, {m_options.commandTimeoutMs, 8 * 1024 * 1024});
+    // Privileged on a remote target (through the agent's helper), an ordinary process
+    // locally. The channel decides; the backend does not care which.
+    const auto result = m_options.channel->run(
+        m_options.nftBinary, arguments, {m_options.commandTimeoutMs, 8 * 1024 * 1024},
+        /*privileged=*/true);
     if (!result) {
         return core::fail(result.error().code(), result.error().message(), kContext);
     }
@@ -203,11 +239,9 @@ core::Status NftablesBackend::syntaxCheck(const compiler::CompiledRuleset &rules
 {
     if (const auto status = ensureAllowed("syntax check"); !status)
         return status;
-    // The candidate must never contain a global flush; the structural check runs in
-    // the compiler, and this is the native validation on top of it.
-    const auto written = core::Paths::writePrivateFile(candidatePath(), ruleset.content.toUtf8(),
-                                                      QStringLiteral("nft candidate"));
-    if (!written)
+    // The candidate must never contain a global flush; the structural check runs in the
+    // compiler, and this is the native validation on top of it.
+    if (const auto written = writeCandidate(ruleset.content); !written)
         return written;
     const auto result = runNft({QStringLiteral("-c"), QStringLiteral("-f"), candidatePath()});
     if (!result)
@@ -229,9 +263,7 @@ core::Status NftablesBackend::apply(const compiler::CompiledRuleset &ruleset)
     // this application does not own is left exactly as it is.
     if (const auto status = removeOwnedTables(); !status)
         return status;
-    const auto written = core::Paths::writePrivateFile(candidatePath(), ruleset.content.toUtf8(),
-                                                      QStringLiteral("nft candidate"));
-    if (!written)
+    if (const auto written = writeCandidate(ruleset.content); !written)
         return written;
     const auto result = runNft({QStringLiteral("-f"), candidatePath()});
     if (!result)
@@ -328,6 +360,32 @@ core::Status NftablesBackend::armRollback(const BackendState &previous, int time
                           QStringLiteral("rollback timeout must be between 10 and 3600 seconds"),
                           kContext);
     }
+    if (isRemote()) {
+        // One restore file plus one detached watchdog, both through the helper: the
+        // watchdog must survive the session that armed it, and it must run as root.
+        const QString restore = previous.runningConfig.trimmed();
+        const QStringList candidates{backupPath()};
+        if (const auto written = m_options.channel->writeFile(
+                backupPath(), restore.toUtf8(), 0600, /*privileged=*/true);
+            !written) {
+            return written;
+        }
+        const auto armed = m_options.channel->run(
+            QStringLiteral("sudo"),
+            {QStringLiteral("-n"), transport::privileged::ctlPath(), QStringLiteral("arm"),
+             QString::number(timeoutSeconds), backupPath()},
+            {m_options.commandTimeoutMs, 64 * 1024}, /*privileged=*/false);
+        if (!armed)
+            return core::fail(armed.error().code(), armed.error().message(), kContext);
+        if (!armed->succeeded()) {
+            return core::fail(core::ErrorCode::DeploymentFailure,
+                              QStringLiteral("cannot arm the remote rollback: %1")
+                                  .arg(armed->errorText().trimmed().left(300)),
+                              kContext);
+        }
+        qCInfo(lcDeployment) << "armed remote rollback on" << m_options.channel->describe();
+        return core::okStatus();
+    }
     const auto dirStatus =
         core::Paths::ensurePrivateDir(m_options.workDir, QStringLiteral("deployment work dir"));
     if (!dirStatus)
@@ -386,6 +444,21 @@ core::Status NftablesBackend::armRollback(const BackendState &previous, int time
 
 core::Status NftablesBackend::disarmRollback()
 {
+    if (isRemote()) {
+        const auto disarmed = m_options.channel->run(
+            QStringLiteral("sudo"),
+            {QStringLiteral("-n"), transport::privileged::ctlPath(), QStringLiteral("disarm")},
+            {m_options.commandTimeoutMs, 64 * 1024}, /*privileged=*/false);
+        if (!disarmed)
+            return core::fail(disarmed.error().code(), disarmed.error().message(), kContext);
+        if (!disarmed->succeeded()) {
+            return core::fail(core::ErrorCode::IoFailure,
+                              QStringLiteral("cannot disarm the remote rollback: %1")
+                                  .arg(disarmed->errorText().trimmed().left(300)),
+                              kContext);
+        }
+        return core::okStatus();
+    }
     // Removing the marker is what disarms the watchdog: it checks for the file before
     // restoring anything.
     if (QFileInfo::exists(markerPath()) && !QFile::remove(markerPath())) {
@@ -398,6 +471,10 @@ core::Status NftablesBackend::disarmRollback()
 
 bool NftablesBackend::rollbackArmed() const
 {
+    if (isRemote()) {
+        const auto kind = m_options.channel->pathKind(markerPath(), /*privileged=*/true);
+        return kind && *kind != transport::Channel::PathKind::Missing;
+    }
     return QFileInfo::exists(markerPath());
 }
 
@@ -405,6 +482,24 @@ core::Status NftablesBackend::rollback()
 {
     if (const auto status = ensureAllowed("rollback"); !status)
         return status;
+    if (isRemote()) {
+        if (const auto removed = removeOwnedTables(); !removed)
+            return core::fail(core::ErrorCode::RollbackFailure, removed.error().message(), kContext);
+        const auto restored = m_options.channel->run(
+            QStringLiteral("sudo"),
+            {QStringLiteral("-n"), transport::privileged::ctlPath(), QStringLiteral("run"),
+             QStringLiteral("nft"), QStringLiteral("-f"), backupPath()},
+            {m_options.commandTimeoutMs, 128 * 1024}, /*privileged=*/false);
+        if (!restored)
+            return core::fail(restored.error().code(), restored.error().message(), kContext);
+        if (!restored->succeeded()) {
+            return core::fail(core::ErrorCode::RollbackFailure,
+                              QStringLiteral("the remote restore failed: %1")
+                                  .arg(restored->errorText().trimmed().left(300)),
+                              kContext);
+        }
+        return disarmRollback();
+    }
     const QFileInfo backup(backupPath());
     if (!backup.isFile()) {
         return core::fail(core::ErrorCode::RollbackFailure,
@@ -439,8 +534,14 @@ core::Status NftablesBackend::persist(const compiler::CompiledRuleset &ruleset)
                           kContext);
     }
     const auto guardStatus = ensureAllowed("persist");
-    if (!guardStatus && m_options.requireIsolatedNetns)
+    if (!guardStatus && m_options.requireIsolatedNetns && !isRemote())
         return guardStatus;
+    if (isRemote()) {
+        // A boot configuration has to be readable by the boot loader, so 0644, and it
+        // goes through the helper because the target path is root-owned.
+        return m_options.channel->writeFile(m_options.persistPath, ruleset.content.toUtf8(),
+                                          0644, /*privileged=*/true);
+    }
     return core::Paths::writePrivateFile(m_options.persistPath, ruleset.content.toUtf8(),
                                         QStringLiteral("persisted ruleset"));
 }

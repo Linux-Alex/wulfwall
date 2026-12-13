@@ -75,6 +75,10 @@ inline QString persistDir() { return QStringLiteral("/var/lib/wulfwall"); }
 # Every subcommand validates its own arguments: this is the only thing the agent
 # user can run as root.
 set -eu
+# A non-login shell on Debian and Ubuntu has no /usr/sbin, and every tool this helper
+# runs lives there. Set the path explicitly instead of trusting the caller's.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
 
 roots="/etc/nftables /etc/nftables.conf /etc/wulfwall /etc/nginx /etc/apache2 /etc/caddy /etc/docker /etc/wireguard /etc/os-release /usr/lib/os-release /etc/sysctl.d /var/lib/wulfwall /run/wulfwall /usr/local/lib/wulfwall"
 
@@ -90,7 +94,7 @@ in_roots() {
 }
 
 usage() {
-    echo "usage: ctl read <path> | ctl read --list <dir> | ctl write <path> <mode> | ctl run <tool> [args]" >&2
+    echo "usage: ctl read <path> | ctl read --list <dir> | ctl write <path> <mode> | ctl run <tool> [args] | ctl arm <seconds> <restore> | ctl disarm" >&2
     exit 64
 }
 
@@ -131,6 +135,54 @@ write)
     mv -f -- "$tmp" "$target"
     trap - EXIT
     ;;
+arm)
+    # Arm the rollback watchdog for a remote deployment: the restore file is one
+    # Wulfwall wrote under /var/lib/wulfwall, and the watchdog runs nft on it after a
+    # delay unless a disarm removes the marker first. Detached, so it survives the
+    # session that armed it.
+    [ "$#" -eq 2 ] || usage
+    seconds=$1
+    restore=$2
+    case $seconds in ''|*[!0-9]*) echo "refused: seconds must be a number" >&2; exit 65 ;; esac
+    [ "$seconds" -ge 10 ] && [ "$seconds" -le 3600 ] \
+        || { echo "refused: seconds must be between 10 and 3600" >&2; exit 65; }
+    in_roots "$restore" || { echo "refused: $restore is outside the Wulfwall roots" >&2; exit 65; }
+    [ -f "$restore" ] || { echo "missing: $restore" >&2; exit 66; }
+    marker=/var/lib/wulfwall/rollback.armed
+    mkdir -p /var/lib/wulfwall
+    date -u +%Y-%m-%dT%H:%M:%SZ > "$marker"
+    chmod 0600 "$marker"
+    # The restore only re-adds what was running before. When the deployment is what
+    # blocked this session, that is not enough: the tables Wulfwall created have to be
+    # removed first, exactly like the local watchdog does. Found the hard way by
+    # deploying a deny-by-default policy to a test VM and losing SSH until a reboot.
+    # The watchdog is a file, not an inline "sh -c" string: the loop below has to
+    # expand ${t%% *} and friends at *watchdog* time, and any nested quoting would
+    # expand them here instead. That mistake silently disarmed the rollback once.
+    cat > /var/lib/wulfwall/rollback.sh <<'WULFWALL_ROLLBACK_EOF'
+#!/bin/sh
+# Wulfwall rollback watchdog: remove the tables Wulfwall owns, then re-add whatever
+# was running before. Runs as root, detached from the session that armed it.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+sleep "$1" || exit 0
+[ -f "$2" ] || exit 0
+rm -f "$2"
+for t in "inet ww_wulfwall" "ip ww_nat" "ip6 ww_nat6"; do
+    family=${t%% *}
+    name=${t#* }
+    nft list table "$family" "$name" >/dev/null 2>&1 && nft delete table "$family" "$name"
+done
+[ -s "$3" ] && nft -f "$3"
+exit 0
+WULFWALL_ROLLBACK_EOF
+    chmod 0700 /var/lib/wulfwall/rollback.sh
+    setsid /var/lib/wulfwall/rollback.sh "$seconds" "$marker" "$restore" </dev/null >/dev/null 2>&1 &
+    ;;
+disarm)
+    [ "$#" -eq 1 ] || usage
+    rm -f /var/lib/wulfwall/rollback.armed
+    ;;
 run)
     tool_name=$1
     shift
@@ -139,6 +191,7 @@ run)
     script += toolList;
     script += QStringLiteral(R"SHELL(        *) echo "refused: $tool_name is not a Wulfwall tool" >&2; exit 65 ;;
     esac
+    command -v "$tool" >/dev/null 2>&1 || { echo "missing: $tool_name is not installed" >&2; exit 66; }
     exec "$tool" "$@"
     ;;
 *)

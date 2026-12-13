@@ -144,11 +144,42 @@ Every warning names the target, because "nft is not installed" is useless when s
 nodes are in play. The snapshot is stored per node exactly as for local discovery, so the
 node page, the topology view and the capability flags behave the same way.
 
+## Remote deployment
+
+`deployment::NftablesBackend` runs over a `transport::Channel`: the same backend, the
+same stages and the same verification drive `nft` on this machine (local channel) or on a
+bootstrapped host (SSH channel). `wulfwall deploy --node edge-gw --backend nftables
+--persist /etc/nftables.d/wulfwall.nft` therefore deploys *to the target*: the candidate is
+written to `/var/lib/wulfwall/candidate.nft` through the helper, validated there with
+`nft -c -f`, applied with `nft -f`, and verified by reading `nft list ruleset` back.
+
+Arming is the interesting part. On a remote target the watchdog is a detached root script
+(`/var/lib/wulfwall/rollback.sh`, written by `ctl arm`) that sleeps, removes the tables
+Wulfwall owns and then re-adds whatever was running before. It lives on the target, so it
+survives the session that armed it — which is the case it exists for.
+
+That case is not hypothetical. Deploying a deny-by-default policy to the test VM dropped
+the SSH session that was doing the deploy: `verify` could no longer reach the host, the
+in-process rollback could not either, and the *armed watchdog* was what brought the host
+back 30 seconds later. Two bugs came out of that run and are fixed: the watchdog must
+delete the owned tables before restoring (a restore file that only re-adds the previous
+configuration cannot undo a lockout), and it must be a file rather than an inline
+`sh -c` string, because nested quoting expanded `${...}` in the wrong shell.
+
+## The KVM lab
+
+`tests/remote/vm-lab.sh` builds a disposable Ubuntu VM on the machine's own KVM/libvirt and
+is the fixture for anything a container cannot test: a reboot, systemd, a boot-time
+ruleset. It downloads the Ubuntu minimal cloud image once into `/var/tmp` (the
+`libvirt-qemu` user cannot read `$HOME`), creates a copy-on-write overlay, provisions `lab`
+with a password through cloud-init, and prints the guest address and host key. It shows up
+in virt-manager on the QEMU/KVM connection.
+
 ## What is still missing
 
 | Gap | Consequence |
 | --- | --- |
-| Remote **deployment** | Policies compile for a remote node and the staged workflow runs, but `--backend nftables` still drives only the local kernel. The channel is ready for a channel-backed backend; that is the next step. |
+| No management-access guard | A deployment can lock Wulfwall out of the target: the target then keeps the new rules until the armed watchdog fires (30-120 s) or the machine reboots. An explicit management-allow rule in the artefact, or a pre-apply reachability check, is the next hardening step. |
 | No managed credentials store | Only the generated key and the operator's one-time password are handled. No vault, no agent forwarding, no MFA. |
 | One jump hop | `ProxyJump` is stored and passed through, but a multi-hop chain is untested. |
 | `ssh-keyscan` itself | The fingerprint is only as good as the operator's confirmation; the two-step flow and the out-of-band fingerprint make a careless confirmation visible rather than silent. |

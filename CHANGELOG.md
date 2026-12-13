@@ -8,6 +8,24 @@ All notable changes to Wulfwall are recorded here. The format follows
 
 ### Added
 
+- **Remote deployment.** The live nftables backend runs over a `transport::Channel`, so
+  `wulfwall deploy --node <remote> --backend nftables --persist <path>` compiles locally and
+  applies, verifies and persists *on the target*: candidate written to
+  `/var/lib/wulfwall/candidate.nft` through the agent helper, validated there with
+  `nft -c -f`, applied with `nft -f`, verified by reading the ruleset back. Rollback is
+  armed as a detached root watchdog on the target (`ctl arm` / `ctl disarm`).
+- **Remote lockout survived and fixed.** Deploying a deny-by-default policy to a test VM
+  dropped the deploying session; the watchdog on the target brought it back after its
+  timeout. Two bugs found: the watchdog restored without deleting the tables Wulfwall
+  owns (a restore cannot undo a lockout), and it was an inline `sh -c` string whose
+  `${...}` expanded in the wrong shell. Both fixed.
+- **KVM lab** (`tests/remote/vm-lab.sh`): a disposable Ubuntu VM on the machine's own
+  libvirt/KVM — copy-on-write overlay over a cached cloud image, cloud-init user with a
+  password, appearing in virt-manager — for everything a container cannot test (reboot,
+  systemd, boot-time persistence).
+- **PATH fix**: the agent helper and the tool probe set `/usr/sbin:/usr/bin:/sbin:/bin`,
+  because a non-login shell on Debian/Ubuntu has no `/usr/sbin` and `nft` lives there
+  (remote discovery reported "nft is not installed" on a host that had it).
 - **SSH transport.** `transport::Channel` abstracts the target, with a local and an SSH
   implementation; discovery runs the same collectors and parsers through either. Host keys
   are pinned per node in a private known_hosts with `StrictHostKeyChecking=yes`, no global

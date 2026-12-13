@@ -324,7 +324,11 @@ bool SshChannel::hasTool(const QString &name) const
 {
     if (name.isEmpty() || name.contains(QLatin1Char('/')))
         return false; // the tool list is a name list; absolute paths are the helper's job
-    static const QString script = QStringLiteral("command -v -- \"$1\" >/dev/null 2>&1");
+    // A non-login shell has no /usr/sbin on Debian and Ubuntu, where nft and iptables
+    // live, so the probe uses the same PATH the helper does.
+    static const QString script = QStringLiteral(
+        "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; "
+        "command -v -- \"$1\" >/dev/null 2>&1");
     auto result = invoke({shellQuoteCommand({QStringLiteral("sh"), QStringLiteral("-c"), script,
                                             QStringLiteral("wulfwall-probe"), name})},
                          nullptr, {m_settings.commandTimeoutMs, 4096});

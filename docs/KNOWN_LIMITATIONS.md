@@ -21,7 +21,7 @@ a defect, and nothing here is silently worked around.
 
 | Limitation | Consequence |
 | --- | --- |
-| Remote deployment | The SSH transport exists and remote discovery runs over it, but the deployment stages still act on the local node only. See `docs/SSH_TRANSPORT.md`. |
+| Remote deployment can lock Wulfwall out | Deployment over SSH works and the armed watchdog on the target restores the previous state, but nothing yet *prevents* a policy from dropping the management path: expect up to the rollback timeout without access. An explicit management-allow rule is the next hardening step. See `docs/SSH_TRANSPORT.md`. |
 | No managed credentials store | The onboarding flows handle one password once and then a generated key. There is no vault, no SSH agent forwarding and no MFA. |
 | One SSH hop | `ProxyJump` is stored and passed through; a multi-hop chain is untested. |
 | No connection reuse | Every command opens its own SSH connection, so a discovery run costs a dozen handshakes. |

@@ -1023,6 +1023,17 @@ int CliRunner::handleDeploy(const QStringList &args)
         options.declaredNamespaceId = qEnvironmentVariable("WULFWALL_NFT_NS_ID");
         options.requireIsolatedNetns =
             optionValue(QStringLiteral("allow-host-namespace")) != QStringLiteral("true");
+        // A remote node deploys over its SSH channel: the same backend, the same stages and
+        // the same verification, against that machine's own kernel.
+        const domain::Node *channelTarget = workspace.findNode(nodeId);
+        if (channelTarget != nullptr && !channelTarget->isLocal) {
+            auto channel = workspace.channelForNode(*channelTarget);
+            if (!channel)
+                return failure(channel.error());
+            options.channel = *channel;
+            if (!m_settings.quiet)
+                printLine(QStringLiteral("deploying over %1").arg((*channel)->describe()));
+        }
         if (!m_settings.dryRun && options.persistPath.isEmpty()) {
             // Applying first and discovering at the persist stage that the configuration
             // cannot survive a reboot would leave the target changed but unrecorded.
