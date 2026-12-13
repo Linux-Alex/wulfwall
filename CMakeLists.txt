@@ -84,3 +84,64 @@ message(STATUS "  tests .............. ${WULFWALL_BUILD_TESTS}")
 message(STATUS "  sanitizers ......... ${WULFWALL_ENABLE_SANITIZERS}")
 message(STATUS "  install prefix ..... ${CMAKE_INSTALL_PREFIX}")
 message(STATUS "")
+
+# ------------------------------------------------------------- packaging ---
+# A .deb for the distribution this project targets. The package installs exactly what a
+# user needs to run Wulfwall -- the two frontends, the icon set, the desktop entry, the
+# application metadata and the documentation -- and nothing that changes the system behind
+# the operator's back: no service, no timer, no rule, no network listener.
+include(GNUInstallDirs)
+# Debian convention: /usr/share/doc/<package>, lower case, not the project name.
+set(CMAKE_INSTALL_DOCDIR "share/doc/wulfwall")
+
+install(FILES README.md LICENSE CHANGELOG.md
+        DESTINATION ${CMAKE_INSTALL_DOCDIR})
+install(DIRECTORY docs/
+        DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs
+        FILES_MATCHING PATTERN "*.md")
+install(DIRECTORY docs/screenshots/
+        DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs/screenshots
+        FILES_MATCHING PATTERN "*.png")
+
+if(WULFWALL_BUILD_GUI)
+    install(FILES packaging/org.wulfwall.Wulfwall.desktop
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES packaging/org.wulfwall.Wulfwall.metainfo.xml
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/metainfo)
+    install(FILES packaging/icons/wulfwall.svg
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+    foreach(size 16 24 32 48 64 128 256 512)
+        # hicolor looks the icon up by name, so every size must be "wulfwall.png".
+        install(FILES packaging/icons/wulfwall-${size}.png
+                DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${size}x${size}/apps
+                RENAME wulfwall.png)
+    endforeach()
+endif()
+
+set(CPACK_PACKAGE_NAME "wulfwall")
+set(CPACK_PACKAGE_VENDOR "Wulfwall")
+set(CPACK_PACKAGE_CONTACT "Wulfwall <dev@wulfwall.invalid>")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
+    "Unified network security management for Linux firewalls")
+set(CPACK_PACKAGE_DESCRIPTION
+    "Wulfwall manages the firewall tooling a Linux host already has - nftables, iptables-nft, Docker, WireGuard and reverse proxies - through one object model and one policy workflow. It is a management application, not a new packet filter, and it only ever changes rules it owns. Policies are validated before deployment (including SSH lockout analysis), compiled to a reviewable artefact, and deployed through a staged workflow with a backup, an independent rollback and verification against the kernel.")
+set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
+set(CPACK_PACKAGE_INSTALL_DIRECTORY "wulfwall")
+set(CPACK_DEBIAN_PACKAGE_SECTION "admin")
+set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
+set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Wulfwall <dev@wulfwall.invalid>")
+# The Qt6 package names differ between releases: 24.04-25.10 carry the "t64" rename from
+# the time_t transition, 26.04 does not. Each module therefore accepts either spelling,
+# so one package installs on every supported release instead of only the build host.
+set(_ww_qt_deps "")
+foreach(module core gui widgets sql network concurrent)
+    string(APPEND _ww_qt_deps "libqt6${module}6t64 (>= 6.4) | libqt6${module}6 (>= 6.4), ")
+endforeach()
+set(CPACK_DEBIAN_PACKAGE_DEPENDS
+    "libc6 (>= 2.38), libstdc++6 (>= 14), ${_ww_qt_deps}libqt6sql6-sqlite, libqt6svg6, libqt6svgwidgets6, nftables, iptables, iproute2, openssh-client, adduser")
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "docker.io | docker-ce, wireguard-tools, nginx")
+set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+set(CPACK_GENERATOR "DEB")
+set(CPACK_STRIP_FILES ON)
+set(CPACK_SOURCE_GENERATOR "")
+include(CPack)

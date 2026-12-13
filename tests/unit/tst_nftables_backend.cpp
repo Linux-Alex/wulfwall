@@ -463,7 +463,10 @@ void TestNftablesBackend::liveVerifyDetectsMissingRules()
     // Same tables, but a comment that is not in the live configuration: the verification
     // step must notice that the kernel does not hold what the artefact claims.
     compiler::CompiledRuleset drifted = ruleset;
-    drifted.content += QStringLiteral("# ww-rules-missing-from-kernel\n");
+    // A rule the kernel does not hold: the marker is what verify() looks for.
+    drifted.content.replace(QStringLiteral("\t\tcounter comment \"ww-live-marker\"\n"),
+                            QStringLiteral("\t\tcounter comment \"ww-live-marker\"\n"
+                                           "\t\tcounter comment \"WULFWALL:wulfwall:4242\"\n"));
     const auto verified = backend.verify(drifted);
     QVERIFY(!verified);
     QCOMPARE(verified.error().code(), core::ErrorCode::BackendFailure);

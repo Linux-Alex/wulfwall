@@ -8,6 +8,7 @@
 #include "transport/ProcessRunner.h"
 
 #include <QDir>
+#include <QStandardPaths>
 #include <QFile>
 #include <QFileInfo>
 
@@ -40,6 +41,23 @@ QStringList baseOptions(const SshSettings &settings)
                          : QStringLiteral("publickey"));
     options << QStringLiteral("-o") << QStringLiteral("IdentitiesOnly=yes");
     options << QStringLiteral("-o") << QStringLiteral("LogLevel=ERROR");
+    // One TCP/TLS handshake per deployment stage is pure latency on a real link: a
+    // discovery run alone issues a dozen commands. A control socket lets them share one
+    // connection; the socket is private to the user and to that node, and a stale socket
+    // simply fails to connect and is replaced.
+    if (!settings.knownHostsFile.isEmpty() && !settings.usesPassword()) {
+        // The control socket path is limited to about a hundred bytes by the kernel, and the
+        // state directory can be deep, so the name is a short hash of the target instead.
+        const QString runtime =
+            QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+        const QString base = runtime.isEmpty() ? QDir::tempPath() : runtime;
+        const QString socket = base + QStringLiteral("/wulfwall-")
+            + QString::number(qHash(settings.destination() + settings.knownHostsFile), 16)
+            + QStringLiteral(".ctl");
+        options << QStringLiteral("-o") << QStringLiteral("ControlMaster=auto");
+        options << QStringLiteral("-o") << QStringLiteral("ControlPath=%1").arg(socket);
+        options << QStringLiteral("-o") << QStringLiteral("ControlPersist=30s");
+    }
     if (!settings.identityFile.isEmpty())
         options << QStringLiteral("-i") << settings.identityFile;
     if (!settings.proxyJump.isEmpty())

@@ -178,11 +178,13 @@ public:
 
     /// Compile the access draft plus the node's NAT policy into the single artefact
     /// that is deployed. Throws nothing: warnings from both compilers are merged.
-    [[nodiscard]] core::Result<compiler::CompiledRuleset> compileDeploymentArtifact();
+    [[nodiscard]] core::Result<compiler::CompiledRuleset> compileDeploymentArtifact(
+        domain::FirewallBackendKind backend = domain::FirewallBackendKind::Nftables);
 
     /// Same, for an immutable revision (the snapshot is what gets deployed).
     [[nodiscard]] core::Result<compiler::CompiledRuleset> compileRevisionArtifact(
-        const core::Uuid &revisionId);
+        const core::Uuid &revisionId,
+        domain::FirewallBackendKind backend = domain::FirewallBackendKind::Nftables);
     [[nodiscard]] core::Result<compiler::CompiledRuleset> compileDraft() const;
     /// Validation options derived from the policy's assigned node.
     [[nodiscard]] validation::PolicyValidator::Options validatorOptions() const;

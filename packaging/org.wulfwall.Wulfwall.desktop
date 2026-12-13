@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Wulfwall
+GenericName=Network Security Management
+Comment=Manage Linux firewall policies, objects, discovery and deployments
+Exec=wulfwall-gui %f
+Icon=wulfwall
+Terminal=false
+Categories=System;Security;Network;Monitor;
+Keywords=firewall;nftables;iptables;network;security;policy;
+StartupNotify=true
+StartupWMClass=wulfwall-gui

@@ -22,6 +22,7 @@ a defect, and nothing here is silently worked around.
 | Limitation | Consequence |
 | --- | --- |
 | Remote deployment can lock Wulfwall out | Deployment over SSH works and the armed watchdog on the target restores the previous state, but nothing yet *prevents* a policy from dropping the management path: expect up to the rollback timeout without access. An explicit management-allow rule is the next hardening step. See `docs/SSH_TRANSPORT.md`. |
+| iptables deployment is local only | The iptables-nft backend applies, verifies and rolls back on this machine; a remote target needs a watchdog that can run `iptables-restore`, which the installed helper does not do |
 | No managed credentials store | The onboarding flows handle one password once and then a generated key. There is no vault, no SSH agent forwarding and no MFA. |
 | One SSH hop | `ProxyJump` is stored and passed through; a multi-hop chain is untested. |
 | No connection reuse | Every command opens its own SSH connection, so a discovery run costs a dozen handshakes. |
@@ -51,7 +52,7 @@ a defect, and nothing here is silently worked around.
 | Limitation | Consequence |
 | --- | --- |
 | No TUI build | The `tui` target is optional and FTXUI is not installed on the reference system; `wulfwall tui` reports exactly that. |
-| No packaging | No `.deb`, AppImage or systemd unit is produced; see `packaging/README.md`. |
+| Only a Debian package | `./scripts/build-deb.sh` produces a verified `.deb`; there is no AppImage, RPM or signed repository, and no systemd unit for the rollback arming |
 | No multi-monitor profile management | Window geometry and dock state persist, but there is no per-setup profile switch. |
 
 ## Data

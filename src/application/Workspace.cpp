@@ -3,6 +3,7 @@
 #include "application/Workspace.h"
 
 #include "application/NodeBootstrap.h"
+#include "compiler/IptablesCompiler.h"
 #include "transport/LocalChannel.h"
 #include "transport/SshChannel.h"
 
@@ -541,7 +542,8 @@ const domain::Policy *Workspace::policyForNode(domain::PolicyKind kind,
     return nullptr;
 }
 
-core::Result<compiler::CompiledRuleset> Workspace::compileDeploymentArtifact()
+core::Result<compiler::CompiledRuleset> Workspace::compileDeploymentArtifact(
+    domain::FirewallBackendKind backend)
 {
     const core::Uuid nodeId = m_policy.nodeId;
     const domain::Policy *access =
@@ -554,11 +556,21 @@ core::Result<compiler::CompiledRuleset> Workspace::compileDeploymentArtifact()
         return core::fail(core::ErrorCode::NotFound,
                           QStringLiteral("no policy is assigned to this node"));
     }
+    if (backend == domain::FirewallBackendKind::IptablesNft) {
+        // iptables-nft has no NAT tables of its own here and cannot express IPv6; the
+        // emitter reports both, and the artefact is the access rules only.
+        if (access == nullptr) {
+            return core::fail(core::ErrorCode::NotFound,
+                              QStringLiteral("no access policy is assigned to this node"),
+                              QStringLiteral("iptables-nft"));
+        }
+        return compiler::IptablesCompiler::compile(*access, m_objectIndex, compileContext());
+    }
     return compiler::compileArtifact(access, nat, m_objectIndex, compileContext());
 }
 
 core::Result<compiler::CompiledRuleset> Workspace::compileRevisionArtifact(
-    const core::Uuid &revisionId)
+    const core::Uuid &revisionId, domain::FirewallBackendKind backend)
 {
     const auto revision = m_policyRepository.loadRevision(revisionId);
     if (!revision)
@@ -572,6 +584,8 @@ core::Result<compiler::CompiledRuleset> Workspace::compileRevisionArtifact(
 
     // The revision fixes the access document; NAT still comes from the node's live NAT
     // policy, which is called out in the artefact and in the deployment warnings.
+    if (backend == domain::FirewallBackendKind::IptablesNft)
+        return compiler::IptablesCompiler::compile(*policy, m_objectIndex, context);
     const domain::Policy *nat = policyForNode(domain::PolicyKind::Nat, policy->nodeId);
     return compiler::compileArtifact(&(*policy), nat, m_objectIndex, context);
 }

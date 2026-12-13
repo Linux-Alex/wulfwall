@@ -16,6 +16,7 @@
 #include "application/NodeBootstrap.h"
 #include "transport/ProcessRunner.h"
 #include "compiler/IptablesCompiler.h"
+#include "deployment/IptablesBackend.h"
 #include "deployment/NftablesBackend.h"
 
 #include <QCommandLineParser>
@@ -192,6 +193,16 @@ int CliRunner::run()
                                            QStringLiteral("format"));
     const QCommandLineOption followOption(QStringLiteral("follow"),
                                           QStringLiteral("Follow new log entries."));
+    const QCommandLineOption managementPortOption(
+        QStringLiteral("management-port"),
+        QStringLiteral("Port the target's management service listens on, when it differs from "
+                       "the SSH port used to reach it (port forwarding)."),
+        QStringLiteral("port"));
+    const QCommandLineOption managementSourceOption(
+        QStringLiteral("management-source"),
+        QStringLiteral("Address the target sees Wulfwall from, when that differs from the local "
+                       "route (NAT, port forwarding)."),
+        QStringLiteral("ip"));
     const QCommandLineOption emitOption(
         QStringLiteral("emit"),
         QStringLiteral("Emitter for 'policy compile'/'policy diff': nftables (default) or "
@@ -233,7 +244,8 @@ int CliRunner::run()
                        rollbackOption, noteOption, nameOption, addressOption, userOption,
                        environmentOption, formatOption, followOption, backendOption,
                        persistOption, allowHostOption, methodOption, adminUserOption,
-                       fingerprintOption, portOption, emitOption});
+                       fingerprintOption, portOption, emitOption, managementSourceOption,
+                       managementPortOption});
     parser.addPositionalArgument(QStringLiteral("command"),
                                  QStringLiteral("Command to run (see --help)."));
 
@@ -259,7 +271,8 @@ int CliRunner::run()
                                                   addressOption, userOption, environmentOption,
                                                   formatOption, backendOption, persistOption,
                                                   allowHostOption, methodOption, adminUserOption,
-                                                  fingerprintOption, portOption, emitOption};
+                                                  fingerprintOption, portOption, emitOption,
+                                                  managementSourceOption, managementPortOption};
     for (const QCommandLineOption &option : commandOptions) {
         if (parser.isSet(option)) {
             // Flags carry no value: "true" is recorded so optionValue() can see them.
@@ -270,6 +283,20 @@ int CliRunner::run()
     }
 
     QStringList positional = parser.positionalArguments();
+    // --help and --version have to work on a packaged binary: QCommandLineParser only
+    // handles them in process(), and this application parses in two passes so command
+    // options are not mistaken for global ones.
+    if (parser.isSet(QStringLiteral("version"))) {
+        out() << QStringLiteral("wulfwall %1\n").arg(QStringLiteral(WULFWALL_VERSION));
+        out().flush();
+        return static_cast<int>(ExitCode::Success);
+    }
+    if (parser.isSet(QStringLiteral("help"))) {
+        out() << parser.helpText();
+        out().flush();
+        return static_cast<int>(ExitCode::Success);
+    }
+
     if (positional.isEmpty()) {
         out() << parser.helpText();
         out().flush();
@@ -1008,11 +1035,15 @@ int CliRunner::handleDeploy(const QStringList &args)
     // in so many words that this machine's own firewall is the target.
     const QString requestedBackend = optionValue(QStringLiteral("backend")).trimmed().toLower();
     if (!requestedBackend.isEmpty() && requestedBackend != QStringLiteral("mock")
-        && requestedBackend != QStringLiteral("nftables")) {
+        && requestedBackend != QStringLiteral("nftables")
+        && requestedBackend != QStringLiteral("iptables-nft")) {
         return failure(core::Error(core::ErrorCode::InvalidArgument,
-                                   QStringLiteral("--backend must be \"mock\" or \"nftables\"")));
+                                   QStringLiteral("--backend must be \"mock\", \"nftables\" or "
+                                                  "\"iptables-nft\"")));
     }
-    const bool liveBackend = requestedBackend == QStringLiteral("nftables");
+    const bool liveBackend = requestedBackend == QStringLiteral("nftables")
+        || requestedBackend == QStringLiteral("iptables-nft");
+    const bool iptablesBackend = requestedBackend == QStringLiteral("iptables-nft");
     const QString workDir = core::Paths::artifactsDir() + QStringLiteral("/deployments/")
         + core::uuidToString(nodeId);
 
@@ -1045,8 +1076,28 @@ int CliRunner::handleDeploy(const QStringList &args)
                                "on reboot")));
         }
         backend = std::make_unique<deployment::NftablesBackend>(std::move(options));
+        if (iptablesBackend) {
+            // The emitter has to match the backend: an iptables backend cannot apply an
+            // nftables file, and the other way round.
+            backend = nullptr;
+        }
     } else {
         backend = std::make_unique<deployment::MockNftablesBackend>(workDir);
+    }
+    if (iptablesBackend) {
+        deployment::IptablesBackend::Options iptablesOptions;
+        iptablesOptions.workDir = workDir;
+        iptablesOptions.persistPath = optionValue(QStringLiteral("persist"));
+        const domain::Node *channelTarget = workspace.findNode(nodeId);
+        if (channelTarget != nullptr && !channelTarget->isLocal) {
+            auto channel = workspace.channelForNode(*channelTarget);
+            if (!channel)
+                return failure(channel.error());
+            iptablesOptions.channel = *channel;
+            if (!m_settings.quiet)
+                printLine(QStringLiteral("deploying over %1").arg((*channel)->describe()));
+        }
+        backend = std::make_unique<deployment::IptablesBackend>(std::move(iptablesOptions));
     }
     deployment::DeploymentEngine engine(workspace, *backend);
     if (!m_settings.quiet) {
@@ -1063,6 +1114,8 @@ int CliRunner::handleDeploy(const QStringList &args)
     request.dryRun = m_settings.dryRun;
     request.rollbackTimeoutSeconds = rollbackSeconds;
     request.skipConfirmation = m_settings.yes;
+    request.emitBackend = iptablesBackend ? domain::FirewallBackendKind::IptablesNft
+                                          : domain::FirewallBackendKind::Nftables;
 
     // Resolve the target and its approval policy before anything is captured, so a
     // production deployment never creates a revision it cannot use.
@@ -1074,11 +1127,12 @@ int CliRunner::handleDeploy(const QStringList &args)
     // target will see exactly this address. It goes into the artefact, so the deployment
     // cannot cut itself off, and the operator sees the rule in the review diff.
     if (node != nullptr && !node->isLocal) {
+        const QString explicitSource = optionValue(QStringLiteral("management-source")).trimmed();
         auto route = transport::ProcessRunner::run(
             QStringLiteral("ip"), {QStringLiteral("route"), QStringLiteral("get"), node->address},
             {3000, 16 * 1024});
-        QString source;
-        if (route && route->succeeded()) {
+        QString source = explicitSource;
+        if (source.isEmpty() && route && route->succeeded()) {
             const QStringList fields =
                 route->outputText().split(QRegularExpression(QStringLiteral("\\s+")),
                                           Qt::SkipEmptyParts);
@@ -1095,7 +1149,10 @@ int CliRunner::handleDeploy(const QStringList &args)
             }
         } else {
             request.managementSources = {source};
-            request.managementPort = node->sshPort == 0 ? 22 : node->sshPort;
+            const int explicitPort = optionValue(QStringLiteral("management-port")).toInt();
+            request.managementPort = explicitPort > 0
+                ? explicitPort
+                : (node->sshPort == 0 ? 22 : node->sshPort);
             if (!m_settings.quiet) {
                 printLine(QStringLiteral("management access kept open: %1 tcp/%2")
                               .arg(source)

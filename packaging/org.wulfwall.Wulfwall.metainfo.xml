@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.wulfwall.Wulfwall</id>
+  <name>Wulfwall</name>
+  <summary>Unified network security management for Linux firewalls</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>
+      Wulfwall manages the firewall tooling a Linux host already has — nftables,
+      iptables-nft, Docker, WireGuard and reverse proxies — through one object model and
+      one policy workflow. It is a management application, not a new packet filter, and it
+      never touches rules it does not own.
+    </p>
+    <p>
+      Policies are edited with drag and drop, validated before deployment (including SSH
+      lockout analysis), compiled to a reviewable artefact, and deployed through a staged
+      workflow with a backup, an independent rollback and verification against the kernel.
+      Remote hosts are managed over SSH as a dedicated agent account with a pinned host key.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.wulfwall.Wulfwall.desktop</launchable>
+  <url type="homepage">https://wulfwall.invalid/</url>
+  <developer_name>Wulfwall</developer_name>
+  <provides>
+    <binary>wulfwall-gui</binary>
+    <binary>wulfwall</binary>
+  </provides>
+</component>

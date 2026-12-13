@@ -142,6 +142,13 @@ outcome.
   `rolled back` in the stage log.
 - Drift since the last deployment is refused with exit code `5`.
 - `--backend mock` (the default) rehearses against the simulated backend.
+- `--backend iptables-nft` deploys the iptables artefact instead: it owns `WW-INPUT` plus
+  one jump rule, validates with `iptables-restore --test`, applies with `--noflush`, and
+  verifies rule comments in `iptables-save`. Local targets only for now.
+- `--management-source <ip>` / `--management-port <n>` state the address and port the
+  *target* sees Wulfwall on, when that differs from the local route (NAT, port forwarding).
+  The values go into the artefact as the management-allow rule, so a policy cannot cut the
+  deployment off.
   `--backend nftables` deploys to the local kernel and needs two more flags:
   `--allow-host-namespace` (the explicit consent to change this machine's
   firewall) and `--persist <path>` (where the ruleset is written so it survives a

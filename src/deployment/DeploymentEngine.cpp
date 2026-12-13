@@ -280,8 +280,9 @@ DeploymentReport DeploymentEngine::run(const DeploymentRequest &request, const S
     // The artefact is the node's complete Wulfwall-managed configuration: the access
     // rules plus the NAT policy assigned to the same node, in one file.
     core::Result<compiler::CompiledRuleset> compiled =
-        request.revisionId.isNull() ? m_workspace.compileDeploymentArtifact()
-                                   : m_workspace.compileRevisionArtifact(request.revisionId);
+        request.revisionId.isNull()
+        ? m_workspace.compileDeploymentArtifact(request.emitBackend)
+        : m_workspace.compileRevisionArtifact(request.revisionId, request.emitBackend);
     if (!compiled)
         return fail(report, DeploymentStage::Compile, compiled.error(), callback);
     if (!request.revisionId.isNull()) {

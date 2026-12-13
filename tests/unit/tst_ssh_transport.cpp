@@ -167,6 +167,14 @@ void TestSshTransport::sshOptionsPinTheHostKey()
     QVERIFY(joined.contains(QStringLiteral("-F /dev/null")));
     QVERIFY(joined.contains(QStringLiteral("-i ") + identity));
     QVERIFY(joined.contains(QStringLiteral("-p 2222")));
+    // Sharing one connection per node keeps a deployment from paying a handshake per
+    // stage; the socket lives beside the pin it belongs to.
+    QVERIFY(joined.contains(QStringLiteral("-o ControlMaster=auto")));
+    // The socket lives in a short runtime path (the kernel caps it at ~100 bytes), not
+    // beside the known_hosts, which can be deep.
+    QVERIFY(joined.contains(QStringLiteral("ControlPath=/")));
+    QVERIFY(joined.contains(QStringLiteral(".ctl")));
+    QVERIFY(joined.contains(QStringLiteral("-o ControlPersist=30s")));
     // The one option that must never appear: trust anything the host offers.
     QVERIFY(!joined.contains(QStringLiteral("accept-new")));
     QVERIFY(arguments.contains(QStringLiteral("--")));

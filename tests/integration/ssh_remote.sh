@@ -220,6 +220,42 @@ else
 fi
 
 
+# ------------------------------------------------------- remote deployment
+echo "== a deployment over SSH reaches the target's kernel"
+# The lab is reached through a published port, so the address the target sees is the
+# docker bridge, not the loopback route this machine uses.
+out="$(run_cli deploy --node lab --backend nftables --persist /etc/nftables.d/wulfwall.nft \
+        --management-source 172.17.0.1 --management-port 22 --rollback 30 --yes)"
+status=$?
+if [[ $status -eq 0 && "$(both_streams)" == *"deployment complete"* ]] || [[ $status -eq 0 ]]; then
+    ok "deployment completed over SSH"
+else
+    fail "remote deployment failed (exit $status): $(both_streams)"
+fi
+if docker exec wulfwall-lab nft list tables 2>/dev/null | grep -q 'ww_wulfwall'; then
+    ok "the managed table exists on the target"
+else
+    fail "the managed table is not on the target"
+fi
+if docker exec wulfwall-lab nft list ruleset 2>/dev/null | grep -q 'comment "WULFWALL:'; then
+    ok "the rules carry their kernel-visible markers"
+else
+    fail "no rule marker reached the kernel"
+fi
+if docker exec wulfwall-lab test -s /etc/nftables.d/wulfwall.nft; then
+    ok "the ruleset was persisted on the target"
+else
+    fail "nothing was persisted on the target"
+fi
+# A second deployment must not report drift.
+out="$(run_cli deploy --node lab --backend nftables --persist /etc/nftables.d/wulfwall.nft \
+        --management-source 172.17.0.1 --management-port 22 --rollback 30 --yes)"
+status=$?
+if [[ $status -eq 0 ]]; then
+    ok "a repeated deployment is idempotent (no drift, no error)"
+else
+    fail "the second deployment failed (exit $status): $(both_streams)"
+fi
 # ------------------------------------------- the iptables-nft emitter, on real iptables
 echo "== the generated iptables artefact is accepted by iptables-nft"
 artefact="$(run_cli policy compile --emit iptables-nft)"

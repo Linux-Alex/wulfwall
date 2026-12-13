@@ -8,6 +8,25 @@ All notable changes to Wulfwall are recorded here. The format follows
 
 ### Added
 
+- **Debian package** (`./scripts/build-deb.sh`): a `.deb` built with CPack from the release
+  preset — the two frontends, the icon set (rendered from the emblem, named `wulfwall.png`
+  per hicolor rules), the desktop entry, AppStream metadata and the documentation.
+  Dependencies accept both Qt spellings (`libqt6gui6t64 | libqt6gui6`) so one package
+  installs across releases. Verified by installing it into a clean `ubuntu:26.04` container
+  and running the CLI, a local discovery and the GUI page capture there. No service, no
+  timer, no firewall rule and no listener is installed.
+- **`--backend iptables-nft`** now deploys: the backend owns a chain and one jump rule,
+  validates with `iptables-restore --test`, applies with `--noflush`, relies on the
+  chain flush in the artefact for idempotence, verifies rule comments in `iptables-save`
+  and rolls back locally. Verified twice in a container (the second run reports no drift).
+  Remote iptables deployment says so plainly: unsupported until the target-side watchdog
+  can run `iptables-restore`.
+- **SSH connection multiplexing** (`ControlMaster=auto`, `ControlPersist=30s` on a socket
+  beside the pinned known_hosts), so a deployment does not pay a handshake per stage.
+- **Drift detection is backend-agnostic and two-directional**: a marker missing from the
+  running ruleset, or one present that the artefact never declared, is drift.
+- `--version` and `--help` work on a packaged binary (QCommandLineParser only
+  handles them in `process()`, which this CLI does not use).
 - **Remote deployment.** The live nftables backend runs over a `transport::Channel`, so
   `wulfwall deploy --node <remote> --backend nftables --persist <path>` compiles locally and
   applies, verifies and persists *on the target*: candidate written to

@@ -47,6 +47,9 @@ struct DeploymentRequest {
     core::Uuid policyId;
     bool dryRun{false};
     bool allowDrift{false};
+    /// Which emitter produces the artefact. The backend and the emitter have to agree:
+    /// an iptables backend cannot apply an nftables file.
+    domain::FirewallBackendKind emitBackend{domain::FirewallBackendKind::Nftables};
     /// The path Wulfwall uses to manage the target (its own address as the target sees it,
     /// and the management port). When set, the compiled artefact keeps that path open, so
     /// a deployment cannot lock out the session that performs it.

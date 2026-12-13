@@ -132,7 +132,7 @@ wired into the release preset, and the documentation set in `docs/` is written.
 | 5 | Dynamic-object refresh scheduler | — | `DATABASE.md` (dynamic columns) |
 | 6 | Reverse-proxy write support (nginx/Apache/Caddy) | 1, 3 | `DOCKER_INTEGRATION.md` (read-only today) |
 | 7 | `iptables-nft` emission and generator detection | 3 | `FIREWALL_BACKENDS.md` |
-| 8 | Packaging (`.deb`, AppImage) and schema v2 migration | 3 | `BUILD.md` |
+| 8 | Packaging: AppImage and a signed repository (the `.deb` exists) and schema v2 migration | 3 | `packaging/README.md` |
 
 Done and no longer pending: the live nftables backend, the NAT compiler and editor
 page, and the revision capture/compare/approve workflow.

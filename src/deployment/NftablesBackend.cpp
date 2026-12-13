@@ -213,18 +213,37 @@ QString NftablesBackend::normaliseRulesetText(const QString &text)
 
 bool NftablesBackend::recordedRulesAreRunning(const QString &recorded, const QString &running)
 {
+    // The marker is the first stable token of a rule comment: "WULFWALL:wulfwall:3" in the
+    // nftables emitter, "WULFWALL:3" in the iptables emitter (whose comments continue with
+    // the rule name). Comparing that token keeps this check backend-agnostic.
     static const QRegularExpression markerPattern(
-        QStringLiteral("comment \"(WULFWALL:[A-Za-z0-9_:-]+)\""));
-    QSet<QString> declared;
-    for (const QString &line : recorded.split(QLatin1Char('\n'))) {
-        const auto match = markerPattern.match(line);
-        if (match.hasMatch())
-            declared.insert(match.captured(1));
-    }
+        QStringLiteral("comment \"?(WULFWALL:[A-Za-z0-9_.:-]+)"));
+    const auto tokensOf = [](const QString &text) {
+        QSet<QString> markers;
+        for (const QString &line : text.split(QLatin1Char('\n'))) {
+            const auto match = markerPattern.match(line);
+            if (!match.hasMatch())
+                continue;
+            QString token = match.captured(1);
+            while (token.endsWith(QLatin1Char(':')))
+                token.chop(1);
+            if (!token.isEmpty())
+                markers.insert(token);
+        }
+        return markers;
+    };
+    const QSet<QString> declared = tokensOf(recorded);
     if (declared.isEmpty())
         return false; // nothing to compare: let the caller fall back to text
+    const QSet<QString> live = tokensOf(running);
+    // Both directions: a missing rule is drift, and so is a rule somebody added by hand to
+    // one of Wulfwall's own chains.
     for (const QString &marker : declared) {
-        if (!running.contains(marker))
+        if (!live.contains(marker))
+            return false;
+    }
+    for (const QString &marker : live) {
+        if (!declared.contains(marker))
             return false;
     }
     return true;
