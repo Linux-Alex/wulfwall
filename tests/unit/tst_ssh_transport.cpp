@@ -285,6 +285,21 @@ void TestSshTransport::bootstrapScriptIsSelfContained()
     QVERIFY(script->contains(QStringLiteral("WULFWALL_HOST_KEY=")));
     QVERIFY(script->contains(QStringLiteral("usermod -p '*'")));
 
+    // The boot hook is installed here, because installing a systemd unit needs real root
+    // and this script is where the operator grants it. Without it a deployed ruleset is
+    // gone at the next reboot, and "persisted" would mean nothing.
+    QVERIFY(script->contains(transport::privileged::bootHookPath()));
+    QVERIFY(script->contains(transport::privileged::bootUnitPath()));
+    QVERIFY(script->contains(QStringLiteral("systemctl enable %1")
+                                 .arg(transport::privileged::bootUnitName())));
+    QVERIFY(script->contains(QStringLiteral("WULFWALL_UNIT_EOF")));
+    // The hook has to delete the tables it owns before loading, because the artefact
+    // appends when they are already there.
+    const QString hook = transport::privileged::applyPersistedScript();
+    QVERIFY(hook.contains(QStringLiteral("nft delete table")));
+    QVERIFY(hook.contains(QStringLiteral("inet ww_wulfwall")));
+    QVERIFY(hook.contains(QStringLiteral("nft -c -f")));
+
     // The script must not contain any secret: it is meant to be pasted around.
     QVERIFY(!script->contains(QStringLiteral("password"), Qt::CaseInsensitive));
 

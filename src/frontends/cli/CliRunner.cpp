@@ -4,6 +4,7 @@
 
 #include "application/SeedData.h"
 #include "application/ConfigurationImport.h"
+#include "transport/PrivilegedHelper.h"
 #include "application/Workspace.h"
 #include "compiler/ConfigDiff.h"
 #include "core/Logging.h"
@@ -1165,6 +1166,8 @@ int CliRunner::handleDeploy(const QStringList &args)
         + core::uuidToString(nodeId);
 
     std::unique_ptr<deployment::FirewallBackend> backend;
+    QString persistTarget;
+    std::shared_ptr<const transport::Channel> persistenceChannel;
     if (liveBackend) {
         deployment::NftablesBackend::Options options;
         options.workDir = workDir;
@@ -1195,6 +1198,10 @@ int CliRunner::handleDeploy(const QStringList &args)
                                "for that file yet")));
         }
         options.allowVolatile = volatileDeploy;
+        // Kept for the post-deployment check below: persistence is only real when
+        // something loads the file at boot, and that is worth saying once.
+        persistTarget = options.persistPath;
+        persistenceChannel = options.channel;
         if (volatileDeploy && !m_settings.quiet) {
             err() << "warning: deploying without persistence: the rules are live now and gone "
                      "at the next reboot or reload of the firewall.\n";
@@ -1359,6 +1366,22 @@ int CliRunner::handleDeploy(const QStringList &args)
                           .arg(ok ? QStringLiteral("ok") : QStringLiteral("fail"),
                                deployment::stageName(stage), description));
     });
+
+    // A file nothing loads at boot is persistence in appearance only. Say it once, at the
+    // moment the file is written, rather than letting an operator believe the ruleset will
+    // come back after a reboot.
+    if (report.succeeded() && !persistTarget.isEmpty() && persistenceChannel) {
+        const QString hook = transport::privileged::bootHookPath();
+        const auto kind = persistenceChannel->pathKind(hook, /*privileged=*/false);
+        if (kind && *kind == transport::Channel::PathKind::Missing) {
+            err() << "warning: " << persistTarget
+                  << " was written, but nothing on the target loads it at boot (no " << hook
+                  << ").\n"
+                  << "         re-run 'wulfwall nodes bootstrap --node " << nodeName
+                  << "' to install the boot hook.\n";
+            err().flush();
+        }
+    }
 
     if (m_settings.json) {
         printJson(report.toJson());

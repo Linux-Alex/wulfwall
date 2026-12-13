@@ -68,6 +68,7 @@ Wulfwall never uses the operator's own login. Bootstrap creates a dedicated acco
 | `usermod -p '*'` | `useradd` leaves the account locked, and sshd refuses a locked account even for key logins; `*` means "no password may ever authenticate this", which is what we want |
 | `/usr/local/lib/wulfwall/ctl`, root-owned 0755 | The only program the agent may run as root |
 | `/etc/sudoers.d/wulfwall-agent`, `NOPASSWD: /usr/local/lib/wulfwall/ctl`, validated with `visudo -c` | Passwordless automation without handing out a root shell |
+| `/usr/local/lib/wulfwall/apply-persisted` + `wulfwall-firewall.service`, enabled | The deployed ruleset has to come back after a reboot. Installing a systemd unit needs real root, and bootstrap is the one moment the operator grants it; the unit runs the hook, which deletes only Wulfwall's own tables and then loads `/etc/wulfwall/wulfwall.nft` |
 
 The helper is the privilege boundary. It accepts four subcommands and validates its own
 arguments, so a compromised Wulfwall process cannot widen them by asking differently:
@@ -85,6 +86,11 @@ integration test asserts the boundary: reading `/etc/shadow` through the helper 
 **refused**, and `sudo -n /bin/sh -c id` as the agent is **denied**. Writes go through
 `mktemp` + `mv` in the destination directory, so a half-written ruleset cannot
 appear.
+
+The unit is ordered `After=poseidon-firewall.service` and `Before=docker.service`, and it is
+conditional on `/etc/wulfwall/wulfwall.nft`: on a host where Wulfwall has never deployed,
+it does nothing. `wulfwall deploy --persist <path>` warns when the target has no such hook,
+because a file nothing loads is persistence in appearance only.
 
 ## Flow A — sudo credentials once
 

@@ -30,6 +30,63 @@ inline QString sudoersPath() { return QStringLiteral("/etc/sudoers.d/wulfwall-ag
 inline QString agentUser() { return QStringLiteral("wulfwall-agent"); }
 /// Path used to store the persisted ruleset on the target.
 inline QString persistDir() { return QStringLiteral("/var/lib/wulfwall"); }
+/// Where a deployment records the ruleset that should come back at boot.
+inline QString persistedRulesetPath() { return QStringLiteral("/etc/wulfwall/wulfwall.nft"); }
+/// Boot hook: the small root-owned script that applies that file, and the unit that runs it.
+inline QString bootHookPath() { return QStringLiteral("/usr/local/lib/wulfwall/apply-persisted"); }
+inline QString bootUnitPath() { return QStringLiteral("/etc/systemd/system/wulfwall-firewall.service"); }
+inline QString bootUnitName() { return QStringLiteral("wulfwall-firewall.service"); }
+
+/// The boot hook. Deliberately dependent on one file: no deployment, nothing to do.
+/// It deletes only Wulfwall's own tables first, because the artefact assumes they are
+/// absent -- loading it on top of them appends the whole ruleset a second time.
+[[nodiscard]] inline QString applyPersistedScript()
+{
+    return QStringLiteral(R"SHELL(#!/bin/sh
+# Wulfwall: apply the last deployed ruleset at boot. Installed by "wulfwall nodes
+# bootstrap". Deletes only the tables Wulfwall owns, then loads the file; a file that
+# does not pass the syntax check is left alone and reported.
+set -eu
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+file=/etc/wulfwall/wulfwall.nft
+[ -r "$file" ] || exit 0
+if ! nft -c -f "$file" >/dev/null 2>&1; then
+    echo "wulfwall: $file failed the syntax check; nothing was applied" >&2
+    exit 1
+fi
+for pair in "inet ww_wulfwall" "ip ww_nat" "ip6 ww_nat6"; do
+    family=${pair%% *}
+    name=${pair##* }
+    if nft list table "$family" "$name" >/dev/null 2>&1; then
+        nft delete table "$family" "$name"
+    fi
+done
+nft -f "$file"
+)SHELL");
+}
+
+/// The unit that runs the boot hook. It orders itself after a host's own firewall
+/// service and before Docker, and does nothing at all until a deployment writes the file.
+[[nodiscard]] inline QString bootUnit()
+{
+    return QStringLiteral(R"UNIT([Unit]
+Description=Wulfwall managed firewall tables
+Documentation=man:nft(8)
+ConditionPathExists=/etc/wulfwall/wulfwall.nft
+After=poseidon-firewall.service network-pre.target
+Wants=network-pre.target
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/wulfwall/apply-persisted
+
+[Install]
+WantedBy=multi-user.target
+)UNIT");
+}
 
 /// Roots the helper accepts. Anything else is refused by the helper itself.
 [[nodiscard]] inline QStringList allowedRoots()

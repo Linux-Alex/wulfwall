@@ -209,6 +209,40 @@ QString installerScript(const BootstrapOptions &options, const QString &publicKe
     script += QStringLiteral("chmod 0440 %1\n").arg(transport::privileged::sudoersPath());
     script += QStringLiteral("visudo -c -q || { echo \"the sudoers file did not validate\" >&2; exit 65; }\n");
     script += QStringLiteral("echo \"   sudoers entry installed\"\n");
+    // 5. boot hook: Wulfwall owns the unit that brings its tables back after a reboot.
+    //    It is installed here and not during a deployment because installing a unit needs
+    //    real root, and this script is the one place where the operator grants it.
+    script += QStringLiteral("cat > %1 <<'WULFWALL_APPLY_EOF'\n")
+                  .arg(transport::privileged::bootHookPath());
+    script += transport::privileged::applyPersistedScript();
+    if (!transport::privileged::applyPersistedScript().endsWith(QLatin1Char('\n')))
+        script += QLatin1Char('\n');
+    script += QStringLiteral("WULFWALL_APPLY_EOF\n");
+    script += QStringLiteral("chown root:root %1\n").arg(transport::privileged::bootHookPath());
+    script += QStringLiteral("chmod 0755 %1\n").arg(transport::privileged::bootHookPath());
+    script += QStringLiteral("cat > %1 <<'WULFWALL_UNIT_EOF'\n")
+                  .arg(transport::privileged::bootUnitPath());
+    script += transport::privileged::bootUnit();
+    if (!transport::privileged::bootUnit().endsWith(QLatin1Char('\n')))
+        script += QLatin1Char('\n');
+    script += QStringLiteral("WULFWALL_UNIT_EOF\n");
+    script += QStringLiteral("chown root:root %1\n").arg(transport::privileged::bootUnitPath());
+    script += QStringLiteral("chmod 0644 %1\n").arg(transport::privileged::bootUnitPath());
+    // Enabling is best effort: a container has no systemd, and a failed enable is a
+    // message rather than a failed bootstrap.
+    script += QStringLiteral("if command -v systemctl >/dev/null 2>&1; then\n");
+    script += QStringLiteral("  systemctl daemon-reload || true\n");
+    script += QStringLiteral("  if systemctl enable %1 >/dev/null 2>&1; then\n")
+                  .arg(transport::privileged::bootUnitName());
+    script += QStringLiteral("    echo \"   boot hook installed and enabled (%1)\"\n")
+                  .arg(transport::privileged::bootUnitName());
+    script += QStringLiteral("  else\n");
+    script += QStringLiteral("    echo \"   boot hook written but not enabled: systemd did not "
+                             "accept %1\"\n").arg(transport::privileged::bootUnitName());
+    script += QStringLiteral("  fi\n");
+    script += QStringLiteral("else\n");
+    script += QStringLiteral("  echo \"   boot hook written; this host has no systemd to enable it\"\n");
+    script += QStringLiteral("fi\n");
     if (printFingerprint) {
         script += QStringLiteral("fp=\"\"\n");
         script += QStringLiteral("for candidate in /etc/ssh/ssh_host_ed25519_key.pub \\\n");
