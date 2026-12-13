@@ -70,8 +70,8 @@ and the environment matters beyond bookkeeping: a production node will not deplo
 unapproved revision and will not deploy at all without `--yes`.
 
 ```text
-$ wulfwall nodes set --node runon --name Contabo --environment production
-node runon: Contabo wulfwall-agent@runon.mywire.org:22 [Production]
+$ wulfwall nodes set --node edge-gw --name edge-gw-01 --environment production
+node edge-gw: edge-gw-01 wulfwall-agent@edge-gw-01.example.net:22 [Production]
 ```
 
 ### `discover --node <name>`
@@ -144,8 +144,8 @@ will actually be applied rather than the draft:
 | `--management-source <ip> [--management-port <n>]` | The address Wulfwall deploys from. It is compiled in as an allow above every policy rule, and the lockout analysis then describes that artefact instead of guessing |
 
 ```text
-$ wulfwall --policy "Contabo WAN input" policy validate --management-source 203.0.113.9
-Policy: Contabo WAN input
+$ wulfwall --policy "Edge WAN input" policy validate --management-source 203.0.113.9
+Policy: Edge WAN input
 0 critical, 0 error(s), 2 warning(s), 0 note(s)
   [Warning ] rule 3 ("WAN native TCP") allows port 22 from any source
   [Warning ] rule 3 ("WAN native TCP") allows port 5432 from any source

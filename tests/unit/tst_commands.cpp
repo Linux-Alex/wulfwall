@@ -302,9 +302,9 @@ void TestCommands::nodeIdentityIsPersisted()
     }
     QVERIFY(!target.id.isNull());
 
-    target.displayName = QStringLiteral("Contabo");
+    target.displayName = QStringLiteral("renamed-node");
     target.environment = domain::NodeEnvironment::Production;
-    target.address = QStringLiteral("contabo.invalid");
+    target.address = QStringLiteral("test-node.invalid");
     target.sshPort = 2222;
     const auto status = workspace->nodes().update(target);
     if (!status) // QVERIFY2 would evaluate error() on a success value and abort.
@@ -312,9 +312,9 @@ void TestCommands::nodeIdentityIsPersisted()
 
     const auto reloaded = workspace->nodes().findById(target.id);
     QVERIFY(reloaded.has_value());
-    QCOMPARE(reloaded->displayName, QStringLiteral("Contabo"));
+    QCOMPARE(reloaded->displayName, QStringLiteral("renamed-node"));
     QCOMPARE(reloaded->environment, domain::NodeEnvironment::Production);
-    QCOMPARE(reloaded->address, QStringLiteral("contabo.invalid"));
+    QCOMPARE(reloaded->address, QStringLiteral("test-node.invalid"));
     QCOMPARE(reloaded->sshPort, 2222);
 }
 

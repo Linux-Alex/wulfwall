@@ -74,7 +74,7 @@ nft -f "$file"
 Description=Wulfwall managed firewall tables
 Documentation=man:nft(8)
 ConditionPathExists=/etc/wulfwall/wulfwall.nft
-After=poseidon-firewall.service network-pre.target
+After=network-pre.target
 Wants=network-pre.target
 Before=docker.service
 

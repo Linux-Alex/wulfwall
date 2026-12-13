@@ -7,7 +7,7 @@
 # restarted, and no private key material or container environment is printed.
 #
 # Run on the target host, straight over SSH:
-#     ssh aleks@runon.mywire.org 'sudo bash -s' < scripts/collect-fw-audit.sh > runon-fw-audit.txt 2>&1
+#     ssh <admin-user>@<host> 'sudo bash -s' < scripts/collect-fw-audit.sh > fw-audit.txt 2>&1
 # or copy it over and:
 #     sudo bash collect-fw-audit.sh > fw-audit.txt 2>&1
 #

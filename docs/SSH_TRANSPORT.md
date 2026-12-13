@@ -97,7 +97,8 @@ integration test asserts the boundary: reading `/etc/shadow` through the helper 
 `mktemp` + `mv` in the destination directory, so a half-written ruleset cannot
 appear.
 
-The unit is ordered `After=poseidon-firewall.service` and `Before=docker.service`, and it is
+The unit is ordered `Before=docker.service` (so container plumbing sees a finished input chain)
+and it is
 conditional on `/etc/wulfwall/wulfwall.nft`: on a host where Wulfwall has never deployed,
 it does nothing. `wulfwall deploy --persist <path>` warns when the target has no such hook,
 because a file nothing loads is persistence in appearance only.
@@ -216,9 +217,9 @@ Nothing is flushed, reloaded or restarted, and it never prints a WireGuard priva
 container environment. It exits 2 without root, 3 when the host has no nft/iptables/ufw.
 
 ```
-scp scripts/collect-fw-audit.sh aleks@HOST:/tmp/
-ssh -t aleks@HOST 'sudo bash /tmp/collect-fw-audit.sh > /tmp/fw-audit.txt 2>&1'
-scp aleks@HOST:/tmp/fw-audit.txt .
+scp scripts/collect-fw-audit.sh <admin-user>@<host>:/tmp/
+ssh -t <admin-user>@<host> 'sudo bash /tmp/collect-fw-audit.sh > /tmp/fw-audit.txt 2>&1'
+scp <admin-user>@<host>:/tmp/fw-audit.txt .
 ```
 
 `ssh -t` is not decoration: `sudo` needs a terminal to ask for the password, and piping the

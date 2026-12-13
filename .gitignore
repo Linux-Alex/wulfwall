@@ -34,3 +34,6 @@ CTestTestfile.cmake
 *.gcno
 *.gcov
 /artifacts/
+# Deployment artefacts: a compiled ruleset describes one host's policy, so it is never
+# part of the source tree. `wulfwall policy compile > x.nft` writes one wherever you are.
+*.nft
