@@ -194,18 +194,28 @@ core::Result<QString> NftablesBackend::listRuleset() const
 
 QString NftablesBackend::normaliseRulesetText(const QString &text)
 {
+    // nft rewrites a ruleset on the way out: counters appear, a one-element set loses its
+    // braces ("{ 22 }" comes back as "22"), indentation changes and file comments are gone.
+    // Undo all of that, or the comparison reports a total rewrite every time the same
+    // ruleset is read back -- which is exactly what a review must not be shown.
     static const QRegularExpression counters(QStringLiteral("counter packets [0-9]+ bytes [0-9]+"));
     static const QRegularExpression comments(QStringLiteral("comment \"[^\"]*\""));
     static const QRegularExpression spaces(QStringLiteral("[ \t]+"));
+    static const QRegularExpression oneElementSet(QStringLiteral("\\{ ([^{},]+) \\}"));
     QString normalised = text;
     normalised.replace(counters, QStringLiteral("counter"));
     normalised.replace(comments, QString());
+    // "{ x }" and "x" are the same match in nftables; only the rendering differs.
+    for (int guard = 0; guard < 8 && normalised.contains(oneElementSet); ++guard)
+        normalised.replace(oneElementSet, QStringLiteral("\\1"));
     QStringList lines;
     for (const QString &line : normalised.split(QLatin1Char('\n'))) {
         QString trimmed = line.trimmed();
         if (trimmed.isEmpty() || trimmed.startsWith(QLatin1Char('#')))
             continue;
         trimmed.replace(spaces, QStringLiteral(" "));
+        trimmed.replace(QStringLiteral("{ "), QStringLiteral("{"));
+        trimmed.replace(QStringLiteral(" }"), QStringLiteral("}"));
         lines.append(trimmed);
     }
     return lines.join(QLatin1Char('\n'));

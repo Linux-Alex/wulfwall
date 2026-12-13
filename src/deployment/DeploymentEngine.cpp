@@ -296,8 +296,13 @@ DeploymentReport DeploymentEngine::run(const DeploymentRequest &request, const S
     reportStage(callback, DeploymentStage::Compile, true, report.stages);
 
     // -------------------------------------------------------------- diff ---
-    const compiler::DiffResult diff =
-        compiler::ConfigDiff::unified(backendState->runningConfig, compiled->content);
+    // Both sides are normalised before they are compared and displayed. `nft` renders the
+    // running ruleset differently from the file that produced it -- counters, one-element
+    // sets without braces, its own indentation -- and diffing the two renderings showed a
+    // total rewrite every time the configuration had not changed at all.
+    const compiler::DiffResult diff = compiler::ConfigDiff::unified(
+        NftablesBackend::normaliseRulesetText(backendState->runningConfig),
+        NftablesBackend::normaliseRulesetText(compiled->content));
     report.diff = diff.text;
     reportStage(callback, DeploymentStage::BuildDiff, true, report.stages);
 

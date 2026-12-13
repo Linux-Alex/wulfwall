@@ -157,6 +157,8 @@ class TestNftablesBackend : public QObject {
 
 private slots:
     void ownedTablesAreScoped();
+    void kernelsRenderingIsNotDrift();
+    void realChangesSurviveNormalisation();
     void workDirectoryIsRequired();
     void unsafeTimeoutsAreRejected();
     void applyRefusesWithoutArmedRollback();
@@ -191,6 +193,65 @@ void TestNftablesBackend::ownedTablesAreScoped()
     // The one construct that would destroy an unrelated firewall.
     QVERIFY(!script.contains(QStringLiteral("flush")));
     QVERIFY(!script.contains(QStringLiteral("ruleset")));
+}
+
+namespace {
+
+/// The file Wulfwall wrote, as an operator reads it.
+QString artefactText()
+{
+    return QStringLiteral(
+        "table inet ww_wulfwall {\n"
+        "    chain input_v4 {\n"
+        "        type filter hook input priority filter; policy accept;\n"
+        "        # IPv4 rules from policy \"Contabo WAN input\"\n"
+        "        meta nfproto ipv6 return\n"
+        "        ct state established,related counter accept comment \"WULFWALL:wulfwall:established\"\n"
+        "        iifname \"lo\" counter accept comment \"WULFWALL:wulfwall:loopback\"\n"
+        "        ip saddr { 82.192.63.69 } tcp dport { 22 } counter accept\n"
+        "        iifname { \"eth0\" } tcp dport { 22, 80 } counter accept comment \"WULFWALL:wulfwall:3\"\n"
+        "        counter limit rate 5/second burst 10 packets log prefix \"WULFWALL:wulfwall:default \" accept comment \"WULFWALL:wulfwall:default\"\n"
+        "    }\n"
+        "}\n");
+}
+
+/// The same ruleset as `nft list ruleset` hands it back: counters, its own indentation,
+/// and one-element sets without braces.
+QString kernelRendering()
+{
+    return QStringLiteral(
+        "table inet ww_wulfwall {\n"
+        "\tchain input_v4 {\n"
+        "\t\ttype filter hook input priority filter; policy accept;\n"
+        "\t\tmeta nfproto ipv6 return\n"
+        "\t\tct state established,related counter packets 321 bytes 55845 accept comment \"WULFWALL:wulfwall:established\"\n"
+        "\t\tiifname \"lo\" counter packets 0 bytes 0 accept comment \"WULFWALL:wulfwall:loopback\"\n"
+        "\t\tip saddr 82.192.63.69 tcp dport 22 counter packets 1 bytes 60 accept\n"
+        "\t\tiifname \"eth0\" tcp dport { 22, 80 } counter packets 40 bytes 1900 accept comment \"WULFWALL:wulfwall:3\"\n"
+        "\t\tcounter packets 4 bytes 220 limit rate 5/second burst 10 packets log prefix \"WULFWALL:wulfwall:default \" accept comment \"WULFWALL:wulfwall:default\"\n"
+        "\t}\n"
+        "}\n");
+}
+
+} // namespace
+
+void TestNftablesBackend::kernelsRenderingIsNotDrift()
+{
+    // Deploying the same policy twice showed a total rewrite in the diff, because the
+    // running ruleset was compared as text with the file that produced it. An operator
+    // reviewing that diff would conclude everything had changed.
+    const QString recorded = deployment::NftablesBackend::normaliseRulesetText(artefactText());
+    const QString running = deployment::NftablesBackend::normaliseRulesetText(kernelRendering());
+    QCOMPARE(running, recorded);
+}
+
+void TestNftablesBackend::realChangesSurviveNormalisation()
+{
+    // The other half: normalising must not erase a change worth seeing.
+    QString changed = kernelRendering();
+    changed.replace(QStringLiteral("tcp dport { 22, 80 }"), QStringLiteral("tcp dport { 22, 80, 8080 }"));
+    QVERIFY(deployment::NftablesBackend::normaliseRulesetText(changed)
+            != deployment::NftablesBackend::normaliseRulesetText(artefactText()));
 }
 
 void TestNftablesBackend::workDirectoryIsRequired()

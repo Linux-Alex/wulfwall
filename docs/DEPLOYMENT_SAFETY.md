@@ -59,10 +59,10 @@ in this order.
 | --- | --- | --- | --- |
 | 1 | `acquire-lock` | Creates `<artifacts>/deployments/<nodeUuid>` (mode 0700) and takes a `QLockFile` (stale after 120 s, 2 s acquisition timeout) | `Locked` — *another deployment for this node is in progress* |
 | 2 | `refresh-target` | `backend.probe()` reads the current configuration | The probe's error; `NotFound` when the node id does not exist |
-| 3 | `detect-drift` | Compares the stored artefact of the last successful deployment with the probed configuration | `Conflict` unless drift is explicitly allowed |
+| 3 | `detect-drift` | Compares the stored artefact of the last successful deployment with the probed configuration, by rule markers first and by normalised text second | `Conflict` unless drift is explicitly allowed |
 | 4 | `verify-backend` | Requires `BackendState::available` | `Unsupported` — *the backend reports itself unavailable* |
 | 5 | `compile` | Selects the requested policy, then `Workspace::compileDraft()` | The compiler's error (`Unsupported` for NAT policies, `ValidationFailure` for a malformed policy) |
-| 6 | `build-diff` | `ConfigDiff::unified(running, candidate)` — LCS unified diff, 3 lines of context, 4000-line cap | Cannot fail; the diff is carried in the report |
+| 6 | `build-diff` | `ConfigDiff::unified(running, candidate)` over **normalised** text — LCS unified diff, 3 lines of context, 4000-line cap. `nft` renders a ruleset differently from the file that produced it (counters, `{ 22 }` back as `22`, its own indentation), so diffing the raw renderings showed a total rewrite on every no-op deployment | Cannot fail; the diff is carried in the report |
 | 7 | `validate` | `PolicyValidator` with the target node's capabilities. Also the stage that reports a missing production confirmation | `ValidationFailure` with every blocking finding attached as a detail; `PermissionDenied` when the production confirmation phrase is wrong |
 | 8 | `check-management` | Re-runs the validator and refuses if blocking findings exist that are attached to the policy rather than a rule | `ValidationFailure` — *management access would be lost*, with each `security.ssh_lockout` message as a detail |
 | 9 | `backup` | Writes the **current** configuration text to `backups/<nodeUuid>/<yyyyMMdd-HHmmss>-pre-deploy.nft` (0600) | Directory or write errors |
