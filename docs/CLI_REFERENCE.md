@@ -108,8 +108,17 @@ printf '%s\n' "$ADMIN_PASS" | wulfwall nodes bootstrap --node edge-gw \
     --admin-user admin --method password --fingerprint SHA256:...
 ```
 
+On a terminal the same command prompts — `admin password for <user>@<host> (used once,
+never stored):` — and hides the echo while it reads, so typing it works and nothing is left
+on screen or in the scrollback. From a pipe no prompt is printed, because a prompt written
+into a pipe corrupts whatever is parsing the output.
+
+The fingerprint is only asked for once per node. Once a key is pinned, a later run compares
+the offered key with the pin and continues without asking; a *different* key stops the run.
+
 Both flows are idempotent and end by proving the key: a key login as the agent plus a
-privileged read through the installed helper.
+privileged read through the installed helper. Bootstrap also installs the boot hook
+(`wulfwall-firewall.service`) that reloads the last deployed ruleset after a reboot.
 
 ### `objects list` / `groups list`
 

@@ -21,6 +21,10 @@
 #include "deployment/IptablesBackend.h"
 #include "deployment/NftablesBackend.h"
 
+#include <cstdio>
+#include <termios.h>
+#include <unistd.h>
+
 #include <QCommandLineParser>
 #include <QFile>
 #include <QFileInfo>
@@ -831,6 +835,44 @@ int CliRunner::handlePolicy(const QStringList &args)
     return static_cast<int>(ExitCode::Usage);
 }
 
+namespace {
+
+/// Hides what is typed while the admin password is read from an interactive terminal, and
+/// puts the terminal back on every path out. Reading from a pipe stays silent: a prompt
+/// written into a pipe would corrupt the output somebody is parsing.
+class TerminalEchoGuard {
+public:
+    TerminalEchoGuard()
+    {
+        if (!::isatty(STDIN_FILENO))
+            return;
+        if (::tcgetattr(STDIN_FILENO, &m_saved) != 0)
+            return;
+        termios quiet = m_saved;
+        quiet.c_lflag &= static_cast<tcflag_t>(~ECHO);
+        if (::tcsetattr(STDIN_FILENO, TCSANOW, &quiet) == 0)
+            m_active = true;
+    }
+
+    TerminalEchoGuard(const TerminalEchoGuard &) = delete;
+    TerminalEchoGuard &operator=(const TerminalEchoGuard &) = delete;
+
+    ~TerminalEchoGuard()
+    {
+        if (!m_active)
+            return;
+        ::tcsetattr(STDIN_FILENO, TCSANOW, &m_saved);
+    }
+
+    [[nodiscard]] bool isInteractive() const { return ::isatty(STDIN_FILENO) != 0; }
+
+private:
+    termios m_saved{};
+    bool m_active{false};
+};
+
+} // namespace
+
 int CliRunner::handleBootstrap(const QStringList &args)
 {
     Q_UNUSED(args);
@@ -954,12 +996,26 @@ int CliRunner::handleBootstrap(const QStringList &args)
             return static_cast<int>(ExitCode::Success);
         }
         // The password is read from standard input, never from an argument, so it
-        // cannot appear in a process list or in shell history.
+        // cannot appear in a process list or in shell history. On a terminal it is read
+        // with the echo off, behind a prompt: a command that waits for input without
+        // saying so looks like a hang, which is how this one was reported.
         QByteArray rawPassword;
-        if (FILE *input = stdin) {
-            char buffer[512] = {};
-            if (std::fgets(buffer, sizeof(buffer) - 1, input) != nullptr)
-                rawPassword = QByteArray(buffer).trimmed();
+        {
+            TerminalEchoGuard guard;
+            if (guard.isInteractive()) {
+                err() << "admin password for " << options.adminUser << "@" << options.host
+                      << " (used once, never stored): ";
+                err().flush();
+            }
+            if (FILE *input = stdin) {
+                char buffer[512] = {};
+                if (std::fgets(buffer, sizeof(buffer) - 1, input) != nullptr)
+                    rawPassword = QByteArray(buffer).trimmed();
+            }
+            if (guard.isInteractive()) {
+                err() << "\n";
+                err().flush();
+            }
         }
         QString password = QString::fromUtf8(rawPassword);
         rawPassword.fill('\0');
