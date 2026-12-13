@@ -432,9 +432,6 @@ int CliRunner::handleNodes(const QStringList &args)
     if (action == QStringLiteral("bootstrap"))
         return handleBootstrap(args.mid(1));
 
-    if (action == QStringLiteral("bootstrap"))
-        return handleBootstrap(args.mid(1));
-
     if (action == QStringLiteral("inspect")) {
         const QString name = optionValue(QStringLiteral("node"));
         if (name.isEmpty()) {
