@@ -24,6 +24,7 @@ private slots:
     void moveRuleIsReversible();
     void undoLimitIsRespected();
     void rejectedCommandDoesNotPolluteHistory();
+    void nodeIdentityIsPersisted();
 };
 
 void TestCommands::insertAndUndoRule()
@@ -283,6 +284,38 @@ void TestCommands::rejectedCommandDoesNotPolluteHistory()
     QVERIFY(!status.has_value());
     QVERIFY(!stack.canUndo());
     QVERIFY(workspace->findObject(used->id) != nullptr);
+}
+
+void TestCommands::nodeIdentityIsPersisted()
+{
+    // "nodes set" relies on NodeRepository::update carrying the identity fields, not
+    // only the discovery results. A rename that stayed in memory would let an operator
+    // believe a node was retagged when the database still said otherwise.
+    ww::test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+    domain::Node target;
+    for (const domain::Node &node : workspace->nodeList()) {
+        if (!node.isLocal) {
+            target = node;
+            break;
+        }
+    }
+    QVERIFY(!target.id.isNull());
+
+    target.displayName = QStringLiteral("Contabo");
+    target.environment = domain::NodeEnvironment::Production;
+    target.address = QStringLiteral("contabo.invalid");
+    target.sshPort = 2222;
+    const auto status = workspace->nodes().update(target);
+    if (!status) // QVERIFY2 would evaluate error() on a success value and abort.
+        QFAIL(qPrintable(status.error().toString()));
+
+    const auto reloaded = workspace->nodes().findById(target.id);
+    QVERIFY(reloaded.has_value());
+    QCOMPARE(reloaded->displayName, QStringLiteral("Contabo"));
+    QCOMPARE(reloaded->environment, domain::NodeEnvironment::Production);
+    QCOMPARE(reloaded->address, QStringLiteral("contabo.invalid"));
+    QCOMPARE(reloaded->sshPort, 2222);
 }
 
 QTEST_MAIN(TestCommands)

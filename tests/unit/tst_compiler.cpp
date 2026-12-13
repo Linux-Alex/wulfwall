@@ -24,6 +24,8 @@ private slots:
     void rulesCarryKernelVisibleMarkers();
     void chainsAreFamilyDisjoint();
     void managementPathIsKeptOpenFirst();
+    void establishedTrafficIsAcceptedFirst();
+    void defaultDenyLogIsThrottled();
     void diffDetectsChanges();
     void diffIsEmptyForIdenticalText();
 };
@@ -158,10 +160,10 @@ void TestCompiler::chainsAreFamilyDisjoint()
     const int v6 = lines.indexOf(QStringLiteral("    chain input_v6 {"));
     QVERIFY(v4 >= 0);
     QVERIFY(v6 > v4);
-    QVERIFY2(lines.mid(v4, 4).join(QLatin1Char('\n')).contains(
+    QVERIFY2(lines.mid(v4, 8).join(QLatin1Char('\n')).contains(
                  QStringLiteral("meta nfproto ipv6 return")),
              "the IPv4 chain does not return for IPv6 traffic");
-    QVERIFY2(lines.mid(v6, 4).join(QLatin1Char('\n')).contains(
+    QVERIFY2(lines.mid(v6, 8).join(QLatin1Char('\n')).contains(
                  QStringLiteral("meta nfproto ipv4 return")),
              "the IPv6 chain does not return for IPv4 traffic");
 }
@@ -187,6 +189,8 @@ void TestCompiler::managementPathIsKeptOpenFirst()
             continue;
         if (trimmed.startsWith(QStringLiteral("type ")) || trimmed.startsWith(QStringLiteral("meta ")))
             continue;
+        if (trimmed.startsWith(QStringLiteral("ct state established,related")))
+            continue;
         firstRule = i;
         break;
     }
@@ -202,6 +206,49 @@ void TestCompiler::managementPathIsKeptOpenFirst()
         fixture.workspace()->compileContext());
     QVERIFY(plain.has_value());
     QVERIFY(!plain->content.contains(QStringLiteral("192.0.2.44")));
+}
+
+void TestCompiler::establishedTrafficIsAcceptedFirst()
+{
+    // A deny default drops the replies to every connection this host opened, so the
+    // conntrack rule has to be the first thing the input chain does -- above even the
+    // management rule, which is only another rule.
+    ww::test::TempWorkspace fixture(true);
+    auto context = fixture.workspace()->compileContext();
+    context.managementSources = {QStringLiteral("192.0.2.44")};
+    context.managementPort = 22;
+    const auto compiled = compiler::NftablesCompiler::compile(
+        fixture.workspace()->policy(), fixture.workspace()->objectIndex(), context);
+    QVERIFY(compiled.has_value());
+    const QString content = compiled->content;
+    const int established = content.indexOf(QStringLiteral("ct state established,related counter accept"));
+    const int management = content.indexOf(QStringLiteral("192.0.2.44"));
+    QVERIFY2(established >= 0, "no conntrack rule was emitted");
+    QVERIFY2(management > established, "the management rule comes before the conntrack rule");
+    QVERIFY2(content.contains(QStringLiteral("comment \"WULFWALL:wulfwall:established\"")),
+             "the conntrack rule carries no marker, so verify cannot see it");
+    // Both chains on a dual-stack host, or IPv6 replies keep being dropped.
+    QCOMPARE(content.count(QStringLiteral("ct state established,related")), 2);
+}
+
+void TestCompiler::defaultDenyLogIsThrottled()
+{
+    // An unthrottled log on a default deny fills the journal within minutes on a
+    // host that faces the internet.
+    ww::test::TempWorkspace fixture(true);
+    const auto compiled = compiler::NftablesCompiler::compile(
+        fixture.workspace()->policy(), fixture.workspace()->objectIndex(),
+        fixture.workspace()->compileContext());
+    QVERIFY(compiled.has_value());
+    bool sawDefault = false;
+    for (const QString &line : compiled->content.split(QLatin1Char('\n'))) {
+        if (!line.contains(QStringLiteral(":default")))
+            continue;
+        sawDefault = true;
+        QVERIFY2(line.contains(QStringLiteral("limit rate 5/second burst 10 packets")),
+                 qPrintable(line));
+    }
+    QVERIFY(sawDefault);
 }
 
 void TestCompiler::diffDetectsChanges()

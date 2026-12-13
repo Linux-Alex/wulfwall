@@ -213,6 +213,12 @@ core::Result<CompiledRuleset> IptablesCompiler::compile(const domain::Policy &po
     body << QStringLiteral(":%1 - [0:0]").arg(chainName());
     // Only our own chain is emptied: this line is why the artefact is idempotent.
     body << QStringLiteral("-F %1").arg(chainName());
+    // Replies to connections this host opened match no policy rule. Without this
+    // line a deny default drops them and the host stops resolving names, fetching
+    // updates and keeping its own SSH sessions alive.
+    body << QStringLiteral("-A %1 -m conntrack --ctstate ESTABLISHED,RELATED "
+                           "-m comment --comment %2established -j ACCEPT")
+                .arg(chainName(), commentPrefix());
 
     int ruleNumber = 0;
     int emitted = 0;

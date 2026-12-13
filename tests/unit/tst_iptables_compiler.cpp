@@ -36,6 +36,7 @@ private slots:
     void loggingBecomesTwoRules();
     void ipv6OnlyRulesAreSkippedNotWidened();
     void defaultVerdictIsExplicit();
+    void establishedTrafficIsAcceptedFirst();
     void structuralCheckRejectsDangerousFiles();
 };
 
@@ -223,6 +224,43 @@ void TestIptablesCompiler::defaultVerdictIsExplicit()
     QVERIFY2(lines.at(lastRule).endsWith(QStringLiteral("-j ACCEPT")),
              qPrintable(lines.at(lastRule)));
     QVERIFY(lines.at(lastRule).contains(QStringLiteral("default")));
+}
+
+void TestIptablesCompiler::establishedTrafficIsAcceptedFirst()
+{
+    // Same reasoning as the nftables compiler: a bare deny default in the managed
+    // chain would drop the replies to every connection the host opened.
+    ww::test::TempWorkspace fixture(true);
+    const auto compiled = compiler::IptablesCompiler::compile(
+        fixture.workspace()->policy(), fixture.workspace()->objectIndex(),
+        fixture.workspace()->compileContext());
+    QVERIFY(compiled.has_value());
+    const QString content = compiled->content;
+    const int established = content.indexOf(QStringLiteral("--ctstate ESTABLISHED,RELATED"));
+    QVERIFY2(established >= 0, "no conntrack rule was emitted");
+    QVERIFY2(content.contains(QStringLiteral("--comment WULFWALL:established -j ACCEPT")),
+             "the conntrack rule carries no marker, so verify cannot see it");
+    // The chain is declared, flushed, then the conntrack rule, then policy rules: the
+    // rule must be the first thing appended to the managed chain, because a policy rule
+    // that denies before it would drop the replies to sessions this host opened.
+    const QStringList lines = content.split(QLatin1Char('\n'));
+    int declared = -1;
+    int flushed = -1;
+    int firstAppend = -1;
+    for (int i = 0; i < lines.size(); ++i) {
+        const QString line = lines.at(i);
+        if (line.startsWith(QStringLiteral(":WW-INPUT")))
+            declared = i;
+        else if (line.startsWith(QStringLiteral("-F WW-INPUT")))
+            flushed = i;
+        else if (line.startsWith(QStringLiteral("-A WW-INPUT")) && firstAppend < 0)
+            firstAppend = i;
+    }
+    QVERIFY(declared >= 0);
+    QVERIFY(flushed > declared);
+    QVERIFY2(firstAppend > flushed, "a rule was appended before the chain was emptied");
+    QVERIFY2(lines.at(firstAppend).contains(QStringLiteral("--ctstate ESTABLISHED,RELATED")),
+             qPrintable(lines.at(firstAppend)));
 }
 
 void TestIptablesCompiler::structuralCheckRejectsDangerousFiles()

@@ -243,6 +243,8 @@ This is the actual output for the seeded `Edge access policy`, produced by
 table inet ww_wulfwall {
     chain input_v4 {
         type filter hook input priority filter; policy accept;
+        # established traffic for sessions this host opened
+        ct state established,related counter accept comment "WULFWALL:wulfwall:established"
         # IPv4 rules from policy "Edge access policy"
         # rule 1: Allow SSH from trusted sources
         ip saddr { 192.0.2.0/24, 203.0.113.7, 10.90.0.0/24 } tcp dport { 22 } \
@@ -259,10 +261,13 @@ table inet ww_wulfwall {
         # rule 6: Default deny
         counter ct state new log prefix "WULFWALL:wulfwall:6 new " drop
         # default action for unmatched traffic
-        counter log prefix "WULFWALL:wulfwall:default " drop
+        counter limit rate 5/second burst 10 packets \
+            log prefix "WULFWALL:wulfwall:default " drop
     }
     chain input_v6 {
         type filter hook input priority filter; policy accept;
+        # established traffic for sessions this host opened
+        ct state established,related counter accept comment "WULFWALL:wulfwall:established"
         # IPv6 rules from policy "Edge access policy"
         # rule 2: Drop SSH from anywhere else
         counter log prefix "WULFWALL:wulfwall:2 " drop
@@ -271,7 +276,8 @@ table inet ww_wulfwall {
         # rule 6: Default deny
         counter ct state new log prefix "WULFWALL:wulfwall:6 new " drop
         # default action for unmatched traffic
-        counter log prefix "WULFWALL:wulfwall:default " drop
+        counter limit rate 5/second burst 10 packets \
+            log prefix "WULFWALL:wulfwall:default " drop
     }
 }
 ```
@@ -286,6 +292,8 @@ Reading the output:
 | `table inet ww_wulfwall` | One table, one owner. The `ww_` prefix and the `wulfwall` suffix come from `CompileContext::tableSuffix` |
 | `chain input_v4` / `input_v6` | Separate chains because an nftables set has a single address family. A rule that can only match IPv4 gets no IPv6 counterpart, and vice versa |
 | `policy accept` plus an explicit default rule | The default verdict is visible in the file and counted, rather than hidden in chain policy. `CompileContext::defaultAction` defaults to deny, so the last rule drops |
+| `ct state established,related … accept` | Replies to connections this host opened arrive on the input hook and match no policy rule. Without this line a deny default stops name resolution, package updates and live SSH sessions the moment the ruleset lands, so it is the first rule of every chain and carries its own marker |
+| `limit rate 5/second burst 10 packets` on the default rule | A default deny on a host that faces the internet logs every stray packet; unthrottled that fills the journal in minutes |
 | `# rule N: <name>` | Traceability: every emitted line can be mapped back to the policy rule. The comment sits on its own line so it cannot disable the rule |
 | `counter` | Hit counts per rule, which the monitoring page is meant to read back |
 | `log prefix "WULFWALL:wulfwall:<n> " (new )` | One greppable prefix per rule. `LogMode::Connections` adds `ct state new`; `Packets` and `Both` log every packet; `None` omits logging entirely |

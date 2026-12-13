@@ -55,12 +55,24 @@ Active policy ... Edge access policy
 Validation ...... 0 critical, 0 error(s), 3 warning(s), 0 note(s)
 ```
 
-### `nodes list` / `nodes inspect` / `nodes add`
+### `nodes list` / `nodes inspect` / `nodes add` / `nodes set`
 
 `nodes list` prints a table; `--json` emits the full node documents.
 `nodes inspect --node <name>` adds capabilities, kernel, backend and timestamps.
 `nodes add --name=<name> [--address=<ip>] [--user=<user>] [--environment=<env>]`
 creates a node (honouring `--dry-run`).
+
+`nodes set --node <name> [--name=<new name>] [--environment=<env>] [--address=<ip>]`
+`[--port=<n>]` edits an existing node in place: renaming it, retagging it
+`development`/`testing`/`staging`/`production`, or repointing the address and SSH
+port. At least one field is required, a name colliding with another node is refused,
+and the environment matters beyond bookkeeping: a production node will not deploy an
+unapproved revision and will not deploy at all without `--yes`.
+
+```text
+$ wulfwall nodes set --node runon --name Contabo --environment production
+node runon: Contabo wulfwall-agent@runon.mywire.org:22 [Production]
+```
 
 ### `discover --node <name>`
 

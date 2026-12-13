@@ -469,6 +469,14 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
     const auto emitChain = [&](const QString &name, const QStringList &rules, bool ipv6) {
         body.append(QStringLiteral("    chain %1 {").arg(name));
         body.append(QStringLiteral("        type filter hook input priority filter; policy accept;"));
+        // Replies to connections this host opened arrive on the input hook and match no
+        // policy rule. Without this line a deny default drops them, which stops DNS,
+        // package updates and live SSH sessions the moment the ruleset lands: a lockout
+        // dressed up as a policy. The marker makes the line visible to the verify stage.
+        body.append(QStringLiteral("        # established traffic for sessions this host opened"));
+        body.append(QStringLiteral("        ct state established,related counter accept comment %1")
+                        .arg(quoteString(QStringLiteral("%1:%2:established")
+                                             .arg(context.logPrefix, context.tableSuffix))));
         body.append(QStringLiteral("        # %1 rules from policy \"%2\"")
                         .arg(ipv6 ? QStringLiteral("IPv6") : QStringLiteral("IPv4"), policy.name));
         for (const QString &line : rules)
@@ -477,7 +485,10 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
         const QString defaultMarker = QStringLiteral("%1:%2:default")
                                           .arg(context.logPrefix, context.tableSuffix);
         body.append(QStringLiteral("        # default action for unmatched traffic"));
-        body.append(QStringLiteral("        counter log prefix %1 %2 comment %3")
+        // Throttled: an unthrottled log on a default deny fills the journal within
+        // minutes on a host that faces the internet.
+        body.append(QStringLiteral("        counter limit rate 5/second burst 10 packets "
+                                   "log prefix %1 %2 comment %3")
                         .arg(quoteString(defaultMarker + QLatin1Char(' ')), defaultVerdict,
                              quoteString(defaultMarker)));
         body.append(QStringLiteral("    }"));

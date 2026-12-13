@@ -481,6 +481,89 @@ int CliRunner::handleNodes(const QStringList &args)
                                    QStringLiteral("no node named \"%1\"").arg(name)));
     }
 
+    if (action == QStringLiteral("set")) {
+        const QString name = optionValue(QStringLiteral("node"));
+        if (name.isEmpty()) {
+            printError(core::Error(core::ErrorCode::InvalidArgument,
+                                   QStringLiteral("nodes set requires --node <name>")));
+            return static_cast<int>(ExitCode::Usage);
+        }
+        core::Uuid nodeId;
+        for (const domain::Node &node : workspace.nodeList()) {
+            if (node.displayName.compare(name, Qt::CaseInsensitive) == 0
+                || core::uuidToString(node.id) == name) {
+                nodeId = node.id;
+                break;
+            }
+        }
+        if (nodeId.isNull()) {
+            return failure(core::Error(core::ErrorCode::NotFound,
+                                       QStringLiteral("no node named \"%1\"").arg(name)));
+        }
+        const QString newName = optionValue(QStringLiteral("name"));
+        const QString environment = optionValue(QStringLiteral("environment"));
+        const QString address = optionValue(QStringLiteral("address"));
+        const QString portText = optionValue(QStringLiteral("port"));
+        if (newName.isEmpty() && environment.isEmpty() && address.isEmpty() && portText.isEmpty()) {
+            printError(core::Error(
+                core::ErrorCode::InvalidArgument,
+                QStringLiteral("nodes set needs at least one of --name, --environment, --address,"
+                               " --port")));
+            return static_cast<int>(ExitCode::Usage);
+        }
+        domain::Node updated = *workspace.findNode(nodeId);
+        if (!newName.isEmpty()) {
+            for (const domain::Node &other : workspace.nodeList()) {
+                if (other.id != updated.id
+                    && other.displayName.compare(newName, Qt::CaseInsensitive) == 0) {
+                    return failure(core::Error(
+                        core::ErrorCode::InvalidArgument,
+                        QStringLiteral("another node is already called \"%1\"").arg(newName)));
+                }
+            }
+            updated.displayName = newName;
+        }
+        if (!environment.isEmpty()) {
+            const int value = domain::nodeEnvironmentTable.valueOf(environment, -1);
+            if (value < 0) {
+                return failure(core::Error(
+                    core::ErrorCode::InvalidArgument,
+                    QStringLiteral("unknown environment \"%1\"; use development, testing,"
+                                   " staging or production")
+                        .arg(environment)));
+            }
+            updated.environment = static_cast<domain::NodeEnvironment>(value);
+        }
+        if (!address.isEmpty())
+            updated.address = address;
+        if (!portText.isEmpty()) {
+            bool numeric = false;
+            const int port = portText.toInt(&numeric);
+            if (!numeric || port < 1 || port > 65535) {
+                return failure(core::Error(core::ErrorCode::InvalidArgument,
+                                           QStringLiteral("--port must be 1..65535")));
+            }
+            updated.sshPort = port;
+        }
+        if (m_settings.dryRun) {
+            printLine(QStringLiteral("would update node %1 -> %2 [%3]")
+                          .arg(name, updated.displayName,
+                               domain::nodeEnvironmentTable.labelOf(
+                                   static_cast<int>(updated.environment))));
+            return static_cast<int>(ExitCode::Success);
+        }
+        if (auto status = workspace.nodes().update(updated); !status)
+            return failure(status.error());
+        workspace.recordAudit(QStringLiteral("node"), QStringLiteral("node.update"),
+                              updated.displayName, QString::fromLatin1(domain::audit::OutcomeOk),
+                              QStringLiteral("renamed from \"%1\"").arg(nodeId.isNull() ? QString() : name));
+        printLine(QStringLiteral("node %1: %2 %3 [%4]")
+                      .arg(name, updated.displayName, updated.connectionSummary(),
+                           domain::nodeEnvironmentTable.labelOf(
+                               static_cast<int>(updated.environment))));
+        return static_cast<int>(ExitCode::Success);
+    }
+
     if (action == QStringLiteral("add")) {
         const QString name = optionValue(QStringLiteral("name"));
         const QString address = optionValue(QStringLiteral("address"));
