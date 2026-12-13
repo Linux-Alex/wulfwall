@@ -104,6 +104,7 @@ else
     fail "password bootstrap failed (exit $status): $out$(last_stderr)"
 fi
 
+
 echo "== the node now records the agent and the pin"
 out="$(run_cli nodes inspect --node lab)"
 if [[ "$out" == *"wulfwall-agent"* ]]; then

@@ -838,7 +838,7 @@ int CliRunner::handleBootstrap(const QStringList &args)
     const QString nodeName = optionValue(QStringLiteral("node"));
     const QString method = optionValue(QStringLiteral("method")).trimmed().toLower();
     const QString adminUser = optionValue(QStringLiteral("admin-user"));
-    const QString fingerprint = optionValue(QStringLiteral("fingerprint")).trimmed();
+    QString fingerprint = optionValue(QStringLiteral("fingerprint")).trimmed();
 
     if (method != QStringLiteral("password") && method != QStringLiteral("script")) {
         return failure(core::Error(core::ErrorCode::InvalidArgument,
@@ -925,17 +925,28 @@ int CliRunner::handleBootstrap(const QStringList &args)
                 QStringLiteral("the password flow needs the existing account: --admin-user <name>")));
         }
         if (fingerprint.isEmpty()) {
-            // A first connection must be confirmed by a human: scan, show, refuse.
+            // A first connection must be confirmed by a human: scan, show, refuse. A node
+            // whose key is already pinned has already had that conversation, so the earlier
+            // answer stands and only a *changed* key is worth interrupting for.
             const auto scanned = application::NodeBootstrap::verifyHostKey(
                 options, QString(), /*allowFirstContact=*/true);
             if (!scanned)
                 return failure(scanned.error());
-            err() << "the host key of " << options.host << " is\n    " << scanned->fingerprint
-                  << " (" << scanned->keyType << ")\n\n"
-                  << "Compare it with the console of that machine, then re-run with:\n"
-                  << "    --fingerprint " << scanned->fingerprint << "\n";
-            err().flush();
-            return static_cast<int>(ExitCode::Refused);
+            const auto pinned = application::NodeBootstrap::pinnedFingerprint(options);
+            if (pinned && pinned->compare(scanned->fingerprint, Qt::CaseInsensitive) == 0) {
+                fingerprint = *pinned;
+                if (!m_settings.quiet) {
+                    printLine(QStringLiteral("host key already confirmed for %1: %2")
+                                  .arg(options.host, fingerprint));
+                }
+            } else {
+                err() << "the host key of " << options.host << " is\n    "
+                      << scanned->fingerprint << " (" << scanned->keyType << ")\n\n"
+                      << "Compare it with the console of that machine, then re-run with:\n"
+                      << "    --fingerprint " << scanned->fingerprint << "\n";
+                err().flush();
+                return static_cast<int>(ExitCode::Refused);
+            }
         }
         if (m_settings.dryRun) {
             printLine(QStringLiteral("would create %1 on %2 and install a key")

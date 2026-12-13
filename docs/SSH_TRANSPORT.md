@@ -56,6 +56,16 @@ No second scan happens between the two steps. That is deliberate: a re-scan is a
 chance for somebody else to answer, and OpenSSH 9.8+ penalises repeated unauthenticated
 connections (`PerSourcePenalties`), which is exactly what a scan looks like.
 
+Confirmation is a one-time act, and afterwards only a *change* is news. Running
+`nodes bootstrap` again on a node whose key is already pinned compares the offered key
+against the pin and continues without asking: an operator who is interrogated on every run
+learns to answer without looking, which is worse than not asking. If the offered key
+differs, the run stops with
+
+    the host key of <host> changed: pinned SHA256:…, the host now offers SHA256:…
+
+and nothing is bootstrapped.
+
 ## The agent account
 
 Wulfwall never uses the operator's own login. Bootstrap creates a dedicated account —
