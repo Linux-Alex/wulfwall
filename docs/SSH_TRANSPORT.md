@@ -188,6 +188,37 @@ Deploying to the lab VM surfaced five defects that no container or unit test had
    comments, so a byte comparison reported drift after every successful deployment.
    Drift is now decided by markers, with the normalised text as a fallback.
 
+## Auditing the current firewall before drafting anything
+
+`scripts/collect-fw-audit.sh` reads a host's present state and prints a single report.
+It is the input to drafting a policy for a host that already runs something: you cannot
+safely write rules for a machine whose rules you have not read.
+
+It is strictly read-only — `nft list`, `ip6tables-save`, `ufw status`/`show`, `docker ps`,
+`network ls` and an inspect of network settings only, `ss`, `sysctl`, `systemctl is-active`.
+Nothing is flushed, reloaded or restarted, and it never prints a WireGuard private key or a
+container environment. It exits 2 without root, 3 when the host has no nft/iptables/ufw.
+
+```
+scp scripts/collect-fw-audit.sh aleks@HOST:/tmp/
+ssh -t aleks@HOST 'sudo bash /tmp/collect-fw-audit.sh > /tmp/fw-audit.txt 2>&1'
+scp aleks@HOST:/tmp/fw-audit.txt .
+```
+
+`ssh -t` is not decoration: `sudo` needs a terminal to ask for the password, and piping the
+script into `sudo bash -s` would feed the password prompt from the same stream as the code.
+
+Section 04 is the one to read first. Both nftables and iptables-nft base chains are collected
+and rendered as `table / hook / priority / policy`, because two base chains on the same hook
+at the same priority are both traversed and either one's drop wins. That is why the discovery
+warning "both nftables and iptables report rules" matters on a Docker host: it is one owner
+layer (`iptables` *is* iptables-nft there), but it is an owner layer Wulfwall does not manage.
+`iptables-legacy-save` exits 65 on such a host; the report says so in as many words.
+
+Section 07 is the second one: whatever is listed there is what comes back after a reboot.
+Nothing listed means the running ruleset is not reproducible, and a deployment would be the
+first thing in that host's history that survives a restart.
+
 ## The KVM lab
 
 `tests/remote/vm-lab.sh` builds a disposable Ubuntu VM on the machine's own KVM/libvirt and
@@ -205,4 +236,4 @@ in virt-manager on the QEMU/KVM connection.
 | No managed credentials store | Only the generated key and the operator's one-time password are handled. No vault, no agent forwarding, no MFA. |
 | One jump hop | `ProxyJump` is stored and passed through, but a multi-hop chain is untested. |
 | `ssh-keyscan` itself | The fingerprint is only as good as the operator's confirmation; the two-step flow and the out-of-band fingerprint make a careless confirmation visible rather than silent. |
-| No connection reuse | Every command opens a connection (`ControlMaster` is not used), so one discovery run costs a dozen handshakes. Fine on a LAN, noticeable over a slow link. |
+| Connection reuse is per host | `ControlMaster=auto` / `ControlPersist=30s` on a short hash socket under the runtime directory keeps one connection open for a whole run, so a discovery costs one handshake instead of a dozen. It is a single shared connection, not a pool, and it expires after 30 idle seconds. |
