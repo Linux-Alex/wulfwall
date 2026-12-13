@@ -226,7 +226,12 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
         QStringLiteral("#"),
         QStringLiteral("# This file only creates the tables Wulfwall owns. It never flushes the"),
         QStringLiteral("# global ruleset, so Docker, systemd-networkd and third-party rules keep"),
-        QStringLiteral("# working. Applying it twice is safe."),
+        QStringLiteral("# working."),
+        QStringLiteral("#"),
+        QStringLiteral("# It assumes the tables it declares are absent: a deployment deletes them"),
+        QStringLiteral("# first, which is what makes a redeployment replace rather than append."),
+        QStringLiteral("# Loading the same file twice by hand duplicates every rule, so a boot"),
+        QStringLiteral("# hook has to delete the owned tables before it runs \"nft -f\"."),
         QStringLiteral(""),
     };
 
