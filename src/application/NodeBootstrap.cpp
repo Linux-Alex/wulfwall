@@ -409,6 +409,38 @@ QString NodeBootstrap::knownHostsPathFor(const core::Uuid &nodeId)
         + QStringLiteral(".known_hosts");
 }
 
+core::Result<QString> NodeBootstrap::pinnedFingerprint(const BootstrapOptions &options)
+{
+    QFile file(options.knownHostsPath);
+    if (!file.exists())
+        return QString();
+    if (!file.open(QIODevice::ReadOnly)) {
+        return core::fail(core::ErrorCode::IoFailure,
+                          QStringLiteral("cannot read the pinned host key file %1")
+                              .arg(options.knownHostsPath),
+                          kContext);
+    }
+    const QString bare = options.host;
+    const QString withPort = QStringLiteral("[%1]:%2").arg(options.host).arg(options.port);
+    const QStringList entries = QString::fromUtf8(file.readAll()).split(QLatin1Char('\n'));
+    for (const QString &entry : entries) {
+        const QString trimmed = entry.trimmed();
+        if (trimmed.isEmpty() || trimmed.startsWith(QLatin1Char('#')))
+            continue;
+        const QStringList fields = trimmed.split(QRegularExpression(QStringLiteral("\\s+")),
+                                                 Qt::SkipEmptyParts);
+        if (fields.size() < 3)
+            continue;
+        if (fields.at(0) != bare && fields.at(0) != withPort)
+            continue;
+        const auto fingerprint = transport::HostKeyScanner::fingerprint(fields.at(1), fields.at(2));
+        if (!fingerprint)
+            return std::unexpected(fingerprint.error());
+        return *fingerprint;
+    }
+    return QString();
+}
+
 core::Result<transport::HostKey> NodeBootstrap::verifyHostKey(const BootstrapOptions &options,
                                                              const QString &expectedFingerprint,
                                                              bool allowFirstContact)
@@ -459,6 +491,18 @@ core::Result<transport::HostKey> NodeBootstrap::verifyHostKey(const BootstrapOpt
                               kContext);
         }
         return *key;
+    }
+    // Confirmed once is confirmed: a key that is already pinned for this node and still
+    // matches what the host offers needs no second conversation. What must never pass
+    // silently is a *different* key, and that is handled above.
+    if (const auto pinned = pinnedFingerprint(options); pinned && !pinned->isEmpty()) {
+        if (pinned->compare(key->fingerprint, Qt::CaseInsensitive) == 0)
+            return *key;
+        return core::fail(core::ErrorCode::HostKeyFailure,
+                          QStringLiteral("the host key of %1 changed: pinned %2, the host now "
+                                         "offers %3")
+                              .arg(options.host, *pinned, key->fingerprint),
+                          kContext);
     }
     if (!allowFirstContact) {
         return core::fail(core::ErrorCode::HostKeyFailure,

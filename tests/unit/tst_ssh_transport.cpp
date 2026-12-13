@@ -52,6 +52,7 @@ private slots:
     void settingsValidationRefusesUnsafeInput();
     void helperScriptCoversTheRootsAndTools();
     void bootstrapScriptIsSelfContained();
+    void pinnedHostKeyIsRecognised();
     void bootstrapPathsLiveUnderTheStateDirectory();
 };
 
@@ -319,6 +320,64 @@ void TestSshTransport::bootstrapScriptIsSelfContained()
                             .arg(checked->errorText())));
     QFile::remove(options.identityPath);
     QFile::remove(options.identityPath + QStringLiteral(".pub"));
+}
+
+void TestSshTransport::pinnedHostKeyIsRecognised()
+{
+    // Confirming a key is a one-time act. Re-running bootstrap on a node whose key is
+    // already pinned must not interrogate the operator again -- asking every time trains
+    // people to answer without looking, which is the opposite of the point. What must be
+    // detected is a different key, and that is what the verification compares against.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString key = dir.path() + QStringLiteral("/hostkey");
+    auto generated = transport::ProcessRunner::run(
+        QStringLiteral("ssh-keygen"),
+        {QStringLiteral("-q"), QStringLiteral("-t"), QStringLiteral("ed25519"),
+         QStringLiteral("-N"), QString(), QStringLiteral("-C"), QStringLiteral("test"),
+         QStringLiteral("-f"), key});
+    QVERIFY(generated.has_value());
+    QVERIFY(generated->succeeded());
+
+    QFile pub(key + QStringLiteral(".pub"));
+    QVERIFY(pub.open(QIODevice::ReadOnly));
+    const QStringList pubFields = QString::fromUtf8(pub.readAll())
+                                      .trimmed()
+                                      .split(QLatin1Char(' '), Qt::SkipEmptyParts);
+    QVERIFY(pubFields.size() >= 2);
+    pub.close();
+
+    const QString knownHosts = dir.path() + QStringLiteral("/known_hosts");
+    QFile file(knownHosts);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(QStringLiteral("203.0.113.9 %1 %2\n")
+                   .arg(pubFields.at(0), pubFields.at(1))
+                   .toUtf8());
+    file.write(QStringLiteral("[198.51.100.7]:2222 %1 %2\n")
+                   .arg(pubFields.at(0), pubFields.at(1))
+                   .toUtf8());
+    file.close();
+
+    application::BootstrapOptions options;
+    options.knownHostsPath = knownHosts;
+    options.host = QStringLiteral("203.0.113.9");
+    options.port = 22;
+    const auto pinned = application::NodeBootstrap::pinnedFingerprint(options);
+    QVERIFY(pinned.has_value());
+    QVERIFY2(pinned->startsWith(QStringLiteral("SHA256:")), qPrintable(*pinned));
+
+    // A non-default port is written as [host]:port, and has to be found too.
+    options.host = QStringLiteral("198.51.100.7");
+    options.port = 2222;
+    const auto pinnedWithPort = application::NodeBootstrap::pinnedFingerprint(options);
+    QVERIFY(pinnedWithPort.has_value());
+    QCOMPARE(*pinnedWithPort, *pinned);
+
+    // A host that is not in the file has nothing pinned, and that is not an error.
+    options.host = QStringLiteral("192.0.2.55");
+    const auto nothing = application::NodeBootstrap::pinnedFingerprint(options);
+    QVERIFY(nothing.has_value());
+    QVERIFY(nothing->isEmpty());
 }
 
 void TestSshTransport::bootstrapPathsLiveUnderTheStateDirectory()

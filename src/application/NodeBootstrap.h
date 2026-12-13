@@ -64,6 +64,11 @@ public:
     /// Default pinned known_hosts location for a node.
     [[nodiscard]] static QString knownHostsPathFor(const core::Uuid &nodeId);
 
+    /// The fingerprint already pinned for this node in its own known_hosts file, or an
+    /// empty string when nothing is pinned yet. Confirming a key is a one-time act: what has
+    /// to be detected afterwards is a *change*, not the absence of a fresh answer.
+    [[nodiscard]] static core::Result<QString> pinnedFingerprint(const BootstrapOptions &options);
+
     /// Read the host key and decide whether it may be trusted. With an expected
     /// fingerprint the scan is compared with it; without one and with allowFirstContact
     /// the key comes back untrusted, so the caller can show it to the operator.
