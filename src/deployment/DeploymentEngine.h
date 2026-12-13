@@ -47,6 +47,11 @@ struct DeploymentRequest {
     core::Uuid policyId;
     bool dryRun{false};
     bool allowDrift{false};
+    /// The path Wulfwall uses to manage the target (its own address as the target sees it,
+    /// and the management port). When set, the compiled artefact keeps that path open, so
+    /// a deployment cannot lock out the session that performs it.
+    QStringList managementSources;
+    int managementPort{0};
     int rollbackTimeoutSeconds{120};
     /// Revision to deploy. When set, that immutable snapshot is compiled and
     /// validated instead of the editable draft, so what was reviewed is what runs.

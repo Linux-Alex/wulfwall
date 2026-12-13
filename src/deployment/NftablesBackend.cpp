@@ -192,6 +192,44 @@ core::Result<QString> NftablesBackend::listRuleset() const
     return runNft({QStringLiteral("list"), QStringLiteral("ruleset")});
 }
 
+QString NftablesBackend::normaliseRulesetText(const QString &text)
+{
+    static const QRegularExpression counters(QStringLiteral("counter packets [0-9]+ bytes [0-9]+"));
+    static const QRegularExpression comments(QStringLiteral("comment \"[^\"]*\""));
+    static const QRegularExpression spaces(QStringLiteral("[ \t]+"));
+    QString normalised = text;
+    normalised.replace(counters, QStringLiteral("counter"));
+    normalised.replace(comments, QString());
+    QStringList lines;
+    for (const QString &line : normalised.split(QLatin1Char('\n'))) {
+        QString trimmed = line.trimmed();
+        if (trimmed.isEmpty() || trimmed.startsWith(QLatin1Char('#')))
+            continue;
+        trimmed.replace(spaces, QStringLiteral(" "));
+        lines.append(trimmed);
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+bool NftablesBackend::recordedRulesAreRunning(const QString &recorded, const QString &running)
+{
+    static const QRegularExpression markerPattern(
+        QStringLiteral("comment \"(WULFWALL:[A-Za-z0-9_:-]+)\""));
+    QSet<QString> declared;
+    for (const QString &line : recorded.split(QLatin1Char('\n'))) {
+        const auto match = markerPattern.match(line);
+        if (match.hasMatch())
+            declared.insert(match.captured(1));
+    }
+    if (declared.isEmpty())
+        return false; // nothing to compare: let the caller fall back to text
+    for (const QString &marker : declared) {
+        if (!running.contains(marker))
+            return false;
+    }
+    return true;
+}
+
 core::Result<BackendState> NftablesBackend::probe()
 {
     BackendState state;
@@ -303,29 +341,29 @@ core::Status NftablesBackend::verify(const compiler::CompiledRuleset &ruleset)
                           kContext);
     }
 
-    // Comments are preserved by nftables, so every emitted rule comment must be live.
-    // This is the cheapest honest proof that the rules the compiler emitted are the
-    // rules the kernel holds.
-    int missingComments = 0;
-    const QStringList lines = ruleset.content.split(QLatin1Char('\n'));
-    for (const QString &line : lines) {
-        const QString trimmed = line.trimmed();
-        if (!trimmed.startsWith(QLatin1Char('#')))
-            continue;
-        const QString comment = trimmed.mid(1).trimmed();
-        if (comment.isEmpty() || comment.startsWith(QStringLiteral("Wulfwall"))
-            || comment.startsWith(QStringLiteral("Only"))
-            || comment.contains(QStringLiteral("flushed"))
-            || comment.startsWith(QStringLiteral("----")))
-            continue;
-        if (!rulesetText->contains(comment))
-            ++missingComments;
+    // Every rule carries a kernel-visible marker ("comment \"WULFWALL:...:N\"") and nftables
+    // keeps it, so each one has to be present in the live listing. A file comment does
+    // not survive into the kernel, which is why the markers are rule comments; checking
+    // them is the cheapest honest proof that the rules that were reviewed are the rules
+    // that are running.
+    int missingMarkers = 0;
+    const QRegularExpression markerPattern(
+        QStringLiteral("comment \"(WULFWALL:[A-Za-z0-9_:-]+)\""));
+    QSet<QString> declared;
+    for (const QString &line : ruleset.content.split(QLatin1Char('\n'))) {
+        const auto match = markerPattern.match(line);
+        if (match.hasMatch())
+            declared.insert(match.captured(1));
     }
-    if (missingComments > 0) {
+    for (const QString &marker : declared) {
+        if (!rulesetText->contains(marker))
+            ++missingMarkers;
+    }
+    if (missingMarkers > 0) {
         return core::fail(core::ErrorCode::BackendFailure,
-                          QStringLiteral("%1 generated rule comment(s) are missing from the live "
+                          QStringLiteral("%1 generated rule marker(s) are missing from the live "
                                          "ruleset")
-                              .arg(missingComments),
+                              .arg(missingMarkers),
                           kContext);
     }
     return core::okStatus();

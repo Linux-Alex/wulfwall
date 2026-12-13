@@ -19,6 +19,17 @@ All notable changes to Wulfwall are recorded here. The format follows
   timeout. Two bugs found: the watchdog restored without deleting the tables Wulfwall
   owns (a restore cannot undo a lockout), and it was an inline `sh -c` string whose
   `${...}` expanded in the wrong shell. Both fixed.
+- **Remote deployment verified on a real machine.** `wulfwall deploy --node <vm> --backend nftables`
+  now runs the whole staged workflow against a KVM guest: apply, verify, persist
+  (`/etc/nftables.d/wulfwall.nft`), confirm, disarm. Five defects fell out of doing it
+  for real — the input chains were not family-disjoint (the IPv6 chain dropped IPv4
+  traffic, killing the deploying session), a policy could cut the manager off (the
+  artefact now opens with a management-allow rule for the address the routing table uses),
+  verification relied on file comments that the kernel never stores (every rule now
+  carries a `comment "WULFWALL:..."` after its verdict), `sudo` resolving the host name over DNS
+  on every call looked exactly like a self-lockout (bootstrap now maps the name in
+  `/etc/hosts`), and text-based drift detection false-positived on nft's own rendering
+  (drift is decided by rule markers).
 - **KVM lab** (`tests/remote/vm-lab.sh`): a disposable Ubuntu VM on the machine's own
   libvirt/KVM — copy-on-write overlay over a cached cloud image, cloud-init user with a
   password, appearing in virt-manager — for everything a container cannot test (reboot,

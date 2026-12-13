@@ -1,6 +1,7 @@
 // Wulfwall — staged, rollback-protected deployment.
 // SPDX-License-Identifier: MIT
 #include "deployment/DeploymentEngine.h"
+#include "deployment/NftablesBackend.h"
 
 #include "core/Logging.h"
 #include "core/Paths.h"
@@ -192,10 +193,22 @@ DeploymentReport DeploymentEngine::run(const DeploymentRequest &request, const S
         if (artifact.isFile()) {
             QFile file(previous->artifactPath);
             if (file.open(QIODevice::ReadOnly)) {
-                const QString recorded = QString::fromUtf8(file.readAll());
-                if (!recorded.isEmpty()
-                    && recorded.trimmed() != backendState->runningConfig.trimmed()
-                    && !request.allowDrift) {
+                QString recorded = QString::fromUtf8(file.readAll());
+                QString running = backendState->runningConfig;
+                // Compare what actually runs with what was recorded, not two renderings of
+                // the same ruleset: nft rewrites counters and sets on the way out.
+                bool sameConfiguration = false;
+                if (!backendState->runningConfig.trimmed().isEmpty()) {
+                    // Markers are stable across nft's re-rendering, so "all of my rules are
+                    // still running" answers the drift question without comparing text that
+                    // nft rewrites (counters, set order, comments).
+                    sameConfiguration = NftablesBackend::recordedRulesAreRunning(recorded, running);
+                    if (!sameConfiguration) {
+                        sameConfiguration = NftablesBackend::normaliseRulesetText(recorded)
+                            == NftablesBackend::normaliseRulesetText(running);
+                    }
+                }
+                if (!recorded.trimmed().isEmpty() && !sameConfiguration && !request.allowDrift) {
                     return fail(report, DeploymentStage::DetectDrift,
                                 core::Error(core::ErrorCode::Conflict,
                                             QStringLiteral("the target configuration changed since "
@@ -255,6 +268,8 @@ DeploymentReport DeploymentEngine::run(const DeploymentRequest &request, const S
     }
 
     // ----------------------------------------------------------- compile ---
+    // Keep the management path open in everything compiled for this node.
+    m_workspace.setManagementPath(request.managementSources, request.managementPort);
     if (m_workspace.policyId() != request.policyId) {
         const auto selectStatus = m_workspace.selectPolicy(request.policyId);
         if (!selectStatus)

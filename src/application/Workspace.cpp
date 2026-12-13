@@ -173,6 +173,12 @@ const domain::Node *Workspace::findNode(const core::Uuid &id) const
     return nullptr;
 }
 
+void Workspace::setManagementPath(const QStringList &sources, int port)
+{
+    m_managementSources = sources;
+    m_managementPort = port > 0 ? port : 0;
+}
+
 core::Result<std::shared_ptr<const transport::Channel>> Workspace::channelForNode(
     const core::Uuid &nodeId) const
 {
@@ -209,6 +215,10 @@ core::Result<std::shared_ptr<const transport::Channel>> Workspace::channelForNod
         if (QFileInfo::exists(defaultKey))
             settings.identityFile = defaultKey;
     }
+    // Deployment runs several commands per stage over a link that may be slow, and a
+    // listing right after an apply can take longer than a discovery trickle.
+    settings.commandTimeoutMs = 60000;
+    settings.connectTimeoutMs = 10000;
     settings.knownHostsFile = NodeBootstrap::knownHostsPathFor(node.id);
     if (!QFileInfo::exists(settings.knownHostsFile)) {
         // The pin is in the database but the file is gone: rebuild it rather than
@@ -686,6 +696,8 @@ compiler::CompileContext Workspace::compileContext() const
     if (const domain::Node *node = findNode(m_policy.nodeId))
         context.nodeName = node->displayName;
     context.revisionNumber = m_policy.revisionNumber;
+    context.managementSources = m_managementSources;
+    context.managementPort = m_managementPort;
     return context;
 }
 

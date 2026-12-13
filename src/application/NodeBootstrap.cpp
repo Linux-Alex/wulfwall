@@ -173,6 +173,13 @@ QString installerScript(const BootstrapOptions &options, const QString &publicKe
     // may ever authenticate this account", which is what we want: keys only.
     script += QStringLiteral("usermod -p '*' \"$agent\"\n");
     script += QStringLiteral("home=$(getent passwd \"$agent\" | cut -d: -f6)\n");
+    // 1b. the host name must resolve locally, or every sudo invocation tries DNS. A
+    // firewall that (correctly) denies DNS then makes sudo hang until it times out.
+    script += QStringLiteral("host=$(uname -n)\n");
+    script += QStringLiteral("if ! getent hosts \"$host\" >/dev/null 2>&1; then\n");
+    script += QStringLiteral("  printf '127.0.1.1 %s\\n' \"$host\" >> /etc/hosts\n");
+    script += QStringLiteral("  echo \"   host name mapped in /etc/hosts\"\n");
+    script += QStringLiteral("fi\n");
     // 2. authorised key
     script += QStringLiteral("install -d -m 0700 -o \"$agent\" -g \"$agent\" \"$home/.ssh\"\n");
     script += QStringLiteral("auth=\"$home/.ssh/authorized_keys\"\n");

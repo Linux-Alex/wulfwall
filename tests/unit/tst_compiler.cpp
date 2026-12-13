@@ -21,6 +21,9 @@ private slots:
     void ipv4OnlyRuleIsNotEmittedForIpv6();
     void disabledRuleIsOmitted();
     void logsWithTraceablePrefix();
+    void rulesCarryKernelVisibleMarkers();
+    void chainsAreFamilyDisjoint();
+    void managementPathIsKeptOpenFirst();
     void diffDetectsChanges();
     void diffIsEmptyForIdenticalText();
 };
@@ -117,6 +120,88 @@ void TestCompiler::logsWithTraceablePrefix()
         fixture.workspace()->compileContext());
     QVERIFY(compiled.has_value());
     QVERIFY(compiled->content.contains(QStringLiteral("log prefix \"WULFWALL:wulfwall:")));
+}
+
+void TestCompiler::rulesCarryKernelVisibleMarkers()
+{
+    // A file comment does not survive into the kernel; a rule comment does. The marker is
+    // what lets verify() prove that the rules which were reviewed are the rules running.
+    ww::test::TempWorkspace fixture(true);
+    const auto compiled = compiler::NftablesCompiler::compile(
+        fixture.workspace()->policy(), fixture.workspace()->objectIndex(),
+        fixture.workspace()->compileContext());
+    QVERIFY(compiled.has_value());
+    QVERIFY2(compiled->content.contains(QStringLiteral("comment \"WULFWALL:wulfwall:")),
+             "no rule carries a kernel-visible marker");
+    // nftables requires the comment to be the last thing on the line, after the verdict.
+    for (const QString &line : compiled->content.split(QLatin1Char('\n'))) {
+        const int commentAt = line.indexOf(QStringLiteral("comment \"WULFWALL:"));
+        if (commentAt < 0)
+            continue;
+        QVERIFY2(line.trimmed().endsWith(QLatin1Char('"')),
+                 qPrintable(QStringLiteral("a marker is not last on its line: %1").arg(line)));
+    }
+}
+
+void TestCompiler::chainsAreFamilyDisjoint()
+{
+    // Both chains hook the same point in one "inet" table, so without a family guard an
+    // unqualified rule in the IPv6 chain also matches IPv4 traffic -- which dropped a live
+    // SSH session on a test VM.
+    ww::test::TempWorkspace fixture(true);
+    const auto compiled = compiler::NftablesCompiler::compile(
+        fixture.workspace()->policy(), fixture.workspace()->objectIndex(),
+        fixture.workspace()->compileContext());
+    QVERIFY(compiled.has_value());
+    const QStringList lines = compiled->content.split(QLatin1Char('\n'));
+    const int v4 = lines.indexOf(QStringLiteral("    chain input_v4 {"));
+    const int v6 = lines.indexOf(QStringLiteral("    chain input_v6 {"));
+    QVERIFY(v4 >= 0);
+    QVERIFY(v6 > v4);
+    QVERIFY2(lines.mid(v4, 4).join(QLatin1Char('\n')).contains(
+                 QStringLiteral("meta nfproto ipv6 return")),
+             "the IPv4 chain does not return for IPv6 traffic");
+    QVERIFY2(lines.mid(v6, 4).join(QLatin1Char('\n')).contains(
+                 QStringLiteral("meta nfproto ipv4 return")),
+             "the IPv6 chain does not return for IPv4 traffic");
+}
+
+void TestCompiler::managementPathIsKeptOpenFirst()
+{
+    ww::test::TempWorkspace fixture(true);
+    auto context = fixture.workspace()->compileContext();
+    context.managementSources = {QStringLiteral("192.0.2.44")};
+    context.managementPort = 22;
+    const auto compiled = compiler::NftablesCompiler::compile(
+        fixture.workspace()->policy(), fixture.workspace()->objectIndex(), context);
+    QVERIFY(compiled.has_value());
+    const QStringList lines = compiled->content.split(QLatin1Char('\n'));
+    const int v4 = lines.indexOf(QStringLiteral("    chain input_v4 {"));
+    QVERIFY(v4 >= 0);
+    // The management rule is the first real rule of the chain: nothing a policy says can
+    // come before it and cut the manager off.
+    int firstRule = -1;
+    for (int i = v4; i < lines.size() && i < v4 + 12; ++i) {
+        const QString trimmed = lines.at(i).trimmed();
+        if (trimmed.isEmpty() || trimmed.startsWith(QLatin1Char('#')) || trimmed.endsWith(QLatin1Char('{')))
+            continue;
+        if (trimmed.startsWith(QStringLiteral("type ")) || trimmed.startsWith(QStringLiteral("meta ")))
+            continue;
+        firstRule = i;
+        break;
+    }
+    QVERIFY(firstRule > v4);
+    QVERIFY2(lines.at(firstRule).contains(QStringLiteral("192.0.2.44")),
+             qPrintable(lines.at(firstRule)));
+    QVERIFY(lines.at(firstRule).contains(QStringLiteral("tcp dport")));
+    QVERIFY(lines.at(firstRule).contains(QStringLiteral("accept")));
+
+    // Without a management path nothing changes.
+    const auto plain = compiler::NftablesCompiler::compile(
+        fixture.workspace()->policy(), fixture.workspace()->objectIndex(),
+        fixture.workspace()->compileContext());
+    QVERIFY(plain.has_value());
+    QVERIFY(!plain->content.contains(QStringLiteral("192.0.2.44")));
 }
 
 void TestCompiler::diffDetectsChanges()

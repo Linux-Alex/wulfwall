@@ -29,6 +29,11 @@ struct CompileContext {
     QString logPrefix{QStringLiteral("WULFWALL")};
     /// Counter name prefix shared by all managed rules.
     QString tableSuffix{QStringLiteral("wulfwall")};
+    /// Addresses from which Wulfwall itself manages this node. When set together with a
+    /// management port, the artefact starts with a rule that keeps that path open, so a
+    /// policy can never lock the manager out of the machine it manages.
+    QStringList managementSources;
+    int managementPort{0};
 };
 
 class NftablesCompiler {

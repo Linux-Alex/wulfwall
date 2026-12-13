@@ -89,6 +89,13 @@ public:
     [[nodiscard]] const validation::ValidationReport &validation() const { return m_validation; }
     [[nodiscard]] const compiler::CompiledRuleset &compiled() const { return m_compiled; }
     [[nodiscard]] const QString &actor() const { return m_actor; }
+
+    /// The path Wulfwall itself uses to manage a node. When set, every artefact compiled
+    /// for that node starts with a rule that keeps this path open, so a policy cannot lock
+    /// the manager out of the machine it manages.
+    void setManagementPath(const QStringList &sources, int port);
+    [[nodiscard]] QStringList managementSources() const { return m_managementSources; }
+    [[nodiscard]] int managementPort() const { return m_managementPort; }
     [[nodiscard]] QString databasePath() const;
 
     [[nodiscard]] const domain::NetworkObject *findObject(const core::Uuid &id) const;
@@ -205,6 +212,8 @@ private:
     QList<domain::NetworkObject> m_objects;
     domain::ObjectIndex m_objectIndex;
     QHash<core::Uuid, domain::ObjectRef> m_objectRefs;
+    QStringList m_managementSources;
+    int m_managementPort{0};
     QList<domain::Node> m_nodes;
     QList<db::PolicySummary> m_policySummaries;
     domain::Policy m_policy;

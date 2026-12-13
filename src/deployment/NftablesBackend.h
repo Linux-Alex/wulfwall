@@ -93,6 +93,19 @@ public:
     /// Build a self-contained nft script that removes the owned tables.
     [[nodiscard]] static QString deleteOwnedTablesScript();
 
+    /// Canonical text for comparing "what runs" with "what was deployed". nft rewrites a
+    /// ruleset on the way out -- counters become "counter packets 0 bytes 0", sets and
+    /// comments are re-rendered -- so a byte comparison reports drift that is not there.
+    /// Both sides go through this before they are compared.
+    [[nodiscard]] static QString normaliseRulesetText(const QString &text);
+
+    /// True when every rule marker in `recorded` is present in `running`. This is how
+    /// drift is detected on a real kernel: the same ruleset renders differently before and
+    /// after nft has touched it, but the markers are stable, so "all of my rules are still
+    /// there" is a fact and "the text matches" is not.
+    [[nodiscard]] static bool recordedRulesAreRunning(const QString &recorded,
+                                                      const QString &running);
+
 private:
     [[nodiscard]] core::Status ensureAllowed(const char *operation) const;
     [[nodiscard]] core::Result<QString> runNft(const QStringList &arguments) const;

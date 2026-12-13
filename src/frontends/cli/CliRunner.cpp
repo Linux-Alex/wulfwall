@@ -14,6 +14,7 @@
 #include "deployment/DeploymentEngine.h"
 #include "deployment/MockNftablesBackend.h"
 #include "application/NodeBootstrap.h"
+#include "transport/ProcessRunner.h"
 #include "compiler/IptablesCompiler.h"
 #include "deployment/NftablesBackend.h"
 
@@ -1067,6 +1068,41 @@ int CliRunner::handleDeploy(const QStringList &args)
     // production deployment never creates a revision it cannot use.
     const domain::Node *node = workspace.findNode(nodeId);
     request.requireApproval = node != nullptr && application::Workspace::approvalRequired(*node);
+
+    // The management path is whichever address this machine reaches the target from, on
+    // the target's SSH port. Asking the routing table is the honest way to find it: the
+    // target will see exactly this address. It goes into the artefact, so the deployment
+    // cannot cut itself off, and the operator sees the rule in the review diff.
+    if (node != nullptr && !node->isLocal) {
+        auto route = transport::ProcessRunner::run(
+            QStringLiteral("ip"), {QStringLiteral("route"), QStringLiteral("get"), node->address},
+            {3000, 16 * 1024});
+        QString source;
+        if (route && route->succeeded()) {
+            const QStringList fields =
+                route->outputText().split(QRegularExpression(QStringLiteral("\\s+")),
+                                          Qt::SkipEmptyParts);
+            const int at = fields.indexOf(QStringLiteral("src"));
+            if (at >= 0 && at + 1 < fields.size())
+                source = fields.at(at + 1);
+        }
+        if (source.isEmpty()) {
+            if (!m_settings.quiet) {
+                err() << "warning: cannot determine the local address used to reach "
+                      << node->address
+                      << ", so the artefact will not protect the management path\n";
+                err().flush();
+            }
+        } else {
+            request.managementSources = {source};
+            request.managementPort = node->sshPort == 0 ? 22 : node->sshPort;
+            if (!m_settings.quiet) {
+                printLine(QStringLiteral("management access kept open: %1 tcp/%2")
+                              .arg(source)
+                              .arg(request.managementPort));
+            }
+        }
+    }
     if (node != nullptr && node->isProduction() && !m_settings.dryRun && !m_settings.yes) {
         err() << "target \"" << node->displayName
               << "\" is classified as production. Re-run with --yes to confirm, or use --dry-run "

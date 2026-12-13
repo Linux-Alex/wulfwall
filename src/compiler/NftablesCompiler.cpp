@@ -147,6 +147,15 @@ QString setElementList(const QStringList &elements)
     return QStringLiteral("{ ") + elements.join(QStringLiteral(", ")) + QStringLiteral(" }");
 }
 
+/// The marker that ties an emitted rule to the policy rule that produced it. It is a
+/// rule comment (so it is visible in "nft list ruleset"), not a file comment.
+QString ruleMarker(const CompileContext &context, int ruleNumber)
+{
+    return QStringLiteral("%1:%2:%3").arg(context.logPrefix)
+        .arg(context.tableSuffix)
+        .arg(ruleNumber);
+}
+
 QString verdictFor(domain::RuleAction action)
 {
     switch (action) {
@@ -233,6 +242,42 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
 
     QStringList chainV4;
     QStringList chainV6;
+
+    // Both chains are hooked at `input` in the same `inet` table, so each one sees every
+    // packet and the order between them is not defined. Unqualified rules ("drop tcp dport
+    // 22") would therefore match IPv4 traffic from the IPv6 chain and kill it. Each chain
+    // returns immediately for the other family, which makes the two disjoint.
+    chainV4.append(QStringLiteral("        meta nfproto ipv6 return"));
+    chainV6.append(QStringLiteral("        meta nfproto ipv4 return"));
+
+    // Management access comes first, before any policy rule, and it is part of the
+    // artefact rather than a hidden default: a policy that denies everything still cannot
+    // cut the connection Wulfwall uses to manage the machine.
+    if (!context.managementSources.isEmpty() && context.managementPort > 0) {
+        QStringList v4;
+        QStringList v6;
+        for (const QString &source : context.managementSources) {
+            const auto parsed = core::IpAddress::parse(source);
+            if (parsed && parsed->family() == core::IpFamily::V6)
+                v6.append(source);
+            else if (parsed)
+                v4.append(source);
+        }
+        const QString note = QStringLiteral(
+            "        # management access: Wulfwall's own path, kept open by construction");
+        if (!v4.isEmpty()) {
+            chainV4.append(note);
+            chainV4.append(QStringLiteral("        ip saddr %1 tcp dport { %2 } counter accept")
+                               .arg(setElementList(v4))
+                               .arg(context.managementPort));
+        }
+        if (!v6.isEmpty()) {
+            chainV6.append(note);
+            chainV6.append(QStringLiteral("        ip6 saddr %1 tcp dport { %2 } counter accept")
+                               .arg(setElementList(v6))
+                               .arg(context.managementPort));
+        }
+    }
 
     int ruleNumber = 0;
     for (const domain::PolicySection &section : policy.sections) {
@@ -399,6 +444,12 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
                     break;
                 }
                 statements.append(verdictFor(rule.action));
+                // A rule comment survives into the kernel, unlike a file comment, so it is
+                // what lets the operator and the verify stage find this exact rule in
+                // "nft list ruleset". nftables requires the comment to be the last thing on
+                // the line, after the verdict.
+                statements.append(QStringLiteral("comment %1")
+                                      .arg(quoteString(ruleMarker(context, ruleNumber))));
                 chain.append(QStringLiteral("        ") + statements.join(QStringLiteral(" ")));
             };
 
@@ -423,11 +474,12 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
         for (const QString &line : rules)
             body.append(line);
         const QString defaultVerdict = verdictFor(context.defaultAction);
+        const QString defaultMarker = QStringLiteral("%1:%2:default")
+                                          .arg(context.logPrefix, context.tableSuffix);
         body.append(QStringLiteral("        # default action for unmatched traffic"));
-        body.append(QStringLiteral("        counter log prefix %1 %2")
-                        .arg(quoteString(QStringLiteral("%1:%2:default ")
-                                             .arg(context.logPrefix, context.tableSuffix)),
-                             defaultVerdict));
+        body.append(QStringLiteral("        counter log prefix %1 %2 comment %3")
+                        .arg(quoteString(defaultMarker + QLatin1Char(' ')), defaultVerdict,
+                             quoteString(defaultMarker)));
         body.append(QStringLiteral("    }"));
     };
 

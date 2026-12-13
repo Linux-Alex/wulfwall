@@ -78,6 +78,10 @@ users:
     lock_passwd: false
     plain_text_passwd: labpass
 ssh_pwauth: true
+# A normal Ubuntu install maps its own host name in /etc/hosts. Without that, sudo tries
+# to resolve the name over DNS on every invocation -- and a firewall that denies DNS makes
+# every sudo command hang or fail.
+manage_etc_hosts: true
 chpasswd:
   expire: false
 package_update: false

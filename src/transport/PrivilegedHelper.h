@@ -80,7 +80,7 @@ set -eu
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
-roots="/etc/nftables /etc/nftables.conf /etc/wulfwall /etc/nginx /etc/apache2 /etc/caddy /etc/docker /etc/wireguard /etc/os-release /usr/lib/os-release /etc/sysctl.d /var/lib/wulfwall /run/wulfwall /usr/local/lib/wulfwall"
+roots="/etc/nftables /etc/nftables.d /etc/nftables.conf /etc/wulfwall /etc/nginx /etc/apache2 /etc/caddy /etc/docker /etc/wireguard /etc/os-release /usr/lib/os-release /etc/sysctl.d /var/lib/wulfwall /run/wulfwall /usr/local/lib/wulfwall"
 
 in_roots() {
     target=$1
@@ -98,7 +98,7 @@ usage() {
     exit 64
 }
 
-[ "$#" -ge 2 ] || usage
+[ "$#" -ge 1 ] || usage
 action=$1
 shift
 
@@ -180,7 +180,7 @@ WULFWALL_ROLLBACK_EOF
     setsid /var/lib/wulfwall/rollback.sh "$seconds" "$marker" "$restore" </dev/null >/dev/null 2>&1 &
     ;;
 disarm)
-    [ "$#" -eq 1 ] || usage
+    [ "$#" -eq 0 ] || usage
     rm -f /var/lib/wulfwall/rollback.armed
     ;;
 run)

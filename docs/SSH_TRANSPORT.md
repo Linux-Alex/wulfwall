@@ -166,6 +166,28 @@ delete the owned tables before restoring (a restore file that only re-adds the p
 configuration cannot undo a lockout), and it must be a file rather than an inline
 `sh -c` string, because nested quoting expanded `${...}` in the wrong shell.
 
+### What the first real deployment to a VM taught
+
+Deploying to the lab VM surfaced five defects that no container or unit test had:
+
+1. **The two input chains were not family-disjoint.** Both hook `input` in the same `inet`
+   table, so unqualified rules in the IPv6 chain also matched IPv4 and dropped the SSH
+   session. Each chain now starts with `meta nfproto <other> return`.
+2. **A policy could cut the manager off.** The artefact now *starts* with a rule that
+   keeps the management path open, built from the address the routing table says this
+   machine reaches the target from and the target's SSH port. It is visible in the review
+   diff, and its counter proves it is in the packet path.
+3. **File comments do not survive into the kernel.** Verification had been comparing
+   `#`-lines that nft never stores. Every rule now carries `comment "WULFWALL:<suffix>:<n>"`
+   *after* its verdict (nft rejects it anywhere else), and verification looks for those.
+4. **`sudo` resolves the host name on every call.** On a host whose own name is missing
+   from `/etc/hosts`, a firewall that denies DNS makes every `sudo` hang until it times
+   out — which looked exactly like the deployment locking itself out. Bootstrap now maps
+   the host name in `/etc/hosts` when it is missing.
+5. **Diffing text is not diffing configuration.** nft re-renders counters, set order and
+   comments, so a byte comparison reported drift after every successful deployment.
+   Drift is now decided by markers, with the normalised text as a fallback.
+
 ## The KVM lab
 
 `tests/remote/vm-lab.sh` builds a disposable Ubuntu VM on the machine's own KVM/libvirt and
@@ -179,7 +201,7 @@ in virt-manager on the QEMU/KVM connection.
 
 | Gap | Consequence |
 | --- | --- |
-| No management-access guard | A deployment can lock Wulfwall out of the target: the target then keeps the new rules until the armed watchdog fires (30-120 s) or the machine reboots. An explicit management-allow rule in the artefact, or a pre-apply reachability check, is the next hardening step. |
+| Drift detection is marker-based | "Did anything change since the last deployment?" is answered by checking that every rule marker recorded in the artefact is still in the running ruleset. A rule that somebody *added* by hand to one of our tables is not detected by that check. |
 | No managed credentials store | Only the generated key and the operator's one-time password are handled. No vault, no agent forwarding, no MFA. |
 | One jump hop | `ProxyJump` is stored and passed through, but a multi-hop chain is untested. |
 | `ssh-keyscan` itself | The fingerprint is only as good as the operator's confirmation; the two-step flow and the out-of-band fingerprint make a careless confirmation visible rather than silent. |
