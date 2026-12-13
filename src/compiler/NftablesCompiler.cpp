@@ -250,6 +250,24 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
     chainV4.append(QStringLiteral("        meta nfproto ipv6 return"));
     chainV6.append(QStringLiteral("        meta nfproto ipv4 return"));
 
+    // Two rules come before anything the policy says, and both are about not breaking a
+    // working host: replies to connections it opened (a deny default would otherwise stop
+    // name resolution, updates and live SSH sessions), and traffic over loopback (every
+    // "127.0.0.1:port" service on the box talks to itself that way). They sit after the
+    // family guard so neither chain sees the other family's packets.
+    const QString establishedMarker = QStringLiteral("%1:%2:established")
+                                           .arg(context.logPrefix, context.tableSuffix);
+    const QString loopbackMarker = QStringLiteral("%1:%2:loopback")
+                                       .arg(context.logPrefix, context.tableSuffix);
+    for (QStringList *chain : {&chainV4, &chainV6}) {
+        chain->append(QStringLiteral("        # established traffic for sessions this host opened"));
+        chain->append(QStringLiteral("        ct state established,related counter accept comment %1")
+                          .arg(quoteString(establishedMarker)));
+        chain->append(QStringLiteral("        # loopback: the host talking to itself is never filtered"));
+        chain->append(QStringLiteral("        iifname \"lo\" counter accept comment %1")
+                          .arg(quoteString(loopbackMarker)));
+    }
+
     // Management access comes first, before any policy rule, and it is part of the
     // artefact rather than a hidden default: a policy that denies everything still cannot
     // cut the connection Wulfwall uses to manage the machine.
@@ -399,18 +417,20 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
                 emitAddress(destinations, destinationsAny, QStringLiteral("ip daddr"),
                             QStringLiteral("ip6 daddr"));
 
-                if (!ipv6) {
-                    if (!services.tcpPorts.isEmpty() && !services.anyTcp) {
-                        statements.append(QStringLiteral("tcp dport %1")
-                                              .arg(setElementList(services.tcpPorts)));
-                    } else if (!services.anyTcp && services.tcpPorts.isEmpty()
-                               && !services.udpPorts.isEmpty() && services.anyUdp) {
-                        statements.append(QStringLiteral("tcp dport >= 0"));
-                    }
-                    if (!services.udpPorts.isEmpty() && !services.anyUdp) {
-                        statements.append(QStringLiteral("udp dport %1")
-                                              .arg(setElementList(services.udpPorts)));
-                    }
+                // Ports are a layer-4 match and carry no address family, so they belong in
+                // both chains. Emitting them only for IPv4 left every port-scoped rule in the
+                // IPv6 chain with no match at all -- an unconditional accept for the whole
+                // family, which is how a dual-stack host ends up wide open on v6.
+                if (!services.tcpPorts.isEmpty() && !services.anyTcp) {
+                    statements.append(QStringLiteral("tcp dport %1")
+                                          .arg(setElementList(services.tcpPorts)));
+                } else if (!services.anyTcp && services.tcpPorts.isEmpty()
+                           && !services.udpPorts.isEmpty() && services.anyUdp) {
+                    statements.append(QStringLiteral("tcp dport >= 0"));
+                }
+                if (!services.udpPorts.isEmpty() && !services.anyUdp) {
+                    statements.append(QStringLiteral("udp dport %1")
+                                          .arg(setElementList(services.udpPorts)));
                 }
                 if (!services.icmpTypes.isEmpty()) {
                     const QString keyword = ipv6 ? QStringLiteral("icmpv6 type") : QStringLiteral("icmp type");
@@ -473,10 +493,6 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
         // policy rule. Without this line a deny default drops them, which stops DNS,
         // package updates and live SSH sessions the moment the ruleset lands: a lockout
         // dressed up as a policy. The marker makes the line visible to the verify stage.
-        body.append(QStringLiteral("        # established traffic for sessions this host opened"));
-        body.append(QStringLiteral("        ct state established,related counter accept comment %1")
-                        .arg(quoteString(QStringLiteral("%1:%2:established")
-                                             .arg(context.logPrefix, context.tableSuffix))));
         body.append(QStringLiteral("        # %1 rules from policy \"%2\"")
                         .arg(ipv6 ? QStringLiteral("IPv6") : QStringLiteral("IPv4"), policy.name));
         for (const QString &line : rules)

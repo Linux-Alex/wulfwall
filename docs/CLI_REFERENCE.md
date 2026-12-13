@@ -198,9 +198,24 @@ Prints the most recent audit events (`--json` for the document form).
 ### `export` / `import`
 
 `export` writes a JSON document containing `format`, `version`, `exportedAt`,
-`objects`, `policies` and `nodes`. `import` verifies the file's permissions and
-then returns `Unsupported`: the importer is deliberately not enabled yet (see
-`docs/KNOWN_LIMITATIONS.md`).
+`objects`, `policies` and `nodes`.
+
+`import <file>` reads that document back. It is one transaction: the whole document
+has to parse and validate or nothing is written, and it never overwrites — an object
+or policy name that already exists is a refusal that names the collision, because a
+silent merge is how two different objects end up sharing one set of rules.
+`--dry-run` reports the counts without touching the database.
+
+Two things are deliberately not imported. The `nodes` section is reported as
+ignored: node identity carries the pinned host key and the `wulfwall-agent`
+account, and that is established by `nodes bootstrap` on the target itself. A policy
+bound to a node this workspace does not have keeps its rules and loses the binding,
+which is reported per policy rather than failing the whole document.
+
+```text
+$ wulfwall import ~/contabo.json
+imported 46 object(s), 1 policy/policies, 9 rule(s) from /home/aleks/contabo.json
+```
 
 ### `database backup` / `database check` / `database reset-demo`
 

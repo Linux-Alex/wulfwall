@@ -712,6 +712,7 @@ compiler::CompileContext Workspace::compileContext() const
     context.revisionNumber = m_policy.revisionNumber;
     context.managementSources = m_managementSources;
     context.managementPort = m_managementPort;
+    context.defaultAction = m_defaultAction;
     return context;
 }
 

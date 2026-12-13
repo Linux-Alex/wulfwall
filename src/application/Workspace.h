@@ -96,6 +96,13 @@ public:
     void setManagementPath(const QStringList &sources, int port);
     [[nodiscard]] QStringList managementSources() const { return m_managementSources; }
     [[nodiscard]] int managementPort() const { return m_managementPort; }
+
+    /// Verdict for traffic no policy rule matched. Deny is the default and the safe
+    /// choice for a host whose policy is complete; Allow is for a host that already has
+    /// its own policy and where Wulfwall must only ever add rules, because the implicit
+    /// verdict reaches every interface, not just the one the policy talks about.
+    void setDefaultActionForUnmatched(domain::RuleAction action) { m_defaultAction = action; }
+    [[nodiscard]] domain::RuleAction defaultActionForUnmatched() const { return m_defaultAction; }
     [[nodiscard]] QString databasePath() const;
 
     [[nodiscard]] const domain::NetworkObject *findObject(const core::Uuid &id) const;
@@ -216,6 +223,7 @@ private:
     QHash<core::Uuid, domain::ObjectRef> m_objectRefs;
     QStringList m_managementSources;
     int m_managementPort{0};
+    domain::RuleAction m_defaultAction{domain::RuleAction::Deny};
     QList<domain::Node> m_nodes;
     QList<db::PolicySummary> m_policySummaries;
     domain::Policy m_policy;

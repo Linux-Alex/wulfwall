@@ -293,6 +293,8 @@ Reading the output:
 | `chain input_v4` / `input_v6` | Separate chains because an nftables set has a single address family. A rule that can only match IPv4 gets no IPv6 counterpart, and vice versa |
 | `policy accept` plus an explicit default rule | The default verdict is visible in the file and counted, rather than hidden in chain policy. `CompileContext::defaultAction` defaults to deny, so the last rule drops |
 | `ct state established,related … accept` | Replies to connections this host opened arrive on the input hook and match no policy rule. Without this line a deny default stops name resolution, package updates and live SSH sessions the moment the ruleset lands, so it is the first rule of every chain and carries its own marker |
+| `iifname "lo" … accept` | The host talking to itself is never filtered: every `127.0.0.1:port` service on the box goes through the input hook, and a deny default would cut it |
+| `--default-action allow` | The implicit verdict is a compile option, not a hidden constant. Deny is the default; Allow exists for a host that already has its own policy, because the implicit verdict reaches every interface while the existing policy may have been scoped to one |
 | `limit rate 5/second burst 10 packets` on the default rule | A default deny on a host that faces the internet logs every stray packet; unthrottled that fills the journal in minutes |
 | `# rule N: <name>` | Traceability: every emitted line can be mapped back to the policy rule. The comment sits on its own line so it cannot disable the rule |
 | `counter` | Hit counts per rule, which the monitoring page is meant to read back |

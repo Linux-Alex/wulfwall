@@ -94,6 +94,42 @@ struct ServiceSpecs {
     }
 };
 
+/// iptables multiport accepts at most 15 port-or-range entries per rule. A policy group
+/// with more ports than that has to become several rules carrying the same comment, or
+/// iptables-restore refuses the whole file with "too many ports specified" and nothing
+/// is applied at all.
+QList<ServiceSpecs> portChunks(const ServiceSpecs &services)
+{
+    constexpr int kMaxMultiport = 15;
+    if (services.any
+        || (services.tcpPorts.size() <= kMaxMultiport
+            && services.udpPorts.size() <= kMaxMultiport)) {
+        return {services};
+    }
+    // One variant per chunk and per protocol: mixing a port list with an ICMP type in one
+    // rule would and-ed the two matches together, which is not what the policy said.
+    QList<ServiceSpecs> chunks;
+    for (qsizetype start = 0; start < services.tcpPorts.size(); start += kMaxMultiport) {
+        ServiceSpecs chunk;
+        chunk.tcpPorts = services.tcpPorts.mid(start, kMaxMultiport);
+        chunks.append(chunk);
+    }
+    for (qsizetype start = 0; start < services.udpPorts.size(); start += kMaxMultiport) {
+        ServiceSpecs chunk;
+        chunk.udpPorts = services.udpPorts.mid(start, kMaxMultiport);
+        chunks.append(chunk);
+    }
+    if (!services.icmpTypes.isEmpty() || !services.protocols.isEmpty()) {
+        ServiceSpecs extra;
+        extra.icmpTypes = services.icmpTypes;
+        extra.protocols = services.protocols;
+        chunks.append(extra);
+    }
+    if (chunks.isEmpty())
+        chunks.append(services);
+    return chunks;
+}
+
 QString verdictFor(domain::RuleAction action)
 {
     switch (action) {
@@ -219,6 +255,10 @@ core::Result<CompiledRuleset> IptablesCompiler::compile(const domain::Policy &po
     body << QStringLiteral("-A %1 -m conntrack --ctstate ESTABLISHED,RELATED "
                            "-m comment --comment %2established -j ACCEPT")
                 .arg(chainName(), commentPrefix());
+    // The host talking to itself over loopback: every "127.0.0.1:port" service on the
+    // box depends on it, and a deny default would cut it.
+    body << QStringLiteral("-A %1 -i lo -m comment --comment %2loopback -j ACCEPT")
+                .arg(chainName(), commentPrefix());
 
     int ruleNumber = 0;
     int emitted = 0;
@@ -330,27 +370,29 @@ core::Result<CompiledRuleset> IptablesCompiler::compile(const domain::Policy &po
                     // needs it quoted, and sanitiseComment() has already removed quotes.
                     const QString quotedComment =
                         QLatin1Char('"') + comment + QLatin1Char('"');
-                    QStringList parts = matchParts(services, source, destination, interfaces);
-                    parts << QStringLiteral("-m") << QStringLiteral("comment")
-                          << QStringLiteral("--comment") << quotedComment;
-                    if (logged) {
-                        // One target per rule in iptables, so a logged rule is two rules:
-                        // the LOG line first, with the same match, then the verdict.
-                        QString prefix =
-                            QStringLiteral("%1:%2 ").arg(context.logPrefix).arg(ruleNumber);
-                        if (prefix.size() > kMaxLogPrefix)
-                            prefix = prefix.left(kMaxLogPrefix);
-                        QStringList logParts = parts;
-                        logParts << QStringLiteral("-j") << QStringLiteral("LOG")
-                                 << QStringLiteral("--log-prefix") << prefix.trimmed();
-                        body << logParts.join(QLatin1Char(' '));
-                    }
-                    parts << QStringLiteral("-j") << verdictFor(rule.action);
-                    body << parts.join(QLatin1Char(' '));
-                    ++emitted;
-                    if (!ruleEmitted) {
-                        ruleset.emittedRuleIds.append(rule.id);
-                        ruleEmitted = true;
+                    for (const ServiceSpecs &chunk : portChunks(services)) {
+                        QStringList parts = matchParts(chunk, source, destination, interfaces);
+                        parts << QStringLiteral("-m") << QStringLiteral("comment")
+                              << QStringLiteral("--comment") << quotedComment;
+                        if (logged) {
+                            // One target per rule in iptables, so a logged rule is two rules:
+                            // the LOG line first, with the same match, then the verdict.
+                            QString prefix =
+                                QStringLiteral("%1:%2 ").arg(context.logPrefix).arg(ruleNumber);
+                            if (prefix.size() > kMaxLogPrefix)
+                                prefix = prefix.left(kMaxLogPrefix);
+                            QStringList logParts = parts;
+                            logParts << QStringLiteral("-j") << QStringLiteral("LOG")
+                                     << QStringLiteral("--log-prefix") << prefix.trimmed();
+                            body << logParts.join(QLatin1Char(' '));
+                        }
+                        parts << QStringLiteral("-j") << verdictFor(rule.action);
+                        body << parts.join(QLatin1Char(' '));
+                        ++emitted;
+                        if (!ruleEmitted) {
+                            ruleset.emittedRuleIds.append(rule.id);
+                            ruleEmitted = true;
+                        }
                     }
                 }
             }

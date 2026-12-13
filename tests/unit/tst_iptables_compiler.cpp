@@ -37,6 +37,7 @@ private slots:
     void ipv6OnlyRulesAreSkippedNotWidened();
     void defaultVerdictIsExplicit();
     void establishedTrafficIsAcceptedFirst();
+    void portGroupsAreSplitAtMultiportLimit();
     void structuralCheckRejectsDangerousFiles();
 };
 
@@ -261,6 +262,76 @@ void TestIptablesCompiler::establishedTrafficIsAcceptedFirst()
     QVERIFY2(firstAppend > flushed, "a rule was appended before the chain was emptied");
     QVERIFY2(lines.at(firstAppend).contains(QStringLiteral("--ctstate ESTABLISHED,RELATED")),
              qPrintable(lines.at(firstAppend)));
+}
+
+void TestIptablesCompiler::portGroupsAreSplitAtMultiportLimit()
+{
+    // iptables multiport takes 15 port entries per rule. A group of 18 ports used to be
+    // emitted as one rule, and iptables-restore rejected the entire file with "too many
+    // ports specified" -- nothing was applied at all.
+    ww::test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+    QVERIFY(workspace->hasPolicy());
+
+    QList<core::Uuid> members;
+    for (int port = 20000; port < 20018; ++port) {
+        domain::NetworkObject service;
+        service.id = core::newUuid();
+        service.type = domain::ObjectType::TcpService;
+        service.name = QStringLiteral("Bulk %1").arg(port);
+        service.value = QString::number(port);
+        service.createdAt = QDateTime::currentDateTimeUtc();
+        service.modifiedAt = service.createdAt;
+        const auto inserted = workspace->objects().insert(service);
+        if (!inserted) // QVERIFY2 evaluates error() eagerly and aborts on success.
+            QFAIL(qPrintable(inserted.error().toString()));
+        members.append(service.id);
+    }
+    domain::NetworkObject group;
+    group.id = core::newUuid();
+    group.type = domain::ObjectType::GroupStatic;
+    group.name = QStringLiteral("Bulk ports");
+    group.value = QStringLiteral("18 services");
+    group.createdAt = QDateTime::currentDateTimeUtc();
+    group.modifiedAt = group.createdAt;
+    const auto groupInserted = workspace->objects().insert(group);
+    if (!groupInserted)
+        QFAIL(qPrintable(groupInserted.error().toString()));
+    const auto membersWritten = workspace->objects().setGroupMembers(group.id, members);
+    if (!membersWritten)
+        QFAIL(qPrintable(membersWritten.error().toString()));
+
+    domain::Rule rule;
+    rule.id = core::newUuid();
+    rule.order = 1;
+    rule.name = QStringLiteral("Bulk ports from anywhere");
+    rule.action = domain::RuleAction::Allow;
+    rule.services = {group.id};
+    const auto ruleInserted = workspace->policies().insertRule(
+        workspace->policy().sections.first().id, rule, 0);
+    if (!ruleInserted)
+        QFAIL(qPrintable(ruleInserted.error().toString()));
+    const auto reloaded = workspace->reloadAll();
+    if (!reloaded)
+        QFAIL(qPrintable(reloaded.error().toString()));
+
+    const auto compiled = compiler::IptablesCompiler::compile(
+        workspace->policy(), workspace->objectIndex(), workspace->compileContext());
+    QVERIFY(compiled.has_value());
+
+    // No single rule may carry more than 15 port entries.
+    int bulkRules = 0;
+    for (const QString &line : compiled->content.split(QLatin1Char('\n'))) {
+        if (!line.contains(QStringLiteral("Bulk ports from anywhere")))
+            continue;
+        const int at = line.indexOf(QStringLiteral("--dports"));
+        QVERIFY2(at >= 0, qPrintable(line));
+        const QString ports = line.mid(at + 8).section(QStringLiteral(" -j "), 0, 0).trimmed();
+        QVERIFY2(ports.split(QLatin1Char(',')).size() <= 15, qPrintable(line));
+        if (!line.contains(QStringLiteral("LOG")))
+            ++bulkRules;
+    }
+    QVERIFY2(bulkRules >= 2, "18 ports must become at least two rules");
 }
 
 void TestIptablesCompiler::structuralCheckRejectsDangerousFiles()

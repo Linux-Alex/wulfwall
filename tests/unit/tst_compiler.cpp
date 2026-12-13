@@ -25,6 +25,8 @@ private slots:
     void chainsAreFamilyDisjoint();
     void managementPathIsKeptOpenFirst();
     void establishedTrafficIsAcceptedFirst();
+    void defaultActionIsHonoured();
+    void noAcceptWithoutAMatch();
     void defaultDenyLogIsThrottled();
     void diffDetectsChanges();
     void diffIsEmptyForIdenticalText();
@@ -191,6 +193,8 @@ void TestCompiler::managementPathIsKeptOpenFirst()
             continue;
         if (trimmed.startsWith(QStringLiteral("ct state established,related")))
             continue;
+        if (trimmed.startsWith(QStringLiteral("iifname \"lo\"")))
+            continue;
         firstRule = i;
         break;
     }
@@ -229,6 +233,72 @@ void TestCompiler::establishedTrafficIsAcceptedFirst()
              "the conntrack rule carries no marker, so verify cannot see it");
     // Both chains on a dual-stack host, or IPv6 replies keep being dropped.
     QCOMPARE(content.count(QStringLiteral("ct state established,related")), 2);
+
+    // Loopback is the other half of "do not break a working host": every 127.0.0.1:port
+    // service on the box talks to itself through the input hook.
+    const int loopback = content.indexOf(QStringLiteral("iifname \"lo\" counter accept"));
+    QVERIFY2(loopback >= 0, "traffic over loopback is not accepted by construction");
+    QVERIFY2(loopback < management, "the loopback rule comes after the management rule");
+    QVERIFY(content.contains(QStringLiteral("comment \"WULFWALL:wulfwall:loopback\"")));
+    QCOMPARE(content.count(QStringLiteral("iifname \"lo\" counter accept")), 2);
+}
+
+void TestCompiler::defaultActionIsHonoured()
+{
+    // Deny is the default and the safe choice when the policy is complete. Allow exists
+    // for a host that already has its own policy: the implicit verdict covers every
+    // interface, not only the one the policy describes.
+    ww::test::TempWorkspace fixture(true);
+    auto context = fixture.workspace()->compileContext();
+    QCOMPARE(context.defaultAction, domain::RuleAction::Deny);
+    const auto deny = compiler::NftablesCompiler::compile(
+        fixture.workspace()->policy(), fixture.workspace()->objectIndex(), context);
+    QVERIFY(deny.has_value());
+    QVERIFY(deny->content.contains(QStringLiteral("log prefix \"WULFWALL:wulfwall:default \" drop")));
+
+    context.defaultAction = domain::RuleAction::Allow;
+    const auto allow = compiler::NftablesCompiler::compile(
+        fixture.workspace()->policy(), fixture.workspace()->objectIndex(), context);
+    QVERIFY(allow.has_value());
+    QVERIFY(allow->content.contains(QStringLiteral("log prefix \"WULFWALL:wulfwall:default \" accept")));
+    QVERIFY(!allow->content.contains(QStringLiteral("accept accept")));
+}
+
+void TestCompiler::noAcceptWithoutAMatch()
+{
+    // A port match was emitted only into the IPv4 chain once, which left every
+    // port-scoped rule in the IPv6 chain as `iifname "eth0" counter accept` -- an
+    // unconditional accept for the whole family. On a dual-stack host that is a wide
+    // open door, so the invariant is checked directly: an accept must say what it accepts.
+    ww::test::TempWorkspace fixture(true);
+    const auto compiled = compiler::NftablesCompiler::compile(
+        fixture.workspace()->policy(), fixture.workspace()->objectIndex(),
+        fixture.workspace()->compileContext());
+    QVERIFY(compiled.has_value());
+    const QStringList lines = compiled->content.split(QLatin1Char('\n'));
+    int checked = 0;
+    for (const QString &line : lines) {
+        const QString trimmed = line.trimmed();
+        if (!trimmed.endsWith(QStringLiteral("accept")) && !trimmed.contains(QStringLiteral("accept")))
+            continue;
+        if (trimmed.startsWith(QLatin1Char('#')) || trimmed.startsWith(QStringLiteral("type ")))
+            continue;
+        if (trimmed.contains(QStringLiteral(":established"))
+            || trimmed.contains(QStringLiteral(":loopback"))
+            || trimmed.contains(QStringLiteral("management access"))) {
+            continue;
+        }
+        ++checked;
+        const bool hasMatch =
+            trimmed.contains(QStringLiteral("dport"))
+            || trimmed.contains(QStringLiteral("saddr"))
+            || trimmed.contains(QStringLiteral("daddr"))
+            || trimmed.contains(QStringLiteral("icmp"))
+            || trimmed.contains(QStringLiteral("l4proto"))
+            || trimmed.contains(QStringLiteral("ip protocol"));
+        QVERIFY2(hasMatch, qPrintable(QStringLiteral("an accept with no match: %1").arg(trimmed)));
+    }
+    QVERIFY2(checked > 0, "no accept rule was inspected");
 }
 
 void TestCompiler::defaultDenyLogIsThrottled()

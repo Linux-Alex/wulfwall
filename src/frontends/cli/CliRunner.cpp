@@ -3,6 +3,7 @@
 #include "CliRunner.h"
 
 #include "application/SeedData.h"
+#include "application/ConfigurationImport.h"
 #include "application/Workspace.h"
 #include "compiler/ConfigDiff.h"
 #include "core/Logging.h"
@@ -203,6 +204,13 @@ int CliRunner::run()
         QStringLiteral("Address the target sees Wulfwall from, when that differs from the local "
                        "route (NAT, port forwarding)."),
         QStringLiteral("ip"));
+    const QCommandLineOption defaultActionOption(
+        QStringLiteral("default-action"),
+        QStringLiteral("Verdict for traffic no rule matched: deny (default) or allow. Use allow "
+                       "when the host already has its own WAN policy and Wulfwall should only "
+                       "add rules, so the implicit verdict cannot reach loopback, bridges or "
+                       "VMs the existing policy never filtered."),
+        QStringLiteral("verdict"));
     const QCommandLineOption emitOption(
         QStringLiteral("emit"),
         QStringLiteral("Emitter for 'policy compile'/'policy diff': nftables (default) or "
@@ -245,7 +253,7 @@ int CliRunner::run()
                        environmentOption, formatOption, followOption, backendOption,
                        persistOption, allowHostOption, methodOption, adminUserOption,
                        fingerprintOption, portOption, emitOption, managementSourceOption,
-                       managementPortOption});
+                       managementPortOption, defaultActionOption});
     parser.addPositionalArgument(QStringLiteral("command"),
                                  QStringLiteral("Command to run (see --help)."));
 
@@ -272,7 +280,8 @@ int CliRunner::run()
                                                   formatOption, backendOption, persistOption,
                                                   allowHostOption, methodOption, adminUserOption,
                                                   fingerprintOption, portOption, emitOption,
-                                                  managementSourceOption, managementPortOption};
+                                                  managementSourceOption, managementPortOption,
+                                                  defaultActionOption};
     for (const QCommandLineOption &option : commandOptions) {
         if (parser.isSet(option)) {
             // Flags carry no value: "true" is recorded so optionValue() can see them.
@@ -729,6 +738,19 @@ int CliRunner::handlePolicy(const QStringList &args)
             return failure(core::Error(core::ErrorCode::InvalidArgument,
                                        QStringLiteral("--emit must be \"nftables\" or "
                                                       "\"iptables-nft\"")));
+        }
+        // The implicit verdict is not a policy detail: it decides what happens to every
+        // packet the rules did not mention, on every interface.
+        const QString defaultActionText = optionValue(QStringLiteral("default-action")).trimmed().toLower();
+        if (!defaultActionText.isEmpty()) {
+            if (defaultActionText != QStringLiteral("allow") && defaultActionText != QStringLiteral("deny")) {
+                return failure(core::Error(core::ErrorCode::InvalidArgument,
+                                           QStringLiteral("--default-action must be \"allow\" or "
+                                                          "\"deny\"")));
+            }
+            workspace.setDefaultActionForUnmatched(
+                defaultActionText == QStringLiteral("allow") ? domain::RuleAction::Allow
+                                                             : domain::RuleAction::Deny);
         }
         core::Result<compiler::CompiledRuleset> compiled = emitter == QStringLiteral("iptables-nft")
             ? compiler::IptablesCompiler::compile(workspace.policy(), workspace.objectIndex(),
@@ -1294,6 +1316,19 @@ int CliRunner::handleDeploy(const QStringList &args)
         }
     }
 
+    const QString defaultActionText =
+        optionValue(QStringLiteral("default-action")).trimmed().toLower();
+    if (!defaultActionText.isEmpty()) {
+        if (defaultActionText != QStringLiteral("allow") && defaultActionText != QStringLiteral("deny")) {
+            return failure(core::Error(core::ErrorCode::InvalidArgument,
+                                       QStringLiteral("--default-action must be \"allow\" or "
+                                                      "\"deny\"")));
+        }
+        workspace.setDefaultActionForUnmatched(
+            defaultActionText == QStringLiteral("allow") ? domain::RuleAction::Allow
+                                                         : domain::RuleAction::Deny);
+    }
+
     const auto report = engine.run(request, [this](deployment::DeploymentStage stage,
                                                   const QString &description, bool ok) {
         if (m_settings.verbose)
@@ -1628,12 +1663,29 @@ int CliRunner::handleImport(const QStringList &args)
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return failure(core::Error(core::ErrorCode::IoFailure, file.errorString(), path));
+    const QByteArray document = file.readAll();
+    file.close();
 
-    return failure(core::Error(
-        core::ErrorCode::Unsupported,
-        QStringLiteral("configuration import is validated but not enabled in this build; the "
-                       "importer is scheduled for the next milestone"),
-        path));
+    application::ConfigurationImport importer(*m_workspace);
+    const auto summary = importer.run(document, m_settings.dryRun);
+    if (!summary)
+        return failure(summary.error());
+    if (m_settings.dryRun) {
+        printLine(QStringLiteral("dry run: would import %1").arg(summary->summaryLine()));
+        return static_cast<int>(ExitCode::Success);
+    }
+    if (m_settings.json) {
+        printJson(QJsonObject{{QStringLiteral("ok"), true},
+                              {QStringLiteral("objects"), summary->objects},
+                              {QStringLiteral("policies"), summary->policies},
+                              {QStringLiteral("rules"), summary->rules}});
+    } else {
+        printLine(QStringLiteral("imported %1 from %2").arg(summary->summaryLine(), path));
+    }
+    m_workspace->recordAudit(QStringLiteral("configuration"), QStringLiteral("configuration.import"),
+                             path, QString::fromLatin1(domain::audit::OutcomeOk),
+                             summary->summaryLine());
+    return static_cast<int>(ExitCode::Success);
 }
 
 int CliRunner::handleDatabase(const QStringList &args)
