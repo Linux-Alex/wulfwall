@@ -12,7 +12,8 @@ a defect, and nothing here is silently worked around.
 | The live backend only acts on **this** machine | `--backend nftables` drives the local kernel. Remote discovery works over SSH, but remote *deployment* does not: a remote node can be discovered, its policy compiled and reviewed, and the workflow rehearsed, but the rules are not yet sent to it. |
 | Host access has to be granted explicitly | The live backend refuses unless isolation is proven or `--allow-host-namespace` / the Deploy dialog checkbox says so. An unprivileged process cannot read `/proc/1/ns/net`, so "probably fine" is never assumed. See `docs/FIREWALL_BACKENDS.md`. |
 | The live rollback watchdog is a detached process, not a systemd unit | It survives the death of Wulfwall but not a reboot, cannot be listed by `systemctl`, and leaves one `sleep` behind per armed deployment until its timeout expires. See `docs/ROLLBACK.md`. |
-| Persistence is a path, not an install | `persist()` writes the ruleset to the file the operator names (`--persist`, default `/etc/nftables.d/wulfwall.nft` in the GUI); Wulfwall does not create the boot-time include for it. |
+| Persistence needs the boot hook | `persist()` writes the ruleset to the file the operator names (`--persist`). Loading it at boot is done by `wulfwall-firewall.service`, which **bootstrap installs and enables**; a node bootstrapped before that existed has the file and no loader, which `deploy --persist` now warns about. |
+| A no-change deployment still writes the file | The rule stages (arm, apply, verify) are skipped and reported as not run, but `persist` still rewrites `/etc/wulfwall/wulfwall.nft`, so the recorded copy keeps matching the database. |
 | No iptables-nft compiler | Hosts that only expose iptables cannot be managed yet; validation warns when the detected backend is UFW or firewalld. |
 | Security zones are not resolved to interfaces | The interface column only matches Interface objects; a zone in that column is ignored by the compiler and flagged by validation. Zone-to-interface mapping is a later milestone. |
 | No multi-backend transaction | Nothing claims atomicity across Docker plus nftables. |
@@ -60,7 +61,7 @@ a defect, and nothing here is silently worked around.
 | Limitation | Consequence |
 | --- | --- |
 | Single SQLite file, single writer | WAL plus `BEGIN IMMEDIATE` serialises writers. Concurrent GUI/CLI use is safe, but there is no server mode. |
-| No configuration import yet | Export exists; import is validated but deliberately not enabled (it returns `Unsupported`) because an importer must first be written with archive-attack defences. |
+| Import is additive only | `import` reads the `export` document in one transaction but never overwrites: a name that already exists is refused, so merging two workspaces still means renaming by hand. `nodes` sections are ignored by design. |
 
 ## What has actually been tested
 

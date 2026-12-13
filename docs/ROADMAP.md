@@ -84,23 +84,33 @@ isolation is proven or host access is granted explicitly. It is exercised end to
 end in a throw-away `unshare -rn` network namespace. Details:
 `DEPLOYMENT_SAFETY.md`, `ROLLBACK.md`, `FIREWALL_BACKENDS.md`.
 
+**Persistence is installed, not just written.** Bootstrap installs and enables
+`wulfwall-firewall.service`, which reloads `/etc/wulfwall/wulfwall.nft` at boot after
+deleting only the tables Wulfwall owns. `deploy --persist` warns when a target has no such
+hook, and `--volatile` deploys without one and says so. A deployment that changes nothing
+skips arm/apply/verify and reports those stages as not run.
+
 **Next:** the same arming as a systemd unit, and the SSH transport that would let
 this backend reach a *remote* target instead of only the local machine.
 
 ## Phase 7 — Discovery
 
-**Partial.** Pure parsers for `ip -j`, `ss`, `nft -j`, `iptables-save`,
+**Done, local and remote.** Pure parsers for `ip -j`, `ss`, `nft -j`, `iptables-save`,
 `ufw status`, `docker ps`/`docker inspect`, `wg show`, nginx/Apache2/Caddy
-configuration and `systemctl` are unit tested. `LocalDiscovery` collects from the
-local system through `ProcessRunner`, and `DiscoveryRunner` runs it off the GUI
-thread.
+configuration and `systemctl` are unit tested. `SystemDiscovery` collects through a
+`transport::Channel`, so the same collectors run against this machine or a
+bootstrapped host over SSH, and `DiscoveryRunner` runs them off the GUI thread. Read
+only: every privileged call is a listing verb through the agent helper.
 
-**Next:** remote discovery, which requires the SSH transport.
+**Next:** turning what discovery finds into objects and a draft policy, which is the
+step between "I can see the host" and "I can manage it" and is still manual.
 
 ## Phase 8 — Frontends
 
-**Done:** desktop GUI (theme system, sixteen pages, four docks, policy editor with
-object chips, drag and drop, undo/redo) and the CLI.
+**Done:** desktop GUI (theme system, seventeen pages, four docks, policy editor with
+object chips, drag and drop, undo/redo) and the CLI — including `import`/`export`,
+`nodes set`, bootstrap in two flavours, discovery, deployment, revisions and the
+audit trail.
 
 **Not built:** the FTXUI terminal frontend. `WULFWALL_BUILD_TUI=ON` currently
 fails at configure time because `src/frontends/tui` does not exist.
@@ -108,17 +118,34 @@ Details: `GUI_DESIGN.md`, `TUI_DESIGN.md`, `CLI_REFERENCE.md`.
 
 ## Phase 9 — Hardening and release
 
-**Partial.** Fourteen CTest entries pass — thirteen Qt Test executables plus the
-network-namespace integration script — an ASan/UBSan preset exists, `-Werror` is
-wired into the release preset, and the documentation set in `docs/` is written.
+**Partial.** Eighteen CTest entries pass — sixteen Qt Test executables plus the
+network-namespace and SSH integration scripts — and the same suites pass under the
+ASan/UBSan preset; `-Werror` is wired into the release preset and the release build
+is warning-free. The documentation set in `docs/` is written, and a `.deb` is built
+and verified by installing it into a clean `ubuntu:26.04`.
+
+**Done since the last revision:** the SSH transport, remote discovery, remote
+deployment, the bootstrap that creates the agent account and the boot hook, the
+configuration importer, the iptables-nft emitter and backend, and the read-only
+firewall audit collector.
 
 **Next:**
 
-- SSH transport (`SSH_TRANSPORT.md`) — the single largest remaining item.
-- Rollback arming as a systemd unit instead of a detached process, so it survives
-  a reboot and can be listed and cancelled (`ROLLBACK.md`).
-- Package builds: `.deb` and AppImage targets, desktop file and icon
-  installation, and a documented upgrade path for schema v2.
+- The forward path: Wulfwall emits input chains only. A host that filters forwarded
+  traffic (the common shape: one DNAT allowlist for the ports Docker publishes) has
+  to keep that policy in its own tooling, because there is no `hook forward` emitter
+  and no `ct status dnat` matching.
+- Multi-port service objects: one object holds one port or one range, so a
+  twelve-port host policy becomes twelve objects and a group.
+- Reverse-proxy write support (nginx, Apache, Caddy): discovery reads those
+  configurations, nothing generates them.
+- `ct state invalid drop` and per-rule log rate limiting.
+- Rollback arming as a systemd unit instead of a detached process, so it survives a
+  reboot and can be listed and cancelled (`ROLLBACK.md`).
+- An adopt step: turn a discovered host into objects and a draft policy instead of
+  typing it.
+- AppImage/RPM targets, a signed repository, and a documented schema v2 migration
+  path.
 - Wire the GUI filter field to a proxy model; make GUI deployment asynchronous.
 
 ## What comes next, in order

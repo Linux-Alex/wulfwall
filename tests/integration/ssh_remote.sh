@@ -263,10 +263,18 @@ fi
 out="$(run_cli deploy --node lab --backend nftables --persist /etc/nftables.d/wulfwall.nft \
         --management-source 172.17.0.1 --management-port 22 --rollback 300 --yes)"
 status=$?
-if [[ $status -eq 0 ]]; then
-    ok "a repeated deployment is idempotent (no drift, no error)"
+# The second deployment must recognise that the target already runs this candidate and say
+# so: an unchanged ruleset re-applied and reported as three green stages is a report that
+# cannot be trusted on the run where something did change.
+if [[ $status -eq 0 && "$(both_streams)" == *"already runs this configuration"* ]]; then
+    ok "a repeated deployment reports no change instead of re-applying"
 else
-    fail "the second deployment failed (exit $status): $(both_streams)"
+    fail "the second deployment did not report no change (exit $status): $(both_streams)"
+fi
+if [[ "$(both_streams)" == *"[--]   apply — not run"* ]]; then
+    ok "the stages it did not run are reported as not run"
+else
+    fail "a skipped stage still claims to have succeeded: $(both_streams)"
 fi
 # ------------------------------------------- the iptables-nft emitter, on real iptables
 echo "== the generated iptables artefact is accepted by iptables-nft"

@@ -76,6 +76,10 @@ public:
     [[nodiscard]] core::Status verify(const compiler::CompiledRuleset &ruleset) override;
     [[nodiscard]] core::Status rollback() override;
     [[nodiscard]] core::Status persist(const compiler::CompiledRuleset &ruleset) override;
+    [[nodiscard]] bool persistsConfiguration() const override
+    {
+        return !m_options.persistPath.isEmpty();
+    }
 
     /// Identity of the calling process's network namespace, e.g. "net:[4026531833]".
     /// Empty when /proc/self/ns/net cannot be read (never silently "unknown=host").

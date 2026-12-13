@@ -8,6 +8,65 @@ All notable changes to Wulfwall are recorded here. The format follows
 
 ### Added
 
+- **`wulfwall import <file>`** reads back the document `wulfwall export` writes, in one
+  transaction: the whole file parses and validates or nothing is written, duplicate names are
+  refused rather than merged, the `nodes` section is reported as ignored (host keys come from
+  bootstrap, not from a file) and a policy bound to a node this workspace does not have keeps
+  its rules and loses the binding, per policy. Round-trip tested.
+- **Boot persistence is installed by bootstrap**: `/usr/local/lib/wulfwall/apply-persisted` plus
+  `wulfwall-firewall.service`, enabled. The hook deletes only the tables Wulfwall owns before
+  `nft -f /etc/wulfwall/wulfwall.nft`, because the artefact assumes they are absent -- loading
+  it twice appends the whole ruleset (measured: 12 rules, then 24). Verified on a production
+  host: `systemctl restart wulfwall-firewall.service` leaves exactly one copy running.
+  `deploy --persist` warns when the target has no hook, and `--volatile` says out loud that
+  nothing was recorded.
+- **`nodes set --node <name> [--name] [--environment] [--address] [--port]`** edits a node in
+  place, which is how a node leaves `Testing` and starts requiring approved revisions.
+- **`--default-action allow|deny`** on `policy compile`/`diff`/`validate`/`deploy`: the implicit
+  verdict of a ruleset was a hard-coded `deny` with no way to choose it, which is wrong for a
+  host that already has its own policy scoped to one interface.
+- **`--management-source` is honoured by `policy compile` and `policy validate`**, not only by
+  `deploy`. The artefact a reviewer reads and the artefact that is applied now come from the
+  same context, and the lockout analysis describes the file instead of guessing.
+- **`scripts/collect-fw-audit.sh`**: read-only audit of a host's firewall (nftables, iptables
+  and legacy, ufw, Docker, persistence files, interfaces, routes, listeners, kernel switches,
+  reverse proxies, WireGuard interface names). Fourteen sections, no writes, no reload, no
+  secrets.
+
+### Fixed
+
+- **The IPv6 chain accepted everything.** Port matches were emitted only into `input_v4`,
+  leaving every port-scoped rule in `input_v6` as `iifname "eth0" counter accept` -- an
+  unconditional accept for the whole family, on a dual-stack host. Ports are layer 4 and now
+  appear in both chains, with an invariant test: no accept without a match.
+- **Loopback and return traffic were not accepted by construction.** A deny default dropped the
+  replies to every connection the host opened (DNS, updates, live SSH) and every `127.0.0.1`
+  service. Both rules are now the chain prelude, after the family guard, and both are marked.
+- **The validator described the draft, not the artefact**: it reported a false *critical*
+  lockout because it did not know the compiler prepends a management allow; it read an ICMP
+  service as "every port" and reported ICMP rules exposing MySQL and Redis; it claimed an
+  any/any deny was "fully covered" by a narrow one (an empty column means *any*, and was
+  compared as a subset); and it reviewed the entire object library, so demo objects nothing
+  referenced could block a deployment.
+- **The iptables emitter produced files iptables refused**: a group of 18 ports hit multiport's
+  15-entry limit and `iptables-restore` rejected the whole file. Rules are now split, and the
+  split is kernel-checked.
+- **Drift and the review diff compared two renderings of the same ruleset.** nft returns
+  counters, one-element sets without braces and its own element order, so every no-op
+  deployment showed a total rewrite. Both sides are normalised (counters, set braces, element
+  order, indentation), a no-change deployment now skips apply/verify/arm, and stages it did
+  not run are reported as `[--]   <stage> -- not run: <reason>` instead of a green `[ok]`.
+- **`persist` no longer claims success when nothing was written** (`--volatile`, or no path),
+  for the same reason.
+- **The host key was demanded on every bootstrap.** Confirmation is now a one-time act: a node
+  whose key is already pinned compares the offered key and continues; a *different* key stops
+  the run with both fingerprints. `wulfwall nodes bootstrap` also prompts for the admin
+  password and reads it with the echo off -- it used to wait silently for stdin, which looked
+  like a hang.
+- **The integration test could not fail.** It asserted a phrase the CLI never printed
+  (`deployment complete`) behind a fallback that accepted any exit code of zero, and matched
+  kernel state with `nft list ruleset | grep -q` under `pipefail`, where SIGPIPE turns a
+  successful match into a red test. That was the intermittent failure.
 - **Debian package** (`./scripts/build-deb.sh`): a `.deb` built with CPack from the release
   preset — the two frontends, the icon set (rendered from the emblem, named `wulfwall.png`
   per hicolor rules), the desktop entry, AppStream metadata and the documentation.

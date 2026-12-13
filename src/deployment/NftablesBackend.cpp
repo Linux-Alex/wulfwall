@@ -8,6 +8,8 @@
 #include "transport/PrivilegedHelper.h"
 #include "transport/ProcessRunner.h"
 
+#include <algorithm>
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -192,6 +194,40 @@ core::Result<QString> NftablesBackend::listRuleset() const
     return runNft({QStringLiteral("list"), QStringLiteral("ruleset")});
 }
 
+namespace {
+
+/// nft returns a set in its own order, so the file's "{a, b}" and the kernel's "{b, a}" are
+/// the same rule rendered two ways. Sorting the elements of every multi-element set is what
+/// makes "no change" detectable at all.
+QString sortSetElements(const QString &line)
+{
+    QString out;
+    int index = 0;
+    while (index < line.size()) {
+        const int open = line.indexOf(QLatin1Char('{'), index);
+        if (open < 0) {
+            out += line.mid(index);
+            break;
+        }
+        const int close = line.indexOf(QLatin1Char('}'), open);
+        if (close < 0) {
+            out += line.mid(index);
+            break;
+        }
+        out += line.mid(index, open - index);
+        QStringList elements = line.mid(open + 1, close - open - 1).split(QLatin1Char(','));
+        for (QString &element : elements)
+            element = element.trimmed();
+        elements.removeAll(QString());
+        std::sort(elements.begin(), elements.end());
+        out += QLatin1Char('{') + elements.join(QStringLiteral(", ")) + QLatin1Char('}');
+        index = close + 1;
+    }
+    return out;
+}
+
+} // namespace
+
 QString NftablesBackend::normaliseRulesetText(const QString &text)
 {
     // nft rewrites a ruleset on the way out: counters appear, a one-element set loses its
@@ -216,7 +252,7 @@ QString NftablesBackend::normaliseRulesetText(const QString &text)
         trimmed.replace(spaces, QStringLiteral(" "));
         trimmed.replace(QStringLiteral("{ "), QStringLiteral("{"));
         trimmed.replace(QStringLiteral(" }"), QStringLiteral("}"));
-        lines.append(trimmed);
+        lines.append(sortSetElements(trimmed));
     }
     return lines.join(QLatin1Char('\n'));
 }

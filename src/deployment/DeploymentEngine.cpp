@@ -24,6 +24,7 @@ QString artifactDirFor(const core::Uuid &nodeId)
     return core::Paths::artifactsDir() + QStringLiteral("/deployments/") + core::uuidToString(nodeId);
 }
 
+/// Report a stage that ran.
 void reportStage(const DeploymentEngine::StageCallback &callback, DeploymentStage stage, bool ok,
                  QStringList &log)
 {
@@ -33,6 +34,17 @@ void reportStage(const DeploymentEngine::StageCallback &callback, DeploymentStag
     log.append(line);
     if (callback)
         callback(stage, stageDescription(stage), ok);
+}
+
+/// Report a stage that deliberately did nothing, and say why. A list of eighteen "[ok]"
+/// lines in which three stages were never run is a report that lies by omission.
+void reportStageNotNeeded(const DeploymentEngine::StageCallback &callback, DeploymentStage stage,
+                          const QString &reason, QStringList &log)
+{
+    const QString line = QStringLiteral("[--]   %1 — not run: %2").arg(stageName(stage), reason);
+    log.append(line);
+    if (callback)
+        callback(stage, reason, true);
 }
 
 } // namespace
@@ -304,6 +316,10 @@ DeploymentReport DeploymentEngine::run(const DeploymentRequest &request, const S
         NftablesBackend::normaliseRulesetText(backendState->runningConfig),
         NftablesBackend::normaliseRulesetText(compiled->content));
     report.diff = diff.text;
+    // Nothing to apply when the target already runs exactly this candidate. The workflow
+    // below is idempotent either way, but re-applying is work, and reporting stages that
+    // were skipped as "[ok]" would be a worse habit than doing it.
+    const bool nothingToApply = diff.text.trimmed().isEmpty();
     reportStage(callback, DeploymentStage::BuildDiff, true, report.stages);
 
     // ---------------------------------------------------------- validate ---
@@ -394,7 +410,18 @@ DeploymentReport DeploymentEngine::run(const DeploymentRequest &request, const S
         return fail(report, DeploymentStage::SyntaxValidate, syntaxStatus.error(), callback);
     reportStage(callback, DeploymentStage::SyntaxValidate, true, report.stages);
 
+    if (nothingToApply) {
+        // The candidate is already running. Arming a rollback, deleting and reloading the
+        // same rules and verifying them again would all succeed and all be pointless; what
+        // matters is that the report says so instead of showing a green stage nobody ran.
+        const QString reason = QStringLiteral("the target already runs this configuration");
+        reportStageNotNeeded(callback, DeploymentStage::ArmRollback, reason, report.stages);
+        reportStageNotNeeded(callback, DeploymentStage::Apply, reason, report.stages);
+        reportStageNotNeeded(callback, DeploymentStage::VerifyConnectivity, reason, report.stages);
+    }
+
     // ----------------------------------------------------- arm rollback ----
+    if (!nothingToApply) {
     if (auto armStatus = m_backend.armRollback(*backendState, request.rollbackTimeoutSeconds);
         !armStatus) {
         return fail(report, DeploymentStage::ArmRollback, armStatus.error(), callback);
@@ -434,12 +461,22 @@ DeploymentReport DeploymentEngine::run(const DeploymentRequest &request, const S
         return report;
     }
     reportStage(callback, DeploymentStage::VerifyConnectivity, true, report.stages);
+    }
 
     // ------------------------------------------------------------ persist --
-    if (auto persistStatus = m_backend.persist(*compiled); !persistStatus) {
-        return fail(report, DeploymentStage::Persist, persistStatus.error(), callback);
+    if (!m_backend.persistsConfiguration()) {
+        // Succeeding without writing anything is not the same as persisting, and a stage
+        // list that says "[ok] persist" when no file was written teaches operators to
+        // distrust every other line in it.
+        reportStageNotNeeded(callback, DeploymentStage::Persist,
+                             QStringLiteral("no persistence path: the rules are live but not "
+                                            "recorded on the target"),
+                             report.stages);
+    } else {
+        if (auto persistStatus = m_backend.persist(*compiled); !persistStatus)
+            return fail(report, DeploymentStage::Persist, persistStatus.error(), callback);
+        reportStage(callback, DeploymentStage::Persist, true, report.stages);
     }
-    reportStage(callback, DeploymentStage::Persist, true, report.stages);
 
     // ------------------------------------------------------------ confirm --
     // Record the deployment before disarming, so that a crash between the two
@@ -452,10 +489,12 @@ DeploymentReport DeploymentEngine::run(const DeploymentRequest &request, const S
     record.outcome = domain::DeploymentOutcome::Succeeded;
     record.stage = stageName(DeploymentStage::Confirm);
     record.dryRun = request.dryRun;
-    record.rollbackArmed = true;
+    record.rollbackArmed = !nothingToApply;
     record.rollbackTimeoutSeconds = request.rollbackTimeoutSeconds;
     record.diff = diff.text;
-    record.message = QStringLiteral("applied %1 rule(s)").arg(compiled->emittedRuleCount);
+    record.message = nothingToApply
+        ? QStringLiteral("no change: the target already runs this configuration")
+        : QStringLiteral("applied %1 rule(s)").arg(compiled->emittedRuleCount);
     record.artifactPath = candidatePath;
     record.actor = m_workspace.actor();
     record.startedAt = QDateTime::currentDateTimeUtc();
@@ -465,8 +504,10 @@ DeploymentReport DeploymentEngine::run(const DeploymentRequest &request, const S
     reportStage(callback, DeploymentStage::Confirm, true, report.stages);
 
     // ----------------------------------------------------- disarm rollback -
-    if (auto disarmStatus = m_backend.disarmRollback(); !disarmStatus)
-        return fail(report, DeploymentStage::DisarmRollback, disarmStatus.error(), callback);
+    if (!nothingToApply) {
+        if (auto disarmStatus = m_backend.disarmRollback(); !disarmStatus)
+            return fail(report, DeploymentStage::DisarmRollback, disarmStatus.error(), callback);
+    }
     if (!request.revisionId.isNull()) {
         if (const auto markStatus = m_workspace.markRevisionDeployed(request.revisionId, node->id);
             !markStatus) {
@@ -482,7 +523,12 @@ DeploymentReport DeploymentEngine::run(const DeploymentRequest &request, const S
         !updateStatus) {
         qCWarning(lcDeployment) << "cannot finalise deployment record:" << updateStatus.error().toString();
     }
-    reportStage(callback, DeploymentStage::DisarmRollback, true, report.stages);
+    if (nothingToApply) {
+        reportStageNotNeeded(callback, DeploymentStage::DisarmRollback,
+                             QStringLiteral("no rollback was armed"), report.stages);
+    } else {
+        reportStage(callback, DeploymentStage::DisarmRollback, true, report.stages);
+    }
 
     report.outcome = domain::DeploymentOutcome::Succeeded;
     report.finalStage = DeploymentStage::Done;

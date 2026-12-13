@@ -43,6 +43,11 @@ public:
     [[nodiscard]] virtual core::Status verify(const compiler::CompiledRuleset &ruleset) = 0;
     [[nodiscard]] virtual core::Status rollback() = 0;
     [[nodiscard]] virtual core::Status persist(const compiler::CompiledRuleset &ruleset) = 0;
+
+    /// False when this backend will write nothing at persist time (no path configured, or a
+    /// volatile deployment where the target has no loader). `persist()` still succeeds in
+    /// that case; the report uses this to say "not run" instead of inventing an "[ok]".
+    [[nodiscard]] virtual bool persistsConfiguration() const { return true; }
 };
 
 } // namespace ww::deployment
