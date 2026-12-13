@@ -3,7 +3,7 @@
 # Node ............. (unassigned)
 # Policy ........... Contabo WAN input
 # Revision ......... 0
-# Generated ........ 2026-12-13T20:49:11Z
+# Generated ........ 2026-12-13T21:08:07Z
 #
 # This file only creates the tables Wulfwall owns. It never flushes the
 # global ruleset, so Docker, systemd-networkd and third-party rules keep
@@ -17,6 +17,8 @@ table inet ww_wulfwall {
         ct state established,related counter accept comment "WULFWALL:wulfwall:established"
         # loopback: the host talking to itself is never filtered
         iifname "lo" counter accept comment "WULFWALL:wulfwall:loopback"
+        # management access: Wulfwall's own path, kept open by construction
+        ip saddr { 82.192.63.69 } tcp dport { 22 } counter accept
         # rule 1: XRDP blocklist
         iifname { "eth0" } ip saddr { 77.91.71.9, 184.94.220.6, 203.223.18.209, 210.180.254.249 } tcp dport { 3389 } counter log prefix "WULFWALL:wulfwall:1 " drop comment "WULFWALL:wulfwall:1"
         # rule 2: ICMP from WAN

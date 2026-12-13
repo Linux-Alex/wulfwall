@@ -550,6 +550,17 @@ void TestNftablesBackend::livePersistWritesPrivateFile()
     const auto persistedNothing = withoutPersistence.persist(ruleset);
     QVERIFY(!persistedNothing);
     QCOMPARE(persistedNothing.error().code(), core::ErrorCode::Unsupported);
+
+    // The same deployment, with the caller stating that the target has no loader for this
+    // file: nothing is written and nothing fails, because writing a file no loader reads
+    // would be persistence in appearance only.
+    deployment::NftablesBackend::Options volatileOptions = liveOptions(workDir.path());
+    volatileOptions.persistPath.clear();
+    volatileOptions.allowVolatile = true;
+    deployment::NftablesBackend volatileTarget(volatileOptions);
+    const QStringList before = QDir(workDir.path()).entryList(QDir::Files);
+    WW_OK(volatileTarget.persist(ruleset));
+    QCOMPARE(QDir(workDir.path()).entryList(QDir::Files), before);
 }
 
 void TestNftablesBackend::cleanup()

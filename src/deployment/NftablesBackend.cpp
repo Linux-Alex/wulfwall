@@ -585,7 +585,11 @@ core::Status NftablesBackend::persist(const compiler::CompiledRuleset &ruleset)
 {
     if (m_options.persistPath.isEmpty()) {
         // No persistence configured: the caller is responsible, and we say so instead
-        // of writing somewhere unexpected.
+        // of writing somewhere unexpected. A caller that has decided the target has no
+        // loader for this file can opt in to that explicitly -- nothing is written, and
+        // the rules live until the next reboot or reload.
+        if (m_options.allowVolatile)
+            return core::okStatus();
         return core::fail(core::ErrorCode::Unsupported,
                           QStringLiteral("no persistence path configured for this target"),
                           kContext);

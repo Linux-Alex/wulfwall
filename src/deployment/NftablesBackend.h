@@ -39,6 +39,10 @@ public:
         QString workDir;
         /// Where persist() writes the configuration when persistence is configured.
         QString persistPath;
+        /// Allow a deployment with no persistence path. Only meaningful when the target has
+        /// nothing that loads Wulfwall's file at boot: writing a file no loader reads looks
+        /// like persistence and is not, so the choice has to be explicit and reported.
+        bool allowVolatile{false};
         /// Refuse unless isolation is proven. Setting this to false is the explicit,
         /// documented opt-in for acting on the machine's own (host) namespace.
         bool requireIsolatedNetns{true};

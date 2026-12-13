@@ -240,6 +240,11 @@ int CliRunner::run()
         QStringLiteral("persist"),
         QStringLiteral("File the live backend writes so the configuration survives a reboot."),
         QStringLiteral("path"));
+    const QCommandLineOption volatileOption(
+        QStringLiteral("volatile"),
+        QStringLiteral("Deploy without writing a persistent copy. The rules live until the "
+                       "next reboot or reload; use it only when the target has no loader for "
+                       "Wulfwall's file yet, because a file nothing reads is not persistence."));
     const QCommandLineOption allowHostOption(
         QStringLiteral("allow-host-namespace"),
         QStringLiteral("Allow the live backend to change this machine's own firewall. Without "
@@ -251,7 +256,7 @@ int CliRunner::run()
                        noSeedOption, nodeOption, actorOption, policyOption, revisionOption,
                        rollbackOption, noteOption, nameOption, addressOption, userOption,
                        environmentOption, formatOption, followOption, backendOption,
-                       persistOption, allowHostOption, methodOption, adminUserOption,
+                       persistOption, volatileOption, allowHostOption, methodOption, adminUserOption,
                        fingerprintOption, portOption, emitOption, managementSourceOption,
                        managementPortOption, defaultActionOption});
     parser.addPositionalArgument(QStringLiteral("command"),
@@ -278,7 +283,8 @@ int CliRunner::run()
                                                   rollbackOption, noteOption, nameOption,
                                                   addressOption, userOption, environmentOption,
                                                   formatOption, backendOption, persistOption,
-                                                  allowHostOption, methodOption, adminUserOption,
+                                                  volatileOption, allowHostOption, methodOption,
+                                                  adminUserOption,
                                                   fingerprintOption, portOption, emitOption,
                                                   managementSourceOption, managementPortOption,
                                                   defaultActionOption};
@@ -1177,14 +1183,22 @@ int CliRunner::handleDeploy(const QStringList &args)
             if (!m_settings.quiet)
                 printLine(QStringLiteral("deploying over %1").arg((*channel)->describe()));
         }
-        if (!m_settings.dryRun && options.persistPath.isEmpty()) {
+        const bool volatileDeploy = optionValue(QStringLiteral("volatile")) == QStringLiteral("true");
+        if (!m_settings.dryRun && options.persistPath.isEmpty() && !volatileDeploy) {
             // Applying first and discovering at the persist stage that the configuration
             // cannot survive a reboot would leave the target changed but unrecorded.
             return failure(core::Error(
                 core::ErrorCode::InvalidArgument,
                 QStringLiteral("the live backend needs --persist <path> (for example "
                                "/etc/nftables.d/wulfwall.nft) so the deployed ruleset is not lost "
-                               "on reboot")));
+                               "on reboot, or --volatile to say that this target has no loader "
+                               "for that file yet")));
+        }
+        options.allowVolatile = volatileDeploy;
+        if (volatileDeploy && !m_settings.quiet) {
+            err() << "warning: deploying without persistence: the rules are live now and gone "
+                     "at the next reboot or reload of the firewall.\n";
+            err().flush();
         }
         backend = std::make_unique<deployment::NftablesBackend>(std::move(options));
         if (iptablesBackend) {
