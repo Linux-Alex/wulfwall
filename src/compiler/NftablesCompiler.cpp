@@ -451,17 +451,19 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
                         statements.append(QStringLiteral("meta l4proto %1").arg(protocol));
                 }
 
-                statements.append(QStringLiteral("counter"));
                 const QString prefix = QStringLiteral("%1:%2:%3 ")
                                            .arg(context.logPrefix)
                                            .arg(context.tableSuffix)
                                            .arg(ruleNumber);
+                if (rule.logging == domain::LogMode::Connections) {
+                    chain.append(QStringLiteral("        %1 ct state new log prefix %2")
+                                     .arg(statements.join(QLatin1Char(' ')),
+                                          quoteString(prefix + QStringLiteral("new "))));
+                }
+                statements.append(QStringLiteral("counter"));
                 switch (rule.logging) {
                 case domain::LogMode::None:
-                    break;
                 case domain::LogMode::Connections:
-                    statements.append(QStringLiteral("ct state new log prefix %1")
-                                          .arg(quoteString(prefix + QStringLiteral("new "))));
                     break;
                 case domain::LogMode::Packets:
                 case domain::LogMode::Both:
@@ -506,12 +508,10 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
         const QString defaultMarker = QStringLiteral("%1:%2:default")
                                           .arg(context.logPrefix, context.tableSuffix);
         body.append(QStringLiteral("        # default action for unmatched traffic"));
-        // Throttled: an unthrottled log on a default deny fills the journal within
-        // minutes on a host that faces the internet.
-        body.append(QStringLiteral("        counter limit rate 5/second burst 10 packets "
-                                   "log prefix %1 %2 comment %3")
-                        .arg(quoteString(defaultMarker + QLatin1Char(' ')), defaultVerdict,
-                             quoteString(defaultMarker)));
+        body.append(QStringLiteral("        limit rate 5/second burst 10 packets log prefix %1")
+                        .arg(quoteString(defaultMarker + QLatin1Char(' '))));
+        body.append(QStringLiteral("        counter %1 comment %2")
+                        .arg(defaultVerdict, quoteString(defaultMarker)));
         body.append(QStringLiteral("    }"));
     };
 

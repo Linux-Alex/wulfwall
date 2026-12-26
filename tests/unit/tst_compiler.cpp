@@ -28,6 +28,7 @@ private slots:
     void defaultActionIsHonoured();
     void noAcceptWithoutAMatch();
     void defaultDenyLogIsThrottled();
+    void connectionLoggingDoesNotRestrictVerdict();
     void diffDetectsChanges();
     void diffIsEmptyForIdenticalText();
 };
@@ -254,13 +255,13 @@ void TestCompiler::defaultActionIsHonoured()
     const auto deny = compiler::NftablesCompiler::compile(
         fixture.workspace()->policy(), fixture.workspace()->objectIndex(), context);
     QVERIFY(deny.has_value());
-    QVERIFY(deny->content.contains(QStringLiteral("log prefix \"WULFWALL:wulfwall:default \" drop")));
+    QVERIFY(deny->content.contains(QStringLiteral("counter drop comment \"WULFWALL:wulfwall:default\"")));
 
     context.defaultAction = domain::RuleAction::Allow;
     const auto allow = compiler::NftablesCompiler::compile(
         fixture.workspace()->policy(), fixture.workspace()->objectIndex(), context);
     QVERIFY(allow.has_value());
-    QVERIFY(allow->content.contains(QStringLiteral("log prefix \"WULFWALL:wulfwall:default \" accept")));
+    QVERIFY(allow->content.contains(QStringLiteral("counter accept comment \"WULFWALL:wulfwall:default\"")));
     QVERIFY(!allow->content.contains(QStringLiteral("accept accept")));
 }
 
@@ -310,15 +311,49 @@ void TestCompiler::defaultDenyLogIsThrottled()
         fixture.workspace()->policy(), fixture.workspace()->objectIndex(),
         fixture.workspace()->compileContext());
     QVERIFY(compiled.has_value());
-    bool sawDefault = false;
+    int defaultLogs = 0;
+    int defaultVerdicts = 0;
     for (const QString &line : compiled->content.split(QLatin1Char('\n'))) {
-        if (!line.contains(QStringLiteral(":default")))
-            continue;
-        sawDefault = true;
-        QVERIFY2(line.contains(QStringLiteral("limit rate 5/second burst 10 packets")),
-                 qPrintable(line));
+        if (line.contains(QStringLiteral("log prefix \"WULFWALL:wulfwall:default \""))) {
+            QCOMPARE(line.trimmed(),
+                     QStringLiteral("limit rate 5/second burst 10 packets "
+                                    "log prefix \"WULFWALL:wulfwall:default \""));
+            ++defaultLogs;
+        }
+        if (line.contains(QStringLiteral("comment \"WULFWALL:wulfwall:default\""))) {
+            QCOMPARE(line.trimmed(), QStringLiteral("counter drop comment \"WULFWALL:wulfwall:default\""));
+            ++defaultVerdicts;
+        }
     }
-    QVERIFY(sawDefault);
+    QCOMPARE(defaultLogs, 2);
+    QCOMPARE(defaultVerdicts, 2);
+}
+
+void TestCompiler::connectionLoggingDoesNotRestrictVerdict()
+{
+    test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+    domain::Policy policy = workspace->policy();
+    auto &rule = policy.sections.first().rules.first();
+    rule.logging = domain::LogMode::Connections;
+    const auto compiled = compiler::NftablesCompiler::compile(
+        policy, workspace->objectIndex(), workspace->compileContext());
+    QVERIFY(compiled.has_value());
+
+    const QStringList lines = compiled->content.split(QLatin1Char('\n'));
+    const QString logging = QStringLiteral(" ct state new log prefix \"WULFWALL:wulfwall:1 new \"");
+    const QString marker = QStringLiteral(" comment \"WULFWALL:wulfwall:1\"");
+    int verdicts = 0;
+    for (qsizetype i = 1; i < lines.size(); ++i) {
+        if (!lines.at(i).endsWith(marker))
+            continue;
+        const QString verdict = lines.at(i);
+        const qsizetype counter = verdict.indexOf(QStringLiteral(" counter "));
+        QVERIFY(counter > 0);
+        QCOMPARE(lines.at(i - 1), verdict.left(counter) + logging);
+        ++verdicts;
+    }
+    QVERIFY(verdicts > 0);
 }
 
 void TestCompiler::diffDetectsChanges()
