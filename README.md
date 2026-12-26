@@ -11,6 +11,11 @@
 </p>
 
 <p align="center">
+  <a href="https://wulfwall.marinic.eu/">Website</a> ·
+  <a href="https://wulfwall.marinic.eu/docs/">Documentation</a>
+</p>
+
+<p align="center">
   <img alt="licence: MIT" src="https://img.shields.io/badge/licence-MIT-blue.svg">
   <img alt="C++23" src="https://img.shields.io/badge/C%2B%2B-23-00599C.svg">
   <img alt="Qt 6" src="https://img.shields.io/badge/Qt-6-41CD52.svg">
@@ -153,6 +158,9 @@ widget output rather than a mock-up.
   not a silent approximation.
 
 ## Documentation
+
+Read the [Wulfwall documentation online](https://wulfwall.marinic.eu/docs/).
+The guides below are available in this repository.
 
 | Document | Contents |
 | --- | --- |
