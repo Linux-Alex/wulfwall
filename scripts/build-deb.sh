@@ -33,7 +33,7 @@ else
 fi
 cpack --config "${repo_root}/build/release/CPackConfig.cmake" -G DEB -B "$target_dir"
 
-deb="$(ls -t "$target_dir"/*.deb 2>/dev/null | head -1)"
+deb="$(ls -t "$target_dir"/*.deb 2>/dev/null | sed -n '1p')"
 if [[ -z "$deb" ]]; then
     echo "packaging produced no .deb" >&2
     exit 1
@@ -41,5 +41,5 @@ fi
 echo "== package summary"
 dpkg-deb -I "$deb" | sed -n '1,25p'
 echo "== files (first 24)"
-dpkg-deb -c "$deb" | awk '{print $6}' | head -24
+dpkg-deb -c "$deb" | awk 'NR <= 24 {print $6}'
 echo "$deb"

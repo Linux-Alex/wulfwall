@@ -6,6 +6,29 @@ All notable changes to Wulfwall are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-26
+
+### Fixed
+
+- nftables applies default verdicts independently of log rate limits. Connection-only
+  logging also leaves the verdict's match conditions intact.
+- Access policies compile mixed service groups as alternatives by protocol. Empty service
+  groups contribute no rule. ICMP types and codes, and numeric IP protocols, retain their
+  match conditions in the applicable IPv4 and IPv6 chains.
+- NAT preserves the address family of source and destination selectors, emits both TCP and
+  UDP alternatives, and formats IPv6 translation targets with ports correctly.
+- Each nftables rollback watchdog checks its own deployment token before restoring rules.
+  Existing remote nodes need the updated privileged helper to get this fix.
+- Post-deployment verification checks the exact rule comments and their occurrence counts
+  in Wulfwall-owned tables.
+
+### Changed
+
+- Updated the project README and included its illustrations in the Debian package.
+- Set the Debian package's minimum Qt runtime to the version used to build it.
+
+## [0.1.0] - 2026-12-13
+
 ### Added
 
 - **`wulfwall import <file>`** reads back the document `wulfwall export` writes, in one
@@ -228,7 +251,7 @@ All notable changes to Wulfwall are recorded here. The format follows
 - `verify-backend` reported "the backend reports itself unavailable" and dropped the
   reason; the probe's notes (privileges, namespace guard, missing `nft`) are now
   attached as error details.
-## [0.1.0] — first functional development build
+### First functional development build
 
 ### Added
 

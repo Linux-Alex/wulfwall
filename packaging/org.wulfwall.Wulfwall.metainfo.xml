@@ -20,10 +20,18 @@
     </p>
   </description>
   <launchable type="desktop-id">org.wulfwall.Wulfwall.desktop</launchable>
-  <url type="homepage">https://wulfwall.invalid/</url>
+  <url type="homepage">https://github.com/Linux-Alex/wulfwall</url>
   <developer_name>Wulfwall</developer_name>
   <provides>
     <binary>wulfwall-gui</binary>
     <binary>wulfwall</binary>
   </provides>
+  <releases>
+    <release version="0.1.1" date="2026-12-26">
+      <description>
+        <p>Corrects nftables rule compilation, deployment verification and rollback.</p>
+      </description>
+    </release>
+    <release version="0.1.0" date="2026-12-13"/>
+  </releases>
 </component>

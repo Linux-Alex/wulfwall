@@ -70,10 +70,10 @@ suite.
 A successful `debug` configure prints a summary worth checking:
 
 ```text
--- Wulfwall core: 79 source files
--- Wulfwall resources: 83 files
+-- Wulfwall core: 106 source files
+-- Wulfwall resources: 86 files
 
--- Wulfwall 0.1.0 - Unified Network Security Management
+-- Wulfwall 0.1.1 - Unified Network Security Management
 --   build type ......... Debug
 --   compiler ........... GNU 15.2.0
 --   Qt ................. 6.10.2
@@ -160,25 +160,15 @@ release build will not pass unless the tree is clean.
 
 ## Install
 
-Only the two executables have install rules. The default prefix is
-`/usr/local`; `CMAKE_INSTALL_BINDIR` is `bin`.
+The default prefix is `/usr/local` and `CMAKE_INSTALL_BINDIR` is `bin`.
 
 ```bash
 cmake --install build/release --prefix /tmp/ww-prefix
 ```
 
-Verified output:
-
-```text
--- Installing: /tmp/ww-prefix/bin/wulfwall-gui
--- Installing: /tmp/ww-prefix/bin/wulfwall
-```
-
-Nothing else is installed: no documentation, no desktop entry, no icon theme
-directory. Because the resource bundle is compiled into the libraries, the
-binaries are self-contained apart from the Qt shared libraries. Distribution
-packages (`.deb`, AppImage) are not produced by this build; see
-`ROADMAP.md`.
+The install includes the executables and documentation. With the GUI enabled,
+it also includes the desktop entry, icons and AppStream metadata. Use
+`./scripts/build-deb.sh` to build a Debian package from the release preset.
 
 ## Developer flags
 

@@ -38,10 +38,9 @@ hosts. Reusable objects addressed by UUID, so editing an object changes every ru
 references it. Validation before deployment, a diff before every change, and a rollback
 armed before the first packet is touched.
 
-**What it is not.** Not a packet filter — there is no datapath, no kernel module and no
-packet processing anywhere in it. Not a hosted service — no listener, no agent, no
-telemetry. Enforcement always belongs to nftables, iptables, Docker or the proxy on the
-target.
+**How it runs.** The desktop and CLI run locally. Remote management uses a dedicated SSH
+account and the helper installed during bootstrap. The target's own firewall and proxy
+tools enforce the rules.
 
 </td>
 </tr>
@@ -52,7 +51,7 @@ target.
 | | |
 | --- | --- |
 | **Objects, not copies** | Hosts, networks, services, groups, interfaces, Docker objects and VPN peers. A rule references an object; the compiler flattens groups and emits the addresses |
-| **A policy you can review** | Every rule carries a kernel-visible marker (`comment "WULFWALL:…"`), so what you reviewed is provably what is running |
+| **A policy you can review** | Compiled access rules carry kernel-visible markers (`comment "WULFWALL:…"`) that deployment checks in the running tables |
 | **Staged deployment** | Eighteen stages: lock, refresh, drift, compile, diff, validate, management check, backup, transfer, syntax check, arm rollback, apply, verify, persist, confirm, disarm |
 | **Rollback before risk** | The backend refuses to apply without an armed rollback; a failed apply or verify restores the previous ruleset by itself |
 | **Remote by default** | A pinned-key SSH channel drives the same code against another machine: bootstrap, discovery, deployment, verification |
@@ -69,7 +68,7 @@ target.
 | Validation engine with stable finding codes | Implemented |
 | nftables compiler (scoped table, family-disjoint chains) | Implemented for access policies |
 | iptables-nft emitter and backend | Implemented (multiport-safe, kernel-checked) |
-| NAT policy compiler | Model and schema exist; not compiled yet |
+| NAT policy compiler | Source NAT, destination NAT and masquerade for nftables |
 | Deployment engine, drift detection, diff, rollback | Implemented — simulated and live backends |
 | Local and remote discovery over SSH | Implemented |
 | SSH transport, bootstrap of a privileged agent account | Implemented |
@@ -96,7 +95,7 @@ ctest --preset debug          # 18 test entries
 ./build/debug/src/frontends/gui/wulfwall-gui           # desktop application
 ./build/debug/src/frontends/cli/wulfwall status        # command line
 
-bash scripts/build-deb.sh     # ./build/release/wulfwall_0.1.0_amd64.deb
+bash scripts/build-deb.sh     # ./build/release/wulfwall_0.1.1_amd64.deb
 ```
 
 A fresh database is seeded with a demonstration environment built from documentation

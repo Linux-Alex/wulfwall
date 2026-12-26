@@ -34,17 +34,17 @@ The script configures the `release` preset, builds it, and asks CPack for a `.de
 
 | Kind | Packages |
 | --- | --- |
-| Qt 6 | core, gui, widgets, sql (+ sqlite driver), network, concurrent, svg, svgwidgets. The package accepts both spellings (`libqt6gui6t64`) and (libqt6gui6), because the time_t transition renamed them for some releases and not others |
+| Qt 6 | Core, GUI, Widgets, SQL with the SQLite driver, Network, Concurrent, SVG and SVG Widgets. The minimum runtime version is set by the build toolchain. Core modules accept either Debian package spelling, such as `libqt6gui6t64` or `libqt6gui6`. |
 | Managed tooling | `nftables`, `iptables`, `iproute2`, `openssh-client` |
 | Recommended | `docker.io` / `docker-ce`, `wireguard-tools`, `nginx` |
 
-## Verified as an install, not as a build
+## Clean-container smoke test
 
-The package is installed into a clean `ubuntu:26.04` container and exercised:
+Use an `ubuntu:26.04` container to exercise the packaged applications.
 
 ```bash
 docker run --rm -v "$PWD/build/release:/pkg:ro" ubuntu:26.04 bash -c '
-    apt-get update -qq && apt-get install -y /pkg/wulfwall_0.1.0_amd64.deb
+    apt-get update -qq && apt-get install -y /pkg/wulfwall_0.1.1_amd64.deb
     wulfwall --version
     WULFWALL_DATA_DIR=/tmp/ww wulfwall status
     QT_QPA_PLATFORM=offscreen wulfwall-gui --capture-pages /tmp/pages

@@ -5,9 +5,9 @@ the plausible adversaries are, and which code implements each mitigation. It als
 states, without hedging, what is **not** yet protected because the relevant
 feature does not exist in this build.
 
-Scope: Wulfwall 0.1.0 as shipped in this repository — SQLite-backed configuration
-management, local read-only discovery, the nftables compiler, and the staged
-deployment engine running against a **simulated** backend.
+This document covers the local SQLite workspace, read-only local discovery, the
+nftables compiler and the simulated deployment path. For the live and remote
+paths, see [Deployment safety](DEPLOYMENT_SAFETY.md) and [SSH transport](SSH_TRANSPORT.md).
 
 ## Assets
 
@@ -32,11 +32,10 @@ deployment engine running against a **simulated** backend.
                           [ SQLite database + artefacts ]
                                     │
                                     ▼
-                          [ FirewallBackend ]   (simulated in this build)
+                          [ MockNftablesBackend ]
                                     │
-                              ─ ─ ─ ┼ ─ ─ ─      ← boundary that is NOT crossed yet:
-                                    ▼             remote host over SSH (not implemented)
-                            [ managed Linux node ]
+                                    ▼
+                          [ simulated firewall state ]
 ```
 
 Five boundaries are crossed by real code:
@@ -50,8 +49,9 @@ Five boundaries are crossed by real code:
    group/other-writable.
 4. **Core → SQLite.** All statements are prepared with bound values; foreign keys
    are enforced; every write runs inside `BEGIN IMMEDIATE`.
-5. **Core → firewall backend.** The only implementation is simulated. The
-   boundary that matters — reaching a remote host — is not crossed in this build.
+5. **Core → simulated firewall backend.** The engine exercises its stages against
+   a local state file. The live backend crosses additional boundaries documented in
+   the deployment and SSH guides above.
 
 ## Adversaries
 

@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(Wulfwall
-    VERSION 0.1.0
+    VERSION 0.1.1
     DESCRIPTION "Unified Network Security Management"
     LANGUAGES CXX)
 
@@ -102,6 +102,9 @@ install(DIRECTORY docs/
 install(DIRECTORY docs/screenshots/
         DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs/screenshots
         FILES_MATCHING PATTERN "*.png")
+install(DIRECTORY docs/images/
+        DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs/images
+        FILES_MATCHING PATTERN "*.png")
 
 if(WULFWALL_BUILD_GUI)
     install(FILES packaging/org.wulfwall.Wulfwall.desktop
@@ -130,15 +133,15 @@ set(CPACK_PACKAGE_INSTALL_DIRECTORY "wulfwall")
 set(CPACK_DEBIAN_PACKAGE_SECTION "admin")
 set(CPACK_DEBIAN_PACKAGE_PRIORITY "optional")
 set(CPACK_DEBIAN_PACKAGE_MAINTAINER "Wulfwall <dev@wulfwall.invalid>")
-# The Qt6 package names differ between releases: 24.04-25.10 carry the "t64" rename from
-# the time_t transition, 26.04 does not. Each module therefore accepts either spelling,
-# so one package installs on every supported release instead of only the build host.
+# Accept either Debian Qt package name where distributions use different t64
+# names. The binaries require a runtime compatible with the Qt used to build them.
 set(_ww_qt_deps "")
 foreach(module core gui widgets sql network concurrent)
-    string(APPEND _ww_qt_deps "libqt6${module}6t64 (>= 6.4) | libqt6${module}6 (>= 6.4), ")
+    string(APPEND _ww_qt_deps
+        "libqt6${module}6t64 (>= ${Qt6Core_VERSION}) | libqt6${module}6 (>= ${Qt6Core_VERSION}), ")
 endforeach()
 set(CPACK_DEBIAN_PACKAGE_DEPENDS
-    "libc6 (>= 2.38), libstdc++6 (>= 14), ${_ww_qt_deps}libqt6sql6-sqlite, libqt6svg6, libqt6svgwidgets6, nftables, iptables, iproute2, openssh-client, adduser")
+    "libc6 (>= 2.38), libstdc++6 (>= 14), ${_ww_qt_deps}libqt6sql6-sqlite (>= ${Qt6Core_VERSION}), libqt6svg6 (>= ${Qt6Core_VERSION}), libqt6svgwidgets6 (>= ${Qt6Core_VERSION}), nftables, iptables, iproute2, openssh-client, adduser")
 set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "docker.io | docker-ce, wireguard-tools, nginx")
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 set(CPACK_GENERATOR "DEB")
