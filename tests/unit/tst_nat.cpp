@@ -81,6 +81,7 @@ private slots:
     void masqueradeNeedsNoTarget();
     void masqueradeRejectsPortTranslation();
     void ipv6RuleGoesIntoItsOwnTable();
+    void translationRequiresMatchingAddressFamily();
     void artifactCombinesAccessAndNat();
     void validationRequiresTranslationTarget();
     void validationRejectsSubnetAsDnatTarget();
@@ -206,19 +207,46 @@ void TestNat::ipv6RuleGoesIntoItsOwnTable()
     test::TempWorkspace fixture(true);
     auto *workspace = fixture.workspace();
     const core::Uuid officeV6 = objectByName(*workspace, QStringLiteral("Office IPv6"));
+    const core::Uuid https = objectByName(*workspace, QStringLiteral("HTTPS"));
+    const core::Uuid dns = objectByName(*workspace, QStringLiteral("DNS"));
+    const core::Uuid altPort = objectByName(*workspace, QStringLiteral("HTTPS (alt)"));
+    domain::NetworkObject target;
+    target.id = core::newUuid();
+    target.type = domain::ObjectType::Ipv6Host;
+    target.value = QStringLiteral("2001:db8:20::42");
+    auto objects = workspace->objectIndex().all();
+    objects.append(target);
+
+    domain::Rule rule = makeRule(QStringLiteral("Publish dual transport"), domain::NatKind::DestinationNat,
+                                 {officeV6}, {}, {https, dns}, {target.id});
+    rule.nat.translatedServices = {altPort};
+    const auto compiled = compiler::NatCompiler::compile(makeNatPolicy(*workspace, {rule}),
+                                                          domain::ObjectIndex(objects),
+                                                          workspace->compileContext());
+    QVERIFY(compiled.has_value());
+    QVERIFY(compiled->content.contains(QStringLiteral("table ip6 ww_nat6")));
+    QVERIFY(!compiled->content.contains(QStringLiteral("table ip ww_nat")));
+    QVERIFY(compiled->content.contains(
+        QStringLiteral("ip6 saddr { 2001:db8:20::/64 } tcp dport { 443 } dnat to [2001:db8:20::42]:8443")));
+    QVERIFY(compiled->content.contains(
+        QStringLiteral("ip6 saddr { 2001:db8:20::/64 } udp dport { 53 } dnat to [2001:db8:20::42]:8443")));
+}
+
+void TestNat::translationRequiresMatchingAddressFamily()
+{
+    test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+    const core::Uuid officeV6 = objectByName(*workspace, QStringLiteral("Office IPv6"));
     const core::Uuid internal = objectByName(*workspace, QStringLiteral("Internal application network"));
 
-    domain::Rule rule = makeRule(QStringLiteral("Egress v6"), domain::NatKind::SourceNat,
-                                 {officeV6}, {}, {}, {internal});
+    const domain::Rule rule = makeRule(QStringLiteral("Egress v6"), domain::NatKind::SourceNat,
+                                       {officeV6}, {}, {}, {internal});
     const domain::Policy policy = makeNatPolicy(*workspace, {rule});
     const auto compiled =
         compiler::NatCompiler::compile(policy, workspace->objectIndex(), workspace->compileContext());
     QVERIFY(compiled.has_value());
-    // Source is IPv6 and the target is IPv4, so nothing is emitted for either family
-    // (validation reports the mismatch); the point here is that the compiler never
-    // produces a mixed-family table.
-    QVERIFY(!compiled->content.contains(QStringLiteral("table ip6 ww_nat6"))
-            || !compiled->content.contains(QStringLiteral("table ip ww_nat")));
+    QCOMPARE(compiled->emittedRuleCount, 0);
+    QVERIFY(!compiled->content.contains(QStringLiteral("snat to")));
 }
 
 void TestNat::artifactCombinesAccessAndNat()

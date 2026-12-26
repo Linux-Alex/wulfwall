@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 #include "compiler/NatCompiler.h"
 
+#include "compiler/NftablesServiceMatch.h"
+
 #include "domain/BuiltinObjects.h"
 
 #include <QSet>
@@ -75,52 +77,6 @@ QString translatedPort(const domain::ObjectIndex &index, const QList<core::Uuid>
             return QString::number(spec.firstPort);
         return QStringLiteral("%1-%2").arg(spec.firstPort).arg(spec.lastPort);
     }
-    return {};
-}
-
-QString serviceMatch(const domain::ObjectIndex &index, const QList<core::Uuid> &refs,
-                     bool ipv6)
-{
-    if (refs.isEmpty() || refs.contains(domain::anyObjectId()))
-        return {};
-    QStringList tcpPorts;
-    QStringList udpPorts;
-    for (const core::Uuid &ref : refs) {
-        const auto specs = index.servicesOf(ref);
-        if (!specs)
-            continue;
-        for (const domain::ServiceSpec &spec : *specs) {
-            const QString range = spec.singlePort()
-                ? QString::number(spec.firstPort)
-                : (spec.isPortless() ? QString()
-                                     : QStringLiteral("%1-%2").arg(spec.firstPort).arg(spec.lastPort));
-            if (spec.isPortless())
-                continue;
-            if (spec.protocol == domain::ServiceProtocol::Tcp
-                || spec.protocol == domain::ServiceProtocol::Any) {
-                if (!tcpPorts.contains(range))
-                    tcpPorts.append(range);
-            }
-            if (spec.protocol == domain::ServiceProtocol::Udp
-                || spec.protocol == domain::ServiceProtocol::Any) {
-                if (!udpPorts.contains(range))
-                    udpPorts.append(range);
-            }
-        }
-    }
-    // A NAT rule with both transports keeps them in separate statements only when
-    // they differ; a shared range is written once as a protocol-free match.
-    if (!tcpPorts.isEmpty() && tcpPorts == udpPorts)
-        return QStringLiteral("th dport %1").arg(elementList(tcpPorts));
-    if (!tcpPorts.isEmpty() && !udpPorts.isEmpty()) {
-        // nftables matches one protocol per rule, so the caller emits two rules.
-        return QStringLiteral("tcp dport %1").arg(elementList(tcpPorts));
-    }
-    if (!tcpPorts.isEmpty())
-        return QStringLiteral("tcp dport %1").arg(elementList(tcpPorts));
-    if (!udpPorts.isEmpty())
-        return QStringLiteral("udp dport %1").arg(elementList(udpPorts));
-    Q_UNUSED(ipv6);
     return {};
 }
 
@@ -242,90 +198,70 @@ core::Result<CompiledRuleset> NatCompiler::compile(const domain::Policy &policy,
                 quotedInterfaces.append(quoteString(name));
 
             const QString portTranslation = translatedPort(index, rule.nat.translatedServices);
-            const QString service = serviceMatch(index, rule.services, false);
+            const bool sourcesAny =
+                rule.sources.isEmpty() || rule.sources.contains(domain::anyObjectId());
+            const bool destinationsAny =
+                rule.destinations.isEmpty() || rule.destinations.contains(domain::anyObjectId());
 
             for (const core::IpFamily family : {core::IpFamily::V4, core::IpFamily::V6}) {
                 if (family == core::IpFamily::V6 && !context.includeIpv6)
                     continue;
                 const bool ipv6 = family == core::IpFamily::V6;
-                const QStringList sources = addressesOf(index, rule.sources, family, problems);
-                const QStringList destinations =
-                    addressesOf(index, rule.destinations, family, problems);
-                const QStringList translated = addressesOf(index, targets, family, problems);
-                // A masquerade rule matches traffic instead of translating to a fixed
-                // address, so it is emitted for every family its match can cover.
-                const bool sourcesAnyRule =
-                    rule.sources.isEmpty() || rule.sources.contains(domain::anyObjectId());
-                const bool destinationsAnyRule = rule.destinations.isEmpty()
-                    || rule.destinations.contains(domain::anyObjectId());
-                if (isMasquerade) {
-                    if (!sourcesAnyRule && sources.isEmpty())
-                        continue;
-                    if (!destinationsAnyRule && destinations.isEmpty())
-                        continue;
-                } else if (translated.isEmpty()) {
-                    continue; // nothing of this family to translate to
-                }
+                const QStringList sources = sourcesAny
+                    ? QStringList{} : addressesOf(index, rule.sources, family, problems);
+                const QStringList destinations = destinationsAny
+                    ? QStringList{} : addressesOf(index, rule.destinations, family, problems);
+                if ((!sourcesAny && sources.isEmpty()) || (!destinationsAny && destinations.isEmpty()))
+                    continue;
+
+                const QStringList translated = isMasquerade
+                    ? QStringList{QString()} : addressesOf(index, targets, family, problems);
+                if (translated.isEmpty())
+                    continue;
+
+                const QStringList services = nftablesServiceMatches(index, rule.services, ipv6, problems,
+                                                                     !portTranslation.isEmpty());
+                if (services.isEmpty())
+                    continue;
 
                 QStringList statements;
-                if (destinationNat && !quotedInterfaces.isEmpty())
-                    statements.append(QStringLiteral("iifname %1").arg(elementList(quotedInterfaces)));
-                if (!destinationNat && !quotedInterfaces.isEmpty())
-                    statements.append(QStringLiteral("oifname %1").arg(elementList(quotedInterfaces)));
+                if (!quotedInterfaces.isEmpty())
+                    statements.append(QStringLiteral("%1 %2")
+                                          .arg(destinationNat ? QStringLiteral("iifname")
+                                                              : QStringLiteral("oifname"),
+                                               elementList(quotedInterfaces)));
+                const QString protocol = ipv6 ? QStringLiteral("ip6") : QStringLiteral("ip");
                 if (!sources.isEmpty())
-                    statements.append(QStringLiteral("%1 saddr %2")
-                                          .arg(ipv6 ? QStringLiteral("ip6") : QStringLiteral("ip"),
-                                               elementList(sources)));
+                    statements.append(QStringLiteral("%1 saddr %2").arg(protocol, elementList(sources)));
                 if (!destinations.isEmpty())
-                    statements.append(QStringLiteral("%1 daddr %2")
-                                          .arg(ipv6 ? QStringLiteral("ip6") : QStringLiteral("ip"),
-                                               elementList(destinations)));
-                if (!service.isEmpty())
-                    statements.append(service);
+                    statements.append(QStringLiteral("%1 daddr %2").arg(protocol, elementList(destinations)));
 
-                switch (rule.nat.kind) {
-                case domain::NatKind::DestinationNat:
-                    // One rule per target keeps the behaviour obvious; a set in
-                    // "dnat to" would silently load-balance.
-                    for (const QString &address : translated) {
-                        QString target = address;
-                        if (!portTranslation.isEmpty())
-                            target += QLatin1Char(':') + portTranslation;
-                        QStringList line = statements;
-                        line.append(QStringLiteral("dnat to %1").arg(target));
-                        (ipv6 ? preroutingV6 : preroutingV4)
-                            .append(QStringLiteral("        # %1").arg(comment));
-                        (ipv6 ? preroutingV6 : preroutingV4)
-                            .append(QStringLiteral("        ") + line.join(QStringLiteral(" ")));
-                        ++g_statistics.dnatRules;
+                QStringList &chain = destinationNat ? (ipv6 ? preroutingV6 : preroutingV4)
+                                                   : (ipv6 ? postroutingV6 : postroutingV4);
+                for (QString address : translated) {
+                    if (!portTranslation.isEmpty()) {
+                        if (ipv6)
+                            address = QStringLiteral("[%1]").arg(address);
+                        address += QLatin1Char(':') + portTranslation;
                     }
-                    break;
-                case domain::NatKind::SourceNat:
-                    for (const QString &address : translated) {
-                        QString target = address;
-                        if (!portTranslation.isEmpty())
-                            target += QLatin1Char(':') + portTranslation;
+                    const QString translation = isMasquerade ? QStringLiteral("masquerade")
+                        : QStringLiteral("%1 to %2")
+                              .arg(destinationNat ? QStringLiteral("dnat") : QStringLiteral("snat"),
+                                   address);
+                    for (const QString &service : services) {
                         QStringList line = statements;
-                        line.append(QStringLiteral("snat to %1").arg(target));
-                        (ipv6 ? postroutingV6 : postroutingV4)
-                            .append(QStringLiteral("        # %1").arg(comment));
-                        (ipv6 ? postroutingV6 : postroutingV4)
-                            .append(QStringLiteral("        ") + line.join(QStringLiteral(" ")));
-                        ++g_statistics.snatRules;
+                        if (!service.isEmpty())
+                            line.append(service);
+                        line.append(translation);
+                        chain.append(QStringLiteral("        # %1").arg(comment));
+                        chain.append(QStringLiteral("        ") + line.join(QLatin1Char(' ')));
+                        if (destinationNat)
+                            ++g_statistics.dnatRules;
+                        else if (isMasquerade)
+                            ++g_statistics.masqueradeRules;
+                        else
+                            ++g_statistics.snatRules;
                     }
-                    break;
-                case domain::NatKind::Masquerade: {
-                    QStringList line = statements;
-                    line.append(QStringLiteral("masquerade"));
-                    (ipv6 ? postroutingV6 : postroutingV4)
-                        .append(QStringLiteral("        # %1").arg(comment));
-                    (ipv6 ? postroutingV6 : postroutingV4)
-                        .append(QStringLiteral("        ") + line.join(QStringLiteral(" ")));
-                    ++g_statistics.masqueradeRules;
-                    break;
-                }
-                case domain::NatKind::None:
-                    break;
                 }
                 ruleset.emittedRuleIds.append(rule.id);
                 ++ruleset.emittedRuleCount;

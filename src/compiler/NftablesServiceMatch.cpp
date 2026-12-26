@@ -44,10 +44,13 @@ QString icmpMatch(QString spec, bool ipv6)
 } // namespace
 
 QStringList nftablesServiceMatches(const domain::ObjectIndex &index, const QList<core::Uuid> &refs,
-                                   bool ipv6, QStringList &warnings)
+                                   bool ipv6, QStringList &warnings, bool forPortTranslation)
 {
-    if (refs.isEmpty() || refs.contains(domain::anyObjectId()))
+    if (refs.isEmpty() || refs.contains(domain::anyObjectId())) {
+        if (forPortTranslation)
+            return {QStringLiteral("meta l4proto tcp"), QStringLiteral("meta l4proto udp")};
         return {QString()};
+    }
 
     QStringList tcpPorts;
     QStringList udpPorts;
@@ -88,7 +91,7 @@ QStringList nftablesServiceMatches(const domain::ObjectIndex &index, const QList
             }
             case domain::ServiceProtocol::Icmp:
             case domain::ServiceProtocol::Icmpv6: {
-                if (spec.protocol == domain::ServiceProtocol::Icmpv6 && !ipv6)
+                if (forPortTranslation || (spec.protocol == domain::ServiceProtocol::Icmpv6 && !ipv6))
                     break;
                 if (spec.icmpSpec.isEmpty()) {
                     anyIcmp = true;
@@ -101,9 +104,17 @@ QStringList nftablesServiceMatches(const domain::ObjectIndex &index, const QList
             }
             case domain::ServiceProtocol::Protocol: {
                 QString protocol = spec.protocolName;
+                if (protocol == QStringLiteral("tcp") || protocol == QStringLiteral("6")) {
+                    anyTcp = true;
+                    break;
+                }
+                if (protocol == QStringLiteral("udp") || protocol == QStringLiteral("17")) {
+                    anyUdp = true;
+                    break;
+                }
                 if (protocol == QStringLiteral("icmpv6"))
                     protocol = QStringLiteral("ipv6-icmp");
-                if (!protocol.isEmpty() && !protocols.contains(protocol))
+                if (!forPortTranslation && !protocol.isEmpty() && !protocols.contains(protocol))
                     protocols.append(protocol);
                 break;
             }
