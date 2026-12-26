@@ -207,8 +207,12 @@ arm)
     [ -f "$restore" ] || { echo "missing: $restore" >&2; exit 66; }
     marker=/var/lib/wulfwall/rollback.armed
     mkdir -p /var/lib/wulfwall
-    date -u +%Y-%m-%dT%H:%M:%SZ > "$marker"
-    chmod 0600 "$marker"
+    token=$(cat /proc/sys/kernel/random/uuid)
+    tmp=$(mktemp /var/lib/wulfwall/.rollback.XXXXXX)
+    trap 'rm -f -- "$tmp"' EXIT
+    printf '%s\n' "$token" > "$tmp"
+    mv -f -- "$tmp" "$marker"
+    trap - EXIT
     # The restore only re-adds what was running before. When the deployment is what
     # blocked this session, that is not enough: the tables Wulfwall created have to be
     # removed first, exactly like the local watchdog does. Found the hard way by
@@ -223,7 +227,7 @@ arm)
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 sleep "$1" || exit 0
-[ -f "$2" ] || exit 0
+grep -qxF -- "$4" "$2" 2>/dev/null || exit 0
 rm -f "$2"
 for t in "inet ww_wulfwall" "ip ww_nat" "ip6 ww_nat6"; do
     family=${t%% *}
@@ -234,7 +238,7 @@ done
 exit 0
 WULFWALL_ROLLBACK_EOF
     chmod 0700 /var/lib/wulfwall/rollback.sh
-    setsid /var/lib/wulfwall/rollback.sh "$seconds" "$marker" "$restore" </dev/null >/dev/null 2>&1 &
+    setsid /var/lib/wulfwall/rollback.sh "$seconds" "$marker" "$restore" "$token" </dev/null >/dev/null 2>&1 &
     ;;
 disarm)
     [ "$#" -eq 0 ] || usage

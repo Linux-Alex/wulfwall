@@ -505,10 +505,12 @@ core::Status NftablesBackend::armRollback(const BackendState &previous, int time
     if (!backupStatus)
         return backupStatus;
 
-    const QString marker = QStringLiteral("armed_at=%1\ntimeout_seconds=%2\npid=%3\n")
+    const QString token = QStringLiteral("token=%1").arg(core::uuidToString(core::newUuid()));
+    const QString marker = QStringLiteral("armed_at=%1\ntimeout_seconds=%2\npid=%3\n%4\n")
                                .arg(QDateTime::currentDateTimeUtc().toString(Qt::ISODate))
                                .arg(timeoutSeconds)
-                               .arg(QCoreApplication::applicationPid());
+                               .arg(QCoreApplication::applicationPid())
+                               .arg(token);
     const auto markerStatus = core::Paths::writePrivateFile(
         markerPath(), marker.toUtf8(), QStringLiteral("rollback marker"));
     if (!markerStatus)
@@ -528,16 +530,22 @@ core::Status NftablesBackend::armRollback(const BackendState &previous, int time
                                    "\"$4\" delete table %1 %2; ")
                         .arg(family, name);
     }
-    const QString watchdog = QStringLiteral("sleep \"$3\"; "
-                                            "if [ -f \"$1\" ]; then "
+    const QString watchdog = QStringLiteral("sleep \"$3\" || exit 0; "
+                                            "if grep -qxF -- \"$5\" \"$1\" 2>/dev/null; then "
                                             "rm -f \"$1\"; ")
         + removals
         + QStringLiteral("[ -s \"$2\" ] && \"$4\" -f \"$2\" >/dev/null 2>&1; fi");
-    const bool started = QProcess::startDetached(
-        QStringLiteral("/bin/sh"),
-        {QStringLiteral("-c"), watchdog, QStringLiteral("wulfwall-rollback"), markerPath(),
-         backupPath(), QString::number(timeoutSeconds), m_options.nftBinary});
-    if (!started) {
+    QProcess process;
+    process.setProgram(QStringLiteral("/bin/sh"));
+    process.setArguments({QStringLiteral("-c"), watchdog, QStringLiteral("wulfwall-rollback"),
+                          markerPath(), backupPath(), QString::number(timeoutSeconds),
+                          m_options.nftBinary, token});
+    process.setStandardInputFile(QProcess::nullDevice());
+    process.setStandardOutputFile(QProcess::nullDevice());
+    process.setStandardErrorFile(QProcess::nullDevice());
+    if (!process.startDetached()) {
+        QFile::remove(markerPath());
+        QFile::remove(backupPath());
         return core::fail(core::ErrorCode::DeploymentFailure,
                           QStringLiteral("cannot start the rollback watchdog"), kContext);
     }

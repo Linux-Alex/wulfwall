@@ -168,6 +168,7 @@ private slots:
 
     void liveProbeReportsOwnedTables();
     void liveApplyVerifiesAndRollsBack();
+    void liveOldWatchdogLeavesNewRollbackArmed();
     void liveForeignTablesSurvive();
     void liveVerifyDetectsMissingRules();
     void liveSyntaxCheckRejectsBrokenInput();
@@ -456,6 +457,31 @@ void TestNftablesBackend::liveApplyVerifiesAndRollsBack()
     WW_OK(backend.apply(ruleset));
     QVERIFY(tableExists(QStringLiteral("inet ww_wulfwall")));
     WW_OK(backend.disarmRollback());
+    QVERIFY(!backend.rollbackArmed());
+}
+
+void TestNftablesBackend::liveOldWatchdogLeavesNewRollbackArmed()
+{
+    const QString blocker = liveBlocker();
+    if (!blocker.isEmpty())
+        QSKIP(qPrintable(blocker));
+
+    QTemporaryDir workDir;
+    QVERIFY(workDir.isValid());
+    deployment::NftablesBackend backend(liveOptions(workDir.path()));
+    const auto probe = backend.probe();
+    QVERIFY(probe.has_value());
+    QVERIFY(probe->available);
+
+    WW_OK(backend.armRollback(*probe, 10));
+    WW_OK(backend.disarmRollback());
+    WW_OK(backend.armRollback(*probe, 17));
+    WW_OK(backend.apply(liveRuleset()));
+    QTest::qWait(11000);
+    QVERIFY(backend.rollbackArmed());
+    QVERIFY(tableExists(QStringLiteral("inet ww_wulfwall")));
+
+    QTRY_VERIFY_WITH_TIMEOUT(!tableExists(QStringLiteral("inet ww_wulfwall")), 10000);
     QVERIFY(!backend.rollbackArmed());
 }
 
