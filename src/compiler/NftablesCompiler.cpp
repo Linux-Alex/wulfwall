@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 #include "compiler/NftablesCompiler.h"
 
+#include "compiler/NftablesServiceMatch.h"
+
 #include "domain/BuiltinObjects.h"
 
 #include <QSet>
@@ -68,78 +70,6 @@ struct FamilySets {
         }
     }
     [[nodiscard]] bool empty() const { return v4.isEmpty() && v6.isEmpty(); }
-};
-
-/// Port matches grouped by transport protocol.
-struct ServiceSets {
-    QStringList tcpPorts;
-    QStringList udpPorts;
-    QStringList icmpTypes;
-    QStringList protocols;
-    bool anyTcp{false};
-    bool anyUdp{false};
-
-    void add(const domain::ServiceSpec &spec)
-    {
-        switch (spec.protocol) {
-        case domain::ServiceProtocol::Any:
-            if (spec.isPortless()) {
-                anyTcp = true;
-                anyUdp = true;
-            } else {
-                const QString range = spec.singlePort()
-                    ? QString::number(spec.firstPort)
-                    : QStringLiteral("%1-%2").arg(spec.firstPort).arg(spec.lastPort);
-                if (!tcpPorts.contains(range))
-                    tcpPorts.append(range);
-                if (!udpPorts.contains(range))
-                    udpPorts.append(range);
-            }
-            break;
-        case domain::ServiceProtocol::Tcp:
-            if (spec.isPortless()) {
-                anyTcp = true;
-            } else {
-                const QString range = spec.singlePort()
-                    ? QString::number(spec.firstPort)
-                    : QStringLiteral("%1-%2").arg(spec.firstPort).arg(spec.lastPort);
-                if (!tcpPorts.contains(range))
-                    tcpPorts.append(range);
-            }
-            break;
-        case domain::ServiceProtocol::Udp:
-            if (spec.isPortless()) {
-                anyUdp = true;
-            } else {
-                const QString range = spec.singlePort()
-                    ? QString::number(spec.firstPort)
-                    : QStringLiteral("%1-%2").arg(spec.firstPort).arg(spec.lastPort);
-                if (!udpPorts.contains(range))
-                    udpPorts.append(range);
-            }
-            break;
-        case domain::ServiceProtocol::Icmp:
-        case domain::ServiceProtocol::Icmpv6:
-            if (!spec.icmpSpec.isEmpty() && !icmpTypes.contains(spec.icmpSpec))
-                icmpTypes.append(spec.icmpSpec);
-            break;
-        case domain::ServiceProtocol::Protocol:
-            if (!spec.protocolName.isEmpty() && !protocols.contains(spec.protocolName))
-                protocols.append(spec.protocolName);
-            break;
-        }
-    }
-
-    [[nodiscard]] bool matchesEverything() const
-    {
-        return tcpPorts.isEmpty() && udpPorts.isEmpty() && icmpTypes.isEmpty()
-            && protocols.isEmpty() && (anyTcp || anyUdp);
-    }
-    [[nodiscard]] bool empty() const
-    {
-        return tcpPorts.isEmpty() && udpPorts.isEmpty() && icmpTypes.isEmpty()
-            && protocols.isEmpty() && !anyTcp && !anyUdp;
-    }
 };
 
 QString setElementList(const QStringList &elements)
@@ -312,7 +242,6 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
             // Resolve every column through the index (groups, dynamic content).
             FamilySets sources;
             FamilySets destinations;
-            ServiceSets services;
             QStringList zoneNames;
 
             const auto collectAddresses = [&index](const QList<core::Uuid> &refs,
@@ -340,23 +269,6 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
             const bool sourcesAny = rule.sources.isEmpty() || rule.sources.contains(domain::anyObjectId());
             const bool destinationsAny = rule.destinations.isEmpty()
                 || rule.destinations.contains(domain::anyObjectId());
-            const bool servicesAny = rule.services.isEmpty() || rule.services.contains(domain::anyObjectId());
-
-            if (!servicesAny) {
-                for (const core::Uuid &ref : rule.services) {
-                    const auto specs = index.servicesOf(ref);
-                    if (!specs) {
-                        ruleset.warnings.append(specs.error().toString());
-                        continue;
-                    }
-                    for (const domain::ServiceSpec &spec : *specs)
-                        services.add(spec);
-                }
-            } else {
-                domain::ServiceSpec anySpec;
-                anySpec.protocol = domain::ServiceProtocol::Any;
-                services.add(anySpec);
-            }
 
             for (const core::Uuid &ref : rule.zones) {
                 if (ref == domain::anyObjectId())
@@ -388,10 +300,14 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
                     || !(ipv6Family ? destinations.v6 : destinations.v4).isEmpty();
                 return sourcesOk && destinationsOk;
             };
-            const bool emitV4 = needV4 && familyPossible(false);
-            const bool emitV6 = needV6 && familyPossible(true);
+            QStringList serviceMatchesV4;
+            QStringList serviceMatchesV6;
+            if (needV4 && familyPossible(false))
+                serviceMatchesV4 = nftablesServiceMatches(index, rule.services, false, ruleset.warnings);
+            if (needV6 && familyPossible(true))
+                serviceMatchesV6 = nftablesServiceMatches(index, rule.services, true, ruleset.warnings);
 
-            const auto emitForFamily = [&](bool ipv6, QStringList &chain) {
+            const auto emitForFamily = [&](bool ipv6, QStringList &chain, const QString &serviceMatch) {
                 QStringList statements;
                 // Traceability comment: its own line, so the rule itself is live.
                 chain.append(QStringLiteral("        # %1").arg(comment));
@@ -422,34 +338,8 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
                 emitAddress(destinations, destinationsAny, QStringLiteral("ip daddr"),
                             QStringLiteral("ip6 daddr"));
 
-                // Ports are a layer-4 match and carry no address family, so they belong in
-                // both chains. Emitting them only for IPv4 left every port-scoped rule in the
-                // IPv6 chain with no match at all -- an unconditional accept for the whole
-                // family, which is how a dual-stack host ends up wide open on v6.
-                if (!services.tcpPorts.isEmpty() && !services.anyTcp) {
-                    statements.append(QStringLiteral("tcp dport %1")
-                                          .arg(setElementList(services.tcpPorts)));
-                } else if (!services.anyTcp && services.tcpPorts.isEmpty()
-                           && !services.udpPorts.isEmpty() && services.anyUdp) {
-                    statements.append(QStringLiteral("tcp dport >= 0"));
-                }
-                if (!services.udpPorts.isEmpty() && !services.anyUdp) {
-                    statements.append(QStringLiteral("udp dport %1")
-                                          .arg(setElementList(services.udpPorts)));
-                }
-                if (!services.icmpTypes.isEmpty()) {
-                    const QString keyword = ipv6 ? QStringLiteral("icmpv6 type") : QStringLiteral("icmp type");
-                    statements.append(QStringLiteral("%1 %2")
-                                          .arg(keyword, setElementList(services.icmpTypes)));
-                }
-                for (const QString &protocol : services.protocols) {
-                    bool numeric = false;
-                    const int number = protocol.toInt(&numeric);
-                    if (numeric)
-                        statements.append(QStringLiteral("ip protocol %1").arg(number));
-                    else
-                        statements.append(QStringLiteral("meta l4proto %1").arg(protocol));
-                }
+                if (!serviceMatch.isEmpty())
+                    statements.append(serviceMatch);
 
                 const QString prefix = QStringLiteral("%1:%2:%3 ")
                                            .arg(context.logPrefix)
@@ -480,11 +370,11 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
                 chain.append(QStringLiteral("        ") + statements.join(QStringLiteral(" ")));
             };
 
-            if (emitV4 || emitV6) {
-                if (emitV4)
-                    emitForFamily(false, chainV4);
-                if (emitV6)
-                    emitForFamily(true, chainV6);
+            for (const QString &match : serviceMatchesV4)
+                emitForFamily(false, chainV4, match);
+            for (const QString &match : serviceMatchesV6)
+                emitForFamily(true, chainV6, match);
+            if (!serviceMatchesV4.isEmpty() || !serviceMatchesV6.isEmpty()) {
                 ruleset.emittedRuleIds.append(rule.id);
                 ++emitted;
             }

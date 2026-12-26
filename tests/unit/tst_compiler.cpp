@@ -19,6 +19,8 @@ private slots:
     void scopesItsOwnTable();
     void emitsOnlyManagedRules();
     void ipv4OnlyRuleIsNotEmittedForIpv6();
+    void serviceAlternativesKeepTheirProtocols();
+    void emptyServiceGroupProducesNoRule();
     void disabledRuleIsOmitted();
     void logsWithTraceablePrefix();
     void rulesCarryKernelVisibleMarkers();
@@ -97,6 +99,66 @@ void TestCompiler::ipv4OnlyRuleIsNotEmittedForIpv6()
     QVERIFY(!ipv6Section.contains(QStringLiteral("Public web traffic to the proxy")));
     // The any-to-any deny must still be present for IPv6.
     QVERIFY(ipv6Section.contains(QStringLiteral("Drop SSH from anywhere else")));
+}
+
+void TestCompiler::serviceAlternativesKeepTheirProtocols()
+{
+    test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+    domain::Policy policy = workspace->policy();
+    domain::Rule &rule = policy.sections.first().rules.first();
+    rule.sources.clear();
+    rule.destinations.clear();
+    rule.zones.clear();
+    rule.logging = domain::LogMode::None;
+
+    QList<domain::NetworkObject> objects = workspace->objectIndex().all();
+    const auto add = [&objects](domain::ObjectType type, const QString &value) {
+        domain::NetworkObject object;
+        object.id = core::newUuid();
+        object.type = type;
+        object.value = value;
+        objects.append(object);
+        return object.id;
+    };
+    rule.services = {add(domain::ObjectType::TcpService, QStringLiteral("443")),
+                     add(domain::ObjectType::UdpService, QStringLiteral("53")),
+                     add(domain::ObjectType::IcmpService, QStringLiteral("3/1")),
+                     add(domain::ObjectType::Protocol, QStringLiteral("47"))};
+    const domain::ObjectIndex index(objects);
+    const auto compiled = compiler::NftablesCompiler::compile(policy, index, workspace->compileContext());
+    QVERIFY(compiled.has_value());
+
+    const QString marker = QStringLiteral(" comment \"WULFWALL:wulfwall:1\"");
+    QStringList alternatives;
+    for (const QString &line : compiled->content.split(QLatin1Char('\n'))) {
+        if (line.endsWith(marker))
+            alternatives.append(line.section(QStringLiteral(" counter "), 0, 0).trimmed());
+    }
+    const QStringList expected{QStringLiteral("tcp dport { 443 }"), QStringLiteral("udp dport { 53 }"),
+                               QStringLiteral("icmp type 3 icmp code 1"), QStringLiteral("meta l4proto { 47 }"),
+                               QStringLiteral("tcp dport { 443 }"), QStringLiteral("udp dport { 53 }"),
+                               QStringLiteral("icmpv6 type 3 icmpv6 code 1"), QStringLiteral("meta l4proto { 47 }")};
+    QCOMPARE(alternatives, expected);
+}
+
+void TestCompiler::emptyServiceGroupProducesNoRule()
+{
+    test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+    domain::Policy policy = workspace->policy();
+    domain::Rule &rule = policy.sections.first().rules.first();
+    domain::NetworkObject empty;
+    empty.id = core::newUuid();
+    empty.type = domain::ObjectType::GroupStatic;
+    rule.services = {empty.id};
+    auto objects = workspace->objectIndex().all();
+    objects.append(empty);
+
+    const auto compiled = compiler::NftablesCompiler::compile(
+        policy, domain::ObjectIndex(objects), workspace->compileContext());
+    QVERIFY(compiled.has_value());
+    QVERIFY(!compiled->emittedRuleIds.contains(rule.id));
 }
 
 void TestCompiler::disabledRuleIsOmitted()
