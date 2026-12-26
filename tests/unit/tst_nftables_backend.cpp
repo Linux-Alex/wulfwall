@@ -540,23 +540,30 @@ void TestNftablesBackend::liveVerifyDetectsMissingRules()
     QTemporaryDir workDir;
     QVERIFY(workDir.isValid());
     deployment::NftablesBackend backend(liveOptions(workDir.path()));
-    const auto ruleset = liveRuleset();
+    auto ruleset = liveRuleset();
+    const QString marker = QStringLiteral("WULFWALL:wulfwall:42");
+    ruleset.content.replace(QStringLiteral("ww-live-marker"), marker);
 
     auto probe = backend.probe();
     QVERIFY(probe.has_value());
     WW_OK(backend.armRollback(*probe, 10));
     WW_OK(backend.apply(ruleset));
+    WW_OK(backend.verify(ruleset));
 
-    // Same tables, but a comment that is not in the live configuration: the verification
-    // step must notice that the kernel does not hold what the artefact claims.
+    // A policy rule can share its comment across multiple kernel rules.
     compiler::CompiledRuleset drifted = ruleset;
-    // A rule the kernel does not hold: the marker is what verify() looks for.
-    drifted.content.replace(QStringLiteral("\t\tcounter comment \"ww-live-marker\"\n"),
-                            QStringLiteral("\t\tcounter comment \"ww-live-marker\"\n"
-                                           "\t\tcounter comment \"WULFWALL:wulfwall:4242\"\n"));
+    const QString rule = QStringLiteral("\t\tcounter comment \"%1\"\n").arg(marker);
+    drifted.content.replace(rule, rule + rule);
     const auto verified = backend.verify(drifted);
     QVERIFY(!verified);
     QCOMPARE(verified.error().code(), core::ErrorCode::BackendFailure);
+
+    // A similarly numbered rule cannot satisfy a different expected marker.
+    drifted.content = ruleset.content;
+    drifted.content.replace(marker, QStringLiteral("WULFWALL:wulfwall:4"));
+    const auto differentMarker = backend.verify(drifted);
+    QVERIFY(!differentMarker);
+    QCOMPARE(differentMarker.error().code(), core::ErrorCode::BackendFailure);
 
     WW_OK(backend.rollback());
     // With the rules gone, verification of the applied artefact must fail too.

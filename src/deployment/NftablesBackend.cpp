@@ -15,6 +15,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
 #include <QProcess>
 
 #include <unistd.h>
@@ -378,12 +379,10 @@ core::Status NftablesBackend::verify(const compiler::CompiledRuleset &ruleset)
 {
     if (const auto status = ensureAllowed("verify"); !status)
         return status;
-    const auto rulesetText = listRuleset();
-    if (!rulesetText)
-        return std::unexpected(rulesetText.error());
 
     // Every table the candidate declares must exist afterwards.
     int missing = 0;
+    QStringList listings;
     for (const QString &table : ownedTables()) {
         const QStringList parts = table.split(QLatin1Char(' '));
         if (parts.size() != 2)
@@ -398,6 +397,8 @@ core::Status NftablesBackend::verify(const compiler::CompiledRuleset &ruleset)
             runNft({QStringLiteral("list"), QStringLiteral("table"), parts.at(0), parts.at(1)});
         if (!listing)
             ++missing;
+        else
+            listings.append(*listing);
     }
     if (missing > 0) {
         return core::fail(core::ErrorCode::BackendFailure,
@@ -406,24 +407,27 @@ core::Status NftablesBackend::verify(const compiler::CompiledRuleset &ruleset)
                           kContext);
     }
 
-    // Every rule carries a kernel-visible marker ("comment \"WULFWALL:...:N\"") and nftables
-    // keeps it, so each one has to be present in the live listing. A file comment does
-    // not survive into the kernel, which is why the markers are rule comments; checking
-    // them is the cheapest honest proof that the rules that were reviewed are the rules
-    // that are running.
-    int missingMarkers = 0;
-    const QRegularExpression markerPattern(
-        QStringLiteral("comment \"(WULFWALL:[A-Za-z0-9_:-]+)\""));
-    QSet<QString> declared;
-    for (const QString &line : ruleset.content.split(QLatin1Char('\n'))) {
-        const auto match = markerPattern.match(line);
-        if (match.hasMatch())
-            declared.insert(match.captured(1));
-    }
-    for (const QString &marker : declared) {
-        if (!rulesetText->contains(marker))
-            ++missingMarkers;
-    }
+    // A logical rule can emit several kernel rules with the same comment. Count
+    // each occurrence in the owned tables, where nft renders comments separately
+    // from log prefixes.
+    static const QRegularExpression markerPattern(
+        QStringLiteral("\\scomment \"(WULFWALL:[A-Za-z0-9_.:-]+)\"\\s*$"));
+    const auto markerCounts = [](const QString &text) {
+        QHash<QString, qsizetype> counts;
+        for (const QString &line : text.split(QLatin1Char('\n'))) {
+            if (line.trimmed().startsWith(QLatin1Char('#')))
+                continue;
+            const auto match = markerPattern.match(line);
+            if (match.hasMatch())
+                ++counts[match.captured(1)];
+        }
+        return counts;
+    };
+    const auto declared = markerCounts(ruleset.content);
+    const auto running = markerCounts(listings.join(QLatin1Char('\n')));
+    qsizetype missingMarkers = 0;
+    for (auto it = declared.constBegin(); it != declared.constEnd(); ++it)
+        missingMarkers += std::max(qsizetype{0}, it.value() - running.value(it.key()));
     if (missingMarkers > 0) {
         return core::fail(core::ErrorCode::BackendFailure,
                           QStringLiteral("%1 generated rule marker(s) are missing from the live "
