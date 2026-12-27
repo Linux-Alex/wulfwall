@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 #include "discovery/SystemDiscovery.h"
 
+#include "discovery/ApacheConfig.h"
+
 #include "core/Logging.h"
 #include "discovery/DiscoveryParsers.h"
 
@@ -421,33 +423,35 @@ void SystemDiscovery::collectProxies(domain::DiscoverySnapshot &snapshot)
         snapshot.proxies.append(proxy);
     }
 
-    // Apache2
-    const QString apacheRoot = QStringLiteral("/etc/apache2");
-    if (m_channel->pathKind(apacheRoot + QStringLiteral("/apache2.conf"), true).value_or(
-            transport::Channel::PathKind::Missing)
-        == transport::Channel::PathKind::File) {
-        domain::DiscoveredProxy proxy;
-        proxy.software = QStringLiteral("apache2");
-        proxy.configRoot = apacheRoot;
-        const QString sitesDir = apacheRoot + QStringLiteral("/sites-enabled");
-        if (auto names = m_channel->listFiles(sitesDir, true)) {
-            for (const QString &name : *names) {
-                bool ok = false;
-                const QString content = readConfig(sitesDir + QLatin1Char('/') + name, true, &ok);
-                if (!ok)
+    const QString apacheSites = QStringLiteral("/etc/apache2/sites-enabled");
+    if (m_channel->pathKind(apacheSites, false).value_or(transport::Channel::PathKind::Missing)
+        == transport::Channel::PathKind::Directory) {
+        // Old remote agents list only regular entries. Apache enables sites with symlinks.
+        auto listed = m_channel->run(QStringLiteral("find"),
+            {QStringLiteral("-L"), apacheSites, QStringLiteral("-maxdepth"), QStringLiteral("1"),
+             QStringLiteral("-type"), QStringLiteral("f"), QStringLiteral("-name"),
+             QStringLiteral("*.conf"), QStringLiteral("-printf"), QStringLiteral("%f\n")},
+            {m_options.timeoutMs, 128 * 1024}, false);
+        if (listed && listed->succeeded()) {
+            auto names = listed->outputText().split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+            names.sort();
+            for (const QString &name : names.first(std::min<qsizetype>(128, names.size()))) {
+                if (cancelled())
+                    break;
+                if (name.contains(QLatin1Char('/')) || name.contains(QStringLiteral("..")))
                     continue;
-                for (const QString &rawLine : content.split(QLatin1Char('\n'))) {
-                    const QString line = rawLine.trimmed();
-                    if (line.startsWith(QStringLiteral("ServerName")))
-                        proxy.serverNames.append(firstToken(line.mid(10)));
-                    else if (line.startsWith(QStringLiteral("ProxyPass")))
-                        proxy.destinations.append(firstToken(line.mid(9)));
-                    else if (line.contains(QStringLiteral("SSLEngine on")))
-                        proxy.tlsTermination = true;
+                const auto path = apacheSites + QLatin1Char('/') + name;
+                bool ok = false;
+                const auto source = readConfig(path, m_channel->isRemote(), &ok);
+                if (ok) {
+                    snapshot.proxies.append(parseApacheSites(path, source));
+                } else {
+                    warn(snapshot, QStringLiteral("Could not read Apache site %1").arg(path));
                 }
             }
+        } else {
+            warn(snapshot, QStringLiteral("Could not list enabled Apache sites"));
         }
-        snapshot.proxies.append(proxy);
     }
 
     // Caddy

@@ -4,6 +4,7 @@
 // malformed documents on purpose.
 // SPDX-License-Identifier: MIT
 #include "discovery/DiscoveryParsers.h"
+#include "discovery/ApacheConfig.h"
 
 #include <QTest>
 
@@ -24,8 +25,48 @@ private slots:
     void summarisesNftables();
     void summarisesIptablesOwnership();
     void parsesOsRelease();
+    void parsesApacheVirtualHostsAndUpstreams();
     void summarisesUfw();
 };
+
+void TestDiscoveryParsers::parsesApacheVirtualHostsAndUpstreams()
+{
+    const auto path = QStringLiteral("/etc/apache2/sites-enabled/team.conf");
+    const auto source = QStringLiteral(R"(<VirtualHost *:80>
+  ServerName team.example.test
+  ServerAlias www.team.example.test *.old.example.test
+  ProxyPass "/api/" "http://127.0.0.1:8080/" timeout=3
+  ProxyPassReverse "/api/" "http://127.0.0.1:8080/"
+  ProxyPass /assets !
+</VirtualHost>
+<VirtualHost *:443>
+  ServerName team.example.test
+  SSLEngine on
+  <Location "/socket/">
+    ProxyPass "ws://localhost:9000/"
+  </Location>
+  ProxyPass /secret http://user:pass@localhost:9001/private?key=token
+</VirtualHost>
+)");
+    const auto sites = discovery::parseApacheSites(path, source);
+    QCOMPARE(sites.size(), 2);
+    QCOMPARE(sites.at(0).sourceLine, 1);
+    QCOMPARE(sites.at(0).configRoot, path);
+    QCOMPARE(sites.at(0).serverNames.size(), 3);
+    QCOMPARE(sites.at(0).destinations, QStringList{QStringLiteral("/api/ → http://127.0.0.1:8080/")});
+    QCOMPARE(sites.at(1).listen, QStringList{QStringLiteral("*:443")});
+    QVERIFY(sites.at(1).tlsTermination);
+    QVERIFY(!sites.at(1).destinations.join(QLatin1Char(' ')).contains(QStringLiteral("pass@")));
+    QVERIFY(!sites.at(1).destinations.join(QLatin1Char(' ')).contains(QStringLiteral("token")));
+    QCOMPARE(discovery::editableApacheUpstreams(source, 1).size(), 2);
+    const auto editable = discovery::editableApacheUpstreams(source, sites.at(1).sourceLine);
+    QCOMPARE(editable.size(), 1);
+    QCOMPARE(editable.first().url, QStringLiteral("ws://localhost:9000/"));
+    domain::DiscoverySnapshot snapshot;
+    snapshot.proxies = sites;
+    QCOMPARE(domain::DiscoverySnapshot::fromJson(snapshot.toJson()).proxies.at(1).sourceLine,
+             sites.at(1).sourceLine);
+}
 
 void TestDiscoveryParsers::parsesIpAddresses()
 {

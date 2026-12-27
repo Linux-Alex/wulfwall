@@ -91,6 +91,7 @@ struct DiscoveredProxy {
     QStringList destinations;
     bool tlsTermination{false};
     QStringList warnings;
+    int sourceLine{0};  ///< Start of a virtual host in the configuration file.
 };
 
 struct DiscoveredService {
