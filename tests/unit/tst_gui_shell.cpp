@@ -219,6 +219,7 @@ void TestGuiShell::restoresLastPageAndKeepsSettingsFreeOfPolicyActions()
     QVERIFY(monitoring >= 0);
     QVERIFY(settings >= 0);
     m_navigation->setCurrentRow(monitoring);
+    const int top = m_navigation->mapTo(m_window.get(), QPoint()).y();
     auto *page = m_window->findChild<QStackedWidget *>()->currentWidget();
     auto *table = page->findChild<QTableWidget *>(QStringLiteral("DiscoveryTable"));
     QVERIFY(table);
@@ -228,6 +229,7 @@ void TestGuiShell::restoresLastPageAndKeepsSettingsFreeOfPolicyActions()
     auto *nodeBar = m_window->findChild<QToolBar *>(QStringLiteral("NodeToolBar"));
     QVERIFY(nodeBar);
     QVERIFY(!nodeBar->isVisible());
+    QCOMPARE(m_navigation->mapTo(m_window.get(), QPoint()).y(), top);
     m_window->close();
 
     MainWindow reopened(*m_fixture->workspace());
@@ -738,6 +740,14 @@ void TestGuiShell::chipLabelsAreFullyLaidOut()
              qPrintable(QStringLiteral("service chip is %1 px for a %2 px label")
                             .arg(serviceChips.first().rect.width())
                             .arg(labelled)));
+
+    https.name = QStringLiteral("A service name that cannot fit in a narrow column");
+    const QRect narrowCell(100, 0, 68, 40);
+    const auto narrow = ObjectChipsDelegate::layoutChips({https}, narrowCell.width(), font,
+                                                        narrowCell, PolicyTableModel::Service);
+    QCOMPARE(narrow.size(), 1);
+    QVERIFY(narrowCell.contains(narrow.first().rect));
+    QVERIFY(narrow.first().label.endsWith(QChar(0x2026)));
 }
 
 void TestGuiShell::deployDialogGatesTheLiveBackend()
