@@ -15,6 +15,13 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
+#include <QMouseEvent>
+#include <QNativeGestureEvent>
+#include <QScrollBar>
+#include <QShowEvent>
+#include <QWheelEvent>
+
+#include <cmath>
 #include <QPainter>
 #include <QPushButton>
 #include <QSvgGenerator>
@@ -25,13 +32,122 @@
 namespace ww::gui {
 namespace {
 
+class TopologyView final : public QGraphicsView {
+public:
+    using QGraphicsView::QGraphicsView;
+
+    void zoom(qreal factor, const QPoint &anchor)
+    {
+        const qreal current = transform().m11();
+        const qreal target = std::clamp(current * factor, qreal{0.12}, qreal{4.0});
+        const QPointF at = mapToScene(anchor);
+        scale(target / current, target / current);
+        centerOn(mapToScene(viewport()->rect().center()) + at - mapToScene(anchor));
+    }
+
+    void fitGraph()
+    {
+        if (!scene()->items().isEmpty())
+            fitInView(scene()->itemsBoundingRect().adjusted(-30, -30, 30, 30), Qt::KeepAspectRatio);
+    }
+
+protected:
+    void showEvent(QShowEvent *event) override
+    {
+        QGraphicsView::showEvent(event);
+        if (!m_shown) {
+            m_shown = true;
+            fitGraph();
+        }
+    }
+
+    void wheelEvent(QWheelEvent *event) override
+    {
+        const QPoint pixels = event->pixelDelta();
+        const QPoint degrees = event->angleDelta();
+        const bool touchpad = !pixels.isNull() || event->phase() != Qt::NoScrollPhase
+            || event->device()->type() == QInputDevice::DeviceType::TouchPad;
+        if (event->modifiers().testFlag(Qt::ControlModifier) || !touchpad) {
+            if (degrees.y() != 0 || pixels.y() != 0) {
+                const qreal delta = !degrees.isNull() ? degrees.y() : pixels.y() * 3.0;
+                zoom(std::pow(1.18, delta / 120.0), event->position().toPoint());
+            }
+        } else {
+            pan(pixels.isNull() ? degrees / 3 : pixels);
+        }
+        event->accept();
+    }
+
+    bool viewportEvent(QEvent *event) override
+    {
+        if (event->type() == QEvent::NativeGesture) {
+            auto *gesture = static_cast<QNativeGestureEvent *>(event);
+            if (gesture->gestureType() == Qt::ZoomNativeGesture) {
+                zoom(std::exp(gesture->value()), gesture->position().toPoint());
+                return true;
+            }
+            if (gesture->gestureType() == Qt::PanNativeGesture) {
+                pan(gesture->delta().toPoint());
+                return true;
+            }
+        }
+        return QGraphicsView::viewportEvent(event);
+    }
+
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (event->button() != Qt::MiddleButton) {
+            QGraphicsView::mousePressEvent(event);
+            return;
+        }
+        m_panning = true;
+        m_lastPosition = event->position().toPoint();
+        viewport()->setCursor(Qt::ClosedHandCursor);
+        event->accept();
+    }
+
+    void mouseMoveEvent(QMouseEvent *event) override
+    {
+        if (!m_panning) {
+            QGraphicsView::mouseMoveEvent(event);
+            return;
+        }
+        const QPoint position = event->position().toPoint();
+        pan(position - m_lastPosition);
+        m_lastPosition = position;
+        event->accept();
+    }
+
+    void mouseReleaseEvent(QMouseEvent *event) override
+    {
+        if (!m_panning || event->button() != Qt::MiddleButton) {
+            QGraphicsView::mouseReleaseEvent(event);
+            return;
+        }
+        m_panning = false;
+        viewport()->unsetCursor();
+        event->accept();
+    }
+
+private:
+    void pan(const QPoint &delta)
+    {
+        horizontalScrollBar()->setValue(horizontalScrollBar()->value() - delta.x());
+        verticalScrollBar()->setValue(verticalScrollBar()->value() - delta.y());
+    }
+
+    QPoint m_lastPosition;
+    bool m_panning{false};
+    bool m_shown{false};
+};
+
 /// A topology box that can be dragged, selected and exported.
 class TopologyItem : public QGraphicsItem {
 public:
     TopologyItem(QString title, QString detail, QColor border, QColor fill, QColor text,
-                 bool rounded)
+                 bool discovered)
         : m_title(std::move(title)), m_detail(std::move(detail)), m_border(std::move(border)),
-          m_fill(std::move(fill)), m_text(std::move(text)), m_rounded(rounded)
+          m_fill(std::move(fill)), m_text(std::move(text)), m_discovered(discovered)
     {
         setFlag(QGraphicsItem::ItemIsMovable, true);
         setFlag(QGraphicsItem::ItemIsSelectable, true);
@@ -40,23 +156,29 @@ public:
         setToolTip(m_detail);
     }
 
+    [[nodiscard]] QString details() const { return m_title + QLatin1Char('\n') + m_detail; }
+
+    void attach(QGraphicsLineItem *line, bool from)
+    {
+        m_links.append({line, from});
+        updateLinks();
+    }
+
     [[nodiscard]] QRectF boundingRect() const override { return m_rect.adjusted(-2, -2, 2, 2); }
 
     void paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *) override
     {
         painter->setRenderHint(QPainter::Antialiasing, true);
-        painter->setPen(QPen(m_border, isSelected() ? 2.0 : 1.0));
+        painter->setPen(QPen(m_border, isSelected() ? 3.0 : 1.0,
+                             m_discovered ? Qt::SolidLine : Qt::DashLine));
         painter->setBrush(m_fill);
-        if (m_rounded)
-            painter->drawRoundedRect(m_rect, 8, 8);
-        else
-            painter->drawRect(m_rect);
+        painter->drawRoundedRect(m_rect, 8, 8);
         QFont titleFont = painter->font();
         titleFont.setBold(true);
         painter->setFont(titleFont);
         painter->setPen(m_text);
         painter->drawText(m_rect.adjusted(10, 8, -10, -22), Qt::AlignLeft | Qt::AlignVCenter,
-                          m_title);
+                          painter->fontMetrics().elidedText(m_title, Qt::ElideRight, 148));
         titleFont.setBold(false);
         titleFont.setPointSizeF(std::max(6.5, titleFont.pointSizeF() - 1.5));
         painter->setFont(titleFont);
@@ -64,16 +186,37 @@ public:
         dim.setAlpha(170);
         painter->setPen(dim);
         painter->drawText(m_rect.adjusted(10, 24, -10, -6), Qt::AlignLeft | Qt::AlignVCenter,
-                          m_detail);
+                          painter->fontMetrics().elidedText(m_detail.simplified(), Qt::ElideRight, 148));
+    }
+
+protected:
+    QVariant itemChange(GraphicsItemChange change, const QVariant &value) override
+    {
+        if (change == ItemPositionHasChanged)
+            updateLinks();
+        return QGraphicsItem::itemChange(change, value);
     }
 
 private:
+    void updateLinks()
+    {
+        for (const auto &[item, from] : m_links) {
+            QLineF line = item->line();
+            if (from)
+                line.setP1(mapToScene(QPointF(84, 52)));
+            else
+                line.setP2(mapToScene(QPointF(84, 0)));
+            item->setLine(line);
+        }
+    }
+
+    QList<QPair<QGraphicsLineItem *, bool>> m_links;
     QString m_title;
     QString m_detail;
     QColor m_border;
     QColor m_fill;
     QColor m_text;
-    bool m_rounded{true};
+    bool m_discovered{true};
     QRectF m_rect;
 };
 
@@ -101,22 +244,47 @@ TopologyPage::TopologyPage(application::Workspace &workspace, ThemeManager &them
     layout->addWidget(toolBar);
 
     m_scene = new QGraphicsScene(this);
-    m_view = new QGraphicsView(m_scene);
+    auto *view = new TopologyView(m_scene);
+    m_view = view;
+    m_view->setObjectName(QStringLiteral("TopologyCanvas"));
     m_view->setRenderHint(QPainter::Antialiasing, true);
     m_view->setDragMode(QGraphicsView::RubberBandDrag);
-    m_view->setTransformationAnchor(QGraphicsView::AnchorUnderMouse);
+    m_view->setTransformationAnchor(QGraphicsView::NoAnchor);
     m_view->setBackgroundBrush(tokens.window);
     layout->addWidget(m_view, 1);
+    QAction *zoomIn = toolBar->addAction(QStringLiteral("Zoom in"));
+    QAction *zoomOut = toolBar->addAction(QStringLiteral("Zoom out"));
+    QAction *fit = toolBar->addAction(QStringLiteral("Fit topology"));
+    connect(zoomIn, &QAction::triggered, this, [view] {
+        view->zoom(1.25, view->viewport()->rect().center());
+    });
+    connect(zoomOut, &QAction::triggered, this, [view] {
+        view->zoom(0.8, view->viewport()->rect().center());
+    });
+    connect(fit, &QAction::triggered, view, &TopologyView::fitGraph);
+    m_details = new QLabel(QStringLiteral("Select a node, interface or container for details."));
+    m_details->setObjectName(QStringLiteral("TopologyDetails"));
+    m_details->setTextFormat(Qt::PlainText);
+    m_details->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_details->setWordWrap(true);
+    m_details->setContentsMargins(10, 6, 10, 6);
+    layout->addWidget(m_details);
+    connect(m_scene, &QGraphicsScene::selectionChanged, this, [this] {
+        const auto selected = m_scene->selectedItems();
+        const auto *item = selected.size() == 1 ? dynamic_cast<TopologyItem *>(selected.first()) : nullptr;
+        m_details->setText(item ? item->details()
+                                : QStringLiteral("Select a node, interface or container for details."));
+    });
 
     auto *legend = new QLabel(QStringLiteral(
         "Solid boxes are discovered from the system. Dashed shapes are defined in Wulfwall only. "
-        "Drag to rearrange; scroll to zoom."));
+        "Pinch or roll the mouse wheel to zoom. Two-finger scroll or middle-drag to pan."));
     legend->setProperty("role", "dim");
     legend->setContentsMargins(10, 6, 10, 8);
     legend->setWordWrap(true);
     layout->addWidget(legend);
 
-    connect(refreshAction, &QAction::triggered, this, [this] { refresh(); });
+    connect(refreshAction, &QAction::triggered, this, [this, view] { refresh(); view->fitGraph(); });
     connect(exportSvg, &QAction::triggered, this, [this] {
         const QString path = QFileDialog::getSaveFileName(
             this, QStringLiteral("Export topology"), QStringLiteral("topology.png"),
@@ -151,20 +319,39 @@ TopologyPage::TopologyPage(application::Workspace &workspace, ThemeManager &them
 
 void TopologyPage::rebuildScene()
 {
+    QHash<QString, QPointF> positions;
+    QString selected;
+    const QPointF center = m_view->mapToScene(m_view->viewport()->rect().center());
+    const bool preserveCenter = !m_scene->items().isEmpty();
+    for (QGraphicsItem *item : m_scene->items()) {
+        const QString key = item->data(0).toString();
+        if (key.isEmpty())
+            continue;
+        positions.insert(key, item->pos());
+        if (item->isSelected())
+            selected = key;
+    }
     m_scene->clear();
     const ThemeTokens &tokens = m_theme.tokens();
-    const auto addItem = [this, &tokens](const QString &title, const QString &detail,
-                                         const QColor &border, double x, double y,
-                                         bool discovered) {
-        QColor fill = tokens.surface;
-        auto *item = new TopologyItem(title, detail, border, fill, tokens.text, discovered);
-        item->setPos(x, y);
+    const auto addItem = [this, &tokens, &positions, &selected](
+                             const QString &key, const QString &title, const QString &detail,
+                             const QColor &border, double x, double y, bool discovered) {
+        auto *item = new TopologyItem(title, detail, border, tokens.surface, tokens.text, discovered);
+        item->setData(0, key);
+        item->setPos(positions.value(key, QPointF(x, y)));
         m_scene->addItem(item);
+        item->setSelected(key == selected);
         return item;
+    };
+    const auto connectItems = [this](TopologyItem *node, TopologyItem *child, const QPen &pen) {
+        auto *line = m_scene->addLine(QLineF(), pen);
+        line->setZValue(-1);
+        node->attach(line, true);
+        child->attach(line, false);
     };
 
     double y = 0;
-    addItem(QStringLiteral("Internet"), QStringLiteral("untrusted networks"), tokens.danger, 320, y,
+    addItem(QStringLiteral("internet"), QStringLiteral("Internet"), QStringLiteral("untrusted networks"), tokens.danger, 320, y,
             false);
     y += 90;
 
@@ -173,8 +360,9 @@ void TopologyPage::rebuildScene()
         const QColor border = node.isProduction() ? tokens.accent
             : node.environment == domain::NodeEnvironment::Testing ? tokens.warning
                                                                    : tokens.borderStrong;
+        const QString key = core::uuidToString(node.id);
         auto *nodeItem = addItem(
-            node.displayName,
+            key, node.displayName,
             QStringLiteral("%1 · %2")
                 .arg(domain::firewallBackendTable.labelOf(static_cast<int>(node.backend)),
                      node.connectionSummary()),
@@ -185,8 +373,6 @@ void TopologyPage::rebuildScene()
         if (interfaces) {
             int index = 0;
             for (const domain::DiscoveredInterface &iface : *interfaces) {
-                if (index >= 8)
-                    break;
                 QStringList addresses;
                 for (const domain::DiscoveredAddress &address : iface.addresses) {
                     addresses.append(QStringLiteral("%1/%2").arg(address.address,
@@ -196,14 +382,14 @@ void TopologyPage::rebuildScene()
                     : iface.vpn                                   ? tokens.success
                                                                  : tokens.border;
                 const QPointF position(60 + (index % 3) * 190, interfaceY + (index / 3) * 62);
-                addItem(QStringLiteral("%1 (%2)").arg(iface.name, iface.kind),
+                auto *child = addItem(key + QStringLiteral("/interface/") + iface.name,
+                        QStringLiteral("%1 (%2)").arg(iface.name, iface.kind),
                         addresses.isEmpty() ? QStringLiteral("no address")
                                             : addresses.join(QStringLiteral(", ")),
                         interfaceBorder, position.x(), position.y(), true);
                 QPen link(iface.dockerManaged ? tokens.info : tokens.border, 1,
                           iface.vpn ? Qt::DashLine : Qt::SolidLine);
-                m_scene->addLine(nodeItem->pos().x() + 84, nodeItem->pos().y() + 52,
-                                 position.x() + 84, position.y(), link);
+                connectItems(nodeItem, child, link);
                 ++index;
             }
             if (index > 0)
@@ -214,36 +400,35 @@ void TopologyPage::rebuildScene()
         if (containers && !containers->isEmpty()) {
             int index = 0;
             for (const domain::DiscoveredContainer &container : *containers) {
-                if (index >= 4)
-                    break;
-                addItem(container.name.isEmpty() ? container.containerId.left(12) : container.name,
-                        container.addresses.isEmpty()
-                            ? QStringLiteral("no address")
-                            : QStringLiteral("%1 · %2").arg(container.image,
-                                                            container.addresses.first()),
-                        tokens.info, 60 + index * 190, interfaceY + 20, true);
+                auto *child = addItem(key + QStringLiteral("/container/") + container.containerId,
+                        container.name.isEmpty() ? container.containerId.left(12) : container.name,
+                        QStringLiteral("%1 · %2\n%3\n%4")
+                            .arg(container.image, container.state,
+                                 container.addresses.join(QStringLiteral(", ")),
+                                 container.publishedPorts.join(QStringLiteral(", "))),
+                        tokens.info, 60 + (index % 4) * 190, interfaceY + 20 + (index / 4) * 62, true);
+                connectItems(nodeItem, child, QPen(tokens.info, 1, Qt::DotLine));
                 ++index;
             }
-            interfaceY += 86;
+            interfaceY += 24 + ((index + 3) / 4) * 62;
         }
 
-        const auto proxies = m_workspace.discovery()
-                                 .containers(node.id); // proxies are listed on their page
-        Q_UNUSED(proxies);
         y = interfaceY + 80;
     }
 
     for (const domain::NetworkObject &object : m_workspace.objectList()) {
         if (object.type == domain::ObjectType::VpnNetwork
             || object.type == domain::ObjectType::DockerNetwork) {
-            addItem(object.name, object.displayValue(),
+            addItem(core::uuidToString(object.id), object.name, object.displayValue(),
                     object.type == domain::ObjectType::VpnNetwork ? tokens.success : tokens.info, 640,
                     y, false);
             y += 70;
         }
     }
 
-    m_scene->setSceneRect(m_scene->itemsBoundingRect().adjusted(-40, -40, 40, 40));
+    m_scene->setSceneRect(m_scene->itemsBoundingRect().adjusted(-160, -160, 160, 160));
+    if (preserveCenter)
+        m_view->centerOn(center);
 }
 
 void TopologyPage::refreshIcons()
@@ -258,7 +443,6 @@ void TopologyPage::refreshIcons()
 void TopologyPage::refresh()
 {
     rebuildScene();
-    m_view->fitInView(m_scene->sceneRect(), Qt::KeepAspectRatio);
 }
 
 // ------------------------------------------------------------------ nodes ---

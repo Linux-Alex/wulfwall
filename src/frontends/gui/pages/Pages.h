@@ -138,6 +138,7 @@ private:
     const IconProvider &m_icons;
     QGraphicsScene *m_scene{nullptr};
     QGraphicsView *m_view{nullptr};
+    QLabel *m_details{nullptr};
     QToolBar *m_toolBar{nullptr};
     QList<QPair<QAction *, QString>> m_iconBindings;
 };
