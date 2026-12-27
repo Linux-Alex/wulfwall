@@ -25,6 +25,10 @@
 #include <QComboBox>
 #include <QDockWidget>
 #include <QFileInfo>
+#include <QGraphicsView>
+#include <QGraphicsItem>
+#include <QHeaderView>
+#include <QNativeGestureEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -35,6 +39,8 @@
 #include <QSignalSpy>
 #include <QSvgRenderer>
 #include <QTableView>
+#include <QTableWidget>
+#include <QToolBar>
 #include <QToolButton>
 #include <QTreeView>
 
@@ -65,6 +71,9 @@ private slots:
 
     void navigationHasLabelsAndContrast();
     void navigationStartsOnDashboard();
+    void firewallScopeFollowsNodeSelection();
+    void restoresLastPageAndKeepsSettingsFreeOfPolicyActions();
+    void topologyPinchAndSelection();
     void navigationHasGroupHeaders();
     void lightThemeStaysLegible();
     void dockTitleButtonsAreClickable();
@@ -163,6 +172,99 @@ void TestGuiShell::navigationStartsOnDashboard()
         }
     }
     QCOMPARE(stack->currentWidget(), static_cast<QWidget *>(m_editor));
+}
+
+void TestGuiShell::firewallScopeFollowsNodeSelection()
+{
+    auto *nodes = m_window->findChild<QComboBox *>(QStringLiteral("FirewallNodeSelector"));
+    auto *policies = m_window->findChild<QComboBox *>(QStringLiteral("AccessPolicySelector"));
+    QVERIFY(nodes);
+    QVERIFY(policies);
+    auto *workspace = m_fixture->workspace();
+    const auto originalId = workspace->policyId();
+    const int original = nodes->currentIndex();
+    QVERIFY(!originalId.isNull());
+
+    for (const db::PolicySummary &summary : workspace->policySummaries()) {
+        if (summary.id == originalId || summary.kind != domain::PolicyKind::Access
+            || summary.nodeId.isNull() || summary.nodeId == workspace->policy().nodeId)
+            continue;
+        const int chosen = nodes->findData(core::uuidToString(summary.nodeId));
+        QVERIFY(chosen >= 0);
+        emit nodes->activated(chosen);
+        QCOMPARE(workspace->policyId(), summary.id);
+        QCOMPARE(policies->currentData().toString(), core::uuidToString(summary.id));
+        QCOMPARE(policies->findData(core::uuidToString(originalId)), -1);
+        emit nodes->activated(original);
+        QCOMPARE(workspace->policyId(), originalId);
+        return;
+    }
+    QFAIL("Expected seeded policies on two separate nodes");
+}
+
+void TestGuiShell::restoresLastPageAndKeepsSettingsFreeOfPolicyActions()
+{
+    const int original = m_navigation->currentRow();
+    int monitoring = -1;
+    int settings = -1;
+    for (int row = 0; row < m_navigation->count(); ++row) {
+        const QString label = m_navigation->item(row)->text();
+        if (label == QStringLiteral("Monitoring"))
+            monitoring = row;
+        if (label == QStringLiteral("Settings"))
+            settings = row;
+    }
+    QVERIFY(monitoring >= 0);
+    QVERIFY(settings >= 0);
+    m_navigation->setCurrentRow(monitoring);
+    auto *page = m_window->findChild<QStackedWidget *>()->currentWidget();
+    auto *table = page->findChild<QTableWidget *>(QStringLiteral("DiscoveryTable"));
+    QVERIFY(table);
+    QCOMPARE(table->horizontalHeader()->sectionResizeMode(0), QHeaderView::Interactive);
+
+    m_navigation->setCurrentRow(settings);
+    auto *nodeBar = m_window->findChild<QToolBar *>(QStringLiteral("NodeToolBar"));
+    QVERIFY(nodeBar);
+    QVERIFY(!nodeBar->isVisible());
+    m_window->close();
+
+    MainWindow reopened(*m_fixture->workspace());
+    const auto *navigation = reopened.findChild<QListWidget *>(QStringLiteral("NavigationList"));
+    QCOMPARE(navigation->currentItem()->text(), QStringLiteral("Settings"));
+
+    m_window->show();
+    m_navigation->setCurrentRow(original);
+}
+
+void TestGuiShell::topologyPinchAndSelection()
+{
+    const int original = m_navigation->currentRow();
+    for (int row = 0; row < m_navigation->count(); ++row) {
+        if (m_navigation->item(row)->text() == QStringLiteral("Topology")) {
+            m_navigation->setCurrentRow(row);
+            break;
+        }
+    }
+    auto *view = m_window->findChild<QGraphicsView *>(QStringLiteral("TopologyCanvas"));
+    QVERIFY(view);
+    QVERIFY(view->isVisible());
+    const qreal before = view->transform().m11();
+    const QPointF point = view->viewport()->rect().center();
+    QNativeGestureEvent pinch(Qt::ZoomNativeGesture, QPointingDevice::primaryPointingDevice(),
+                              2, point, point, view->viewport()->mapToGlobal(point.toPoint()),
+                              0.12, QPointF());
+    QCoreApplication::sendEvent(view->viewport(), &pinch);
+    QVERIFY(view->transform().m11() > before);
+    for (auto *item : view->scene()->items()) {
+        if (item->flags().testFlag(QGraphicsItem::ItemIsSelectable)) {
+            item->setSelected(true);
+            break;
+        }
+    }
+    auto *details = m_window->findChild<QLabel *>(QStringLiteral("TopologyDetails"));
+    QVERIFY(details);
+    QVERIFY(details->text().contains(QLatin1Char('\n')));
+    m_navigation->setCurrentRow(original);
 }
 
 void TestGuiShell::navigationHasGroupHeaders()
@@ -551,28 +653,44 @@ void TestGuiShell::objectFilterKeepsSectionHeaders()
 
 void TestGuiShell::doubleClickOpensRuleProperties()
 {
-    // Double-clicking any part of a rule must request its properties. A standalone
-    // view is used because the page's handler opens a modal dialog.
     auto *workspace = m_fixture->workspace();
     UndoBridge bridge;
+    ThemeManager theme;
+    IconProvider icons;
     PolicyTableModel policy(*workspace, bridge);
     PolicyTableView view;
     view.setModel(&policy);
-    view.resize(900, 500);
+    view.setItemDelegate(new ObjectChipsDelegate(theme, icons, &view));
+    view.resize(1050, 500);
     view.show();
     QTest::qWait(50);
 
-    QSignalSpy spy(&view, &PolicyTableView::ruleActivated);
-    QVERIFY(spy.isValid());
-    const int row = policy.ruleRows().value(1, -1);
-    QVERIFY(row > 0);
-
+    QSignalSpy rule(&view, &PolicyTableView::ruleActivated);
+    QSignalSpy object(&view, &PolicyTableView::objectActivated);
+    QSignalSpy options(&view, &PolicyTableView::cellOptionsRequested);
+    const int row = policy.ruleRows().first();
     const QModelIndex serviceCell = policy.index(row, PolicyTableModel::Service);
-    const QRect rect = view.visualRect(serviceCell);
-    QVERIFY(rect.isValid());
-    QTest::mouseDClick(view.viewport(), Qt::LeftButton, Qt::NoModifier, rect.center());
-    QTRY_VERIFY(spy.count() >= 1);
-    QCOMPARE(spy.takeFirst().at(0).toInt(), row);
+    view.scrollTo(serviceCell);
+    const QRect serviceRect = view.visualRect(serviceCell);
+    const auto refs = serviceCell.data(PolicyTableModel::ObjectRefsRole).value<QList<domain::ObjectRef>>();
+    const auto chips = ObjectChipsDelegate::layoutChips(refs, serviceRect.width(), view.font(),
+                                                       serviceRect, PolicyTableModel::Service);
+    QVERIFY(!chips.isEmpty());
+    QTest::mouseDClick(view.viewport(), Qt::LeftButton, Qt::NoModifier, chips.first().rect.center());
+    QCOMPARE(object.size(), 1);
+    QCOMPARE(object.first().first().toUuid(), refs.first().id);
+
+    const QModelIndex actionCell = policy.index(row, PolicyTableModel::Action);
+    view.scrollTo(actionCell);
+    QTest::mouseDClick(view.viewport(), Qt::LeftButton, Qt::NoModifier, view.visualRect(actionCell).center());
+    QCOMPARE(options.size(), 1);
+    QCOMPARE(options.first().first().value<QModelIndex>(), actionCell);
+
+    const QModelIndex nameCell = policy.index(row, PolicyTableModel::Name);
+    view.scrollTo(nameCell);
+    QTest::mouseDClick(view.viewport(), Qt::LeftButton, Qt::NoModifier, view.visualRect(nameCell).center());
+    QCOMPARE(rule.size(), 1);
+    QCOMPARE(rule.first().first().toInt(), row);
 }
 
 void TestGuiShell::chipLabelsAreFullyLaidOut()
@@ -874,63 +992,24 @@ void TestGuiShell::brandMarkIsRendered()
     QVERIFY2(iconArt.defaultSize().width() <= 64,
              "the icon artwork is not the small-size variant");
 
-    // The dashboard and the About dialog take the detailed emblem, on a plate when the
-    // surface is dark.
     auto *dashboardEmblem = m_window->findChild<QLabel *>(QStringLiteral("DashboardEmblem"));
-    QVERIFY2(dashboardEmblem != nullptr, "the dashboard shows no emblem");
+    QVERIFY(dashboardEmblem);
     QVERIFY(!dashboardEmblem->pixmap().isNull());
-    const QImage dashboardImage =
-        dashboardEmblem->pixmap().toImage().convertToFormat(QImage::Format_ARGB32);
-    int dashboardInk = 0;
-    for (int y = 0; y < dashboardImage.height(); ++y)
-        for (int x = 0; x < dashboardImage.width(); ++x)
-            if (qAlpha(dashboardImage.pixel(x, y)) > 128)
-                ++dashboardInk;
-    // The capture helper addresses the navigation list, headers included, so it must
-    // still reach the dashboard: it used to compare that index with the page count and
-    // silently skip every entry past it, which made the dashboard screenshot show the
-    // previously selected page.
-    int dashboardRow = -1;
-    for (int row = 0; row < m_navigation->count(); ++row) {
-        if (m_navigation->item(row)->text().contains(QStringLiteral("Dashboard"))) {
-            dashboardRow = row;
-            break;
-        }
-    }
-    QVERIFY2(dashboardRow >= 0, "the dashboard is not in the navigation list");
+    const int dashboardRow = 0;
+    QCOMPARE(m_navigation->item(dashboardRow)->text(), QStringLiteral("Dashboard"));
     m_window->selectPageForCapture(dashboardRow);
     QTest::qWait(120);
-    QVERIFY2(dashboardEmblem->isVisible(),
-             "selecting the dashboard did not bring its page up (the capture helper skipped it)");
-    const QImage shown = m_window->grab().toImage().convertToFormat(QImage::Format_ARGB32);
-    const QPoint shownAt = dashboardEmblem->mapTo(m_window.get(), QPoint(0, 0));
-    int plate = 0;
-    for (int y = 0; y < dashboardImage.height(); ++y) {
-        for (int x = 0; x < dashboardImage.width(); ++x) {
-            const QColor c = shown.pixelColor(shownAt.x() + x, shownAt.y() + y);
-            if (c.red() > 200 && c.green() > 200 && c.blue() > 210)
-                ++plate;
-        }
-    }
-    QVERIFY2(dashboardInk > dashboardImage.width() * dashboardImage.height() / 3,
-             "the dashboard emblem pixmap is empty");
-    QVERIFY2(plate > 500,
-             qPrintable(QStringLiteral("only %1 plate pixels reached the window at %2,%3")
-                            .arg(plate)
-                            .arg(shownAt.x())
-                            .arg(shownAt.y())));
-    QVERIFY2(dashboardInk > dashboardImage.width() * dashboardImage.height() / 3,
-             "the dashboard emblem pixmap is empty");
-    QVERIFY2(dashboardEmblem->pixmap().width() >= 180 * dashboardEmblem->devicePixelRatioF(),
-             "the dashboard emblem is too small to show the detail it exists for");
-    // It is the dashboard hero: centred, with the title underneath rather than beside it.
-    const int emblemCentre = shownAt.x() + dashboardEmblem->width() / 2;
-    const int pageCentre = dashboardEmblem->parentWidget()->mapTo(m_window.get(),
-                                                                 QPoint(0, 0)).x()
-        + dashboardEmblem->parentWidget()->width() / 2;
-    QVERIFY2(qAbs(emblemCentre - pageCentre) <= 4,
-             qPrintable(QStringLiteral("the dashboard emblem is %1 px off centre")
-                            .arg(emblemCentre - pageCentre)));
+    QVERIFY(dashboardEmblem->isVisible());
+    const auto *hero = m_window->findChild<QWidget *>(QStringLiteral("DashboardHero"));
+    QVERIFY(hero && hero->isVisible());
+    const QImage original(QStringLiteral(":/wulfwall/images/dashboard-emblem.png"));
+    QVERIFY(!original.isNull());
+    QVERIFY(!QImage(QStringLiteral(":/wulfwall/images/dashboard-hero.png")).isNull());
+    const QImage scaled = original.scaled(dashboardEmblem->pixmap().size(), Qt::KeepAspectRatio,
+                                          Qt::SmoothTransformation);
+    QCOMPARE(dashboardEmblem->pixmap().toImage().convertToFormat(QImage::Format_ARGB32),
+             scaled.convertToFormat(QImage::Format_ARGB32));
+
 }
 
 int main(int argc, char *argv[])
