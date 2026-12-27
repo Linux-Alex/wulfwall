@@ -105,7 +105,7 @@ signals:
 
 private:
     void buildUi();
-    void buildToolBar(QToolBar *toolBar);
+    void buildToolBar(QToolBar *policyBar);
     void toggleSection(int row);
     /// Re-apply section spans and row heights after the model changed shape.
     void relayoutRows();
