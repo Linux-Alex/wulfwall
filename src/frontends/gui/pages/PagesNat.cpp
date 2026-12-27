@@ -57,6 +57,10 @@ NatPage::NatPage(application::Workspace &workspace, ThemeManager &theme, const I
     QAction *createPolicy = add(QStringLiteral("action-add"), QStringLiteral("New policy"),
                                 QStringLiteral("Create a NAT policy for the selected node"));
     connect(createPolicy, &QAction::triggered, this, &NatPage::newPolicyRequested);
+    m_assignAction = add(QStringLiteral("action-edit"), QStringLiteral("Assign node"),
+                         QStringLiteral("Choose the firewall node for this policy"));
+    connect(m_assignAction, &QAction::triggered, this,
+            [this] { emit assignPolicyRequested(m_policy.id); });
     toolBar->addSeparator();
 
     QAction *addRule = add(QStringLiteral("action-add"), QStringLiteral("New rule"),
@@ -154,6 +158,7 @@ void NatPage::reloadPolicy()
 void NatPage::refresh()
 {
     reloadPolicy();
+    m_assignAction->setEnabled(!m_policy.id.isNull());
 
     if (m_policySelector != nullptr) {
         const QSignalBlocker blocker(m_policySelector);

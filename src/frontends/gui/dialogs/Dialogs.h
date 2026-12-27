@@ -61,8 +61,7 @@ class RulePropertiesDialog : public QDialog {
 
 public:
     RulePropertiesDialog(application::Workspace &workspace, const ThemeManager &theme,
-                         const IconProvider &icons, domain::Rule rule, QWidget *parent = nullptr,
-                  core::Uuid nodeId = {});
+                         const IconProvider &icons, domain::Rule rule, QWidget *parent = nullptr);
 
     [[nodiscard]] domain::Rule result() const { return m_rule; }
 
@@ -80,7 +79,8 @@ class NatRuleDialog : public QDialog {
 
 public:
     NatRuleDialog(application::Workspace &workspace, const ThemeManager &theme,
-                  const IconProvider &icons, domain::Rule rule, QWidget *parent = nullptr);
+                  const IconProvider &icons, domain::Rule rule, QWidget *parent = nullptr,
+                  core::Uuid nodeId = {});
 
     [[nodiscard]] domain::Rule result() const { return m_rule; }
 

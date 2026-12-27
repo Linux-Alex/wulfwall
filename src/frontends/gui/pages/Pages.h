@@ -226,6 +226,7 @@ public:
 signals:
     void statusMessage(const QString &text);
     void newPolicyRequested();
+    void assignPolicyRequested(const core::Uuid &policyId);
 
 private:
     void reloadPolicy();
@@ -244,6 +245,7 @@ private:
     UndoBridge &m_undo;
     domain::Policy m_policy;
     QHash<core::Uuid, core::Uuid> m_policyByNode;
+    QAction *m_assignAction{nullptr};
     QComboBox *m_policySelector{nullptr};
     QTableWidget *m_table{nullptr};
     QLabel *m_summary{nullptr};

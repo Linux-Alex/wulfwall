@@ -55,7 +55,7 @@ private:
     void selectNode(const core::Uuid &nodeId);
     void selectAccessPolicyForNode();
     void createPolicy(domain::PolicyKind kind);
-    void assignSelectedPolicy();
+    void assignPolicy(const core::Uuid &policyId);
     void buildDocks();
     void buildStatusBar();
     void buildPages();

@@ -337,7 +337,7 @@ void MainWindow::buildPages()
     connect(m_policyEditor, &PolicyEditorPage::newPolicyRequested, this,
             [this] { createPolicy(domain::PolicyKind::Access); });
     connect(m_policyEditor, &PolicyEditorPage::assignPolicyRequested, this,
-            &MainWindow::assignSelectedPolicy);
+            [this] { assignPolicy(m_workspace.policyId()); });
     connect(m_policyEditor, &PolicyEditorPage::validateRequested, this, [this] {
         m_workspace.revalidate();
         showValidationDock();
@@ -349,6 +349,7 @@ void MainWindow::buildPages()
     m_natPage = new NatPage(m_workspace, m_theme, m_icons, m_undo);
     connect(m_natPage, &NatPage::newPolicyRequested, this,
             [this] { createPolicy(domain::PolicyKind::Nat); });
+    connect(m_natPage, &NatPage::assignPolicyRequested, this, &MainWindow::assignPolicy);
     connect(m_natPage, &NatPage::statusMessage, this,
             [this](const QString &text) { statusBar()->showMessage(text, 4000); });
     m_pageIndices.insert(static_cast<int>(PageId::NatPolicies), m_pages->addWidget(m_natPage));
@@ -803,11 +804,16 @@ void MainWindow::createPolicy(domain::PolicyKind kind)
     }
 }
 
-void MainWindow::assignSelectedPolicy()
+void MainWindow::assignPolicy(const core::Uuid &policyId)
 {
-    if (m_workspace.policyId().isNull())
+    if (policyId.isNull())
         return;
-    domain::Policy policy = m_workspace.policy();
+    auto loaded = m_workspace.policies().load(policyId);
+    if (!loaded) {
+        handleFailure(loaded.error());
+        return;
+    }
+    domain::Policy policy = std::move(*loaded);
     QDialog dialog(this);
     dialog.setWindowTitle(QStringLiteral("Assign firewall node"));
     auto *layout = new QVBoxLayout(&dialog);
@@ -835,6 +841,11 @@ void MainWindow::assignSelectedPolicy()
         application::WorkspaceChange::PolicyList);
     if (!status) {
         handleFailure(status.error());
+        return;
+    }
+    if (policy.kind == domain::PolicyKind::Nat) {
+        selectNode(policy.nodeId);
+        m_natPage->selectPolicy(policy.id);
         return;
     }
     m_accessByNode.insert(policy.nodeId, policy.id);
@@ -979,7 +990,7 @@ void MainWindow::refreshNavigation()
         item->setText(QString::fromUtf8(entry.label));
         if (entry.header) {
             item->setIcon(QIcon());
-            QFont font = item->font();
+            QFont font = m_navigation->font();
             font.setBold(true);
             font.setPointSizeF(std::max(7.0, font.pointSizeF() - 2.0));
             item->setFont(font);
