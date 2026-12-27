@@ -15,6 +15,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "transport/ApacheManagementHelper.h"
+
 #include <QString>
 #include <QStringList>
 
@@ -248,6 +250,10 @@ run)
     tool_name=$1
     shift
     case $tool_name in
+        wulfwall-apache)
+            [ "$#" -eq 0 ] || usage
+            exec /usr/local/lib/wulfwall/apache-manage
+            ;;
 )SHELL");
     script += toolList;
     script += QStringLiteral(R"SHELL(        *) echo "refused: $tool_name is not a Wulfwall tool" >&2; exit 65 ;;

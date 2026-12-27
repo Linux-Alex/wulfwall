@@ -85,6 +85,12 @@ wulfwall_add_test(tst_nftables_backend unit/tst_nftables_backend.cpp)
 wulfwall_add_test(tst_ssh_transport unit/tst_ssh_transport.cpp)
 wulfwall_add_test(tst_iptables_compiler unit/tst_iptables_compiler.cpp)
 
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME integration_apache_management
+             COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/integration/apache_management.py)
+endif()
+
 # The live backend test needs an isolated network namespace; the wrapper creates one
 # with unprivileged user namespaces. Exit code 77 means "namespace support missing".
 add_test(NAME integration_nftables_namespace

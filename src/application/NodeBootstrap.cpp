@@ -197,6 +197,12 @@ QString installerScript(const BootstrapOptions &options, const QString &publicKe
     script += QStringLiteral("WULFWALL_CTL_EOF\n");
     script += QStringLiteral("chown root:root %1\n").arg(transport::privileged::ctlPath());
     script += QStringLiteral("chmod 0755 %1\n").arg(transport::privileged::ctlPath());
+    script += QStringLiteral("cat > %1 <<'WULFWALL_APACHE_EOF'\n")
+                  .arg(transport::privileged::apacheHelperPath());
+    script += transport::privileged::apacheHelperScript();
+    script += QStringLiteral("\nWULFWALL_APACHE_EOF\n");
+    script += QStringLiteral("chown root:root %1\nchmod 0755 %1\n")
+                  .arg(transport::privileged::apacheHelperPath());
     script += QStringLiteral("echo \"   helper installed in %1\"\n").arg(transport::privileged::libDir());
     // 4. sudoers: one program, root owned, validated
     script += QStringLiteral("cat > %1 <<'WULFWALL_SUDOERS_EOF'\n").arg(transport::privileged::sudoersPath());
