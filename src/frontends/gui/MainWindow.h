@@ -17,7 +17,9 @@
 #include <QHash>
 #include <QMainWindow>
 
+class QComboBox;
 class QDockWidget;
+class QToolBar;
 class QLabel;
 class QListWidget;
 class QStackedWidget;
@@ -48,7 +50,12 @@ private:
     /// Remember an action so its icon can be re-tinted on a theme change.
     void bindIcon(QAction *action, const QString &iconName);
     void buildMenus();
-    void buildToolBar();
+    void buildNodeBar();
+    void refreshNodeSelector();
+    void selectNode(const core::Uuid &nodeId);
+    void selectAccessPolicyForNode();
+    void createPolicy(domain::PolicyKind kind);
+    void assignSelectedPolicy();
     void buildDocks();
     void buildStatusBar();
     void buildPages();
@@ -83,6 +90,12 @@ private:
     UndoBridge m_undo;
     bool m_busy{false};
 
+    PageId m_currentPage{PageId::Dashboard};
+    core::Uuid m_nodeId;
+    bool m_nodeSelectionReady{false};
+    QComboBox *m_nodeSelector{nullptr};
+    QToolBar *m_nodeBar{nullptr};
+    QHash<core::Uuid, core::Uuid> m_accessByNode;
     QListWidget *m_navigation{nullptr};
     QLabel *m_brandLogo{nullptr};
     QHash<int, int> m_pageIndices;                    ///< PageId -> stack index
@@ -100,7 +113,7 @@ private:
     RevisionsPage *m_revisions{nullptr};
     DeploymentsPage *m_deployments{nullptr};
     SettingsPage *m_settings{nullptr};
-    QList<QWidget *> m_discoveryPages;
+    QList<DiscoveryPage *> m_discoveryPages;
 
     QDockWidget *m_objectDock{nullptr};
     QDockWidget *m_validationDock{nullptr};

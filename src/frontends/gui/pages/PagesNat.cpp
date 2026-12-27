@@ -51,8 +51,12 @@ NatPage::NatPage(application::Workspace &workspace, ThemeManager &theme, const I
 
     m_policySelector = new QComboBox;
     m_policySelector->setMinimumWidth(240);
+    m_policySelector->setObjectName(QStringLiteral("NatPolicySelector"));
     m_policySelector->setToolTip(QStringLiteral("NAT policy to edit"));
     toolBar->addWidget(m_policySelector);
+    QAction *createPolicy = add(QStringLiteral("action-add"), QStringLiteral("New policy"),
+                                QStringLiteral("Create a NAT policy for the selected node"));
+    connect(createPolicy, &QAction::triggered, this, &NatPage::newPolicyRequested);
     toolBar->addSeparator();
 
     QAction *addRule = add(QStringLiteral("action-add"), QStringLiteral("New rule"),
@@ -83,11 +87,9 @@ NatPage::NatPage(application::Workspace &workspace, ThemeManager &theme, const I
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
-    m_table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
-    m_table->horizontalHeader()->setSectionResizeMode(4, QHeaderView::ResizeToContents);
-    m_table->horizontalHeader()->setSectionResizeMode(5, QHeaderView::ResizeToContents);
-    m_table->horizontalHeader()->setSectionResizeMode(6, QHeaderView::ResizeToContents);
+    m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    m_table->setColumnWidth(0, 52);
+    m_table->setColumnWidth(1, 200);
     layout->addWidget(m_table, 1);
 
     m_summary = new QLabel;
@@ -111,35 +113,40 @@ NatPage::NatPage(application::Workspace &workspace, ThemeManager &theme, const I
         auto policy = m_workspace.policies().load(id);
         if (!policy)
             return;
-        m_policy = std::move(*policy);
+        m_policyByNode.insert(m_nodeId, policy->id);
         refresh();
     });
 
     refresh();
 }
 
+void NatPage::setNode(const core::Uuid &nodeId)
+{
+    m_nodeId = nodeId;
+    refresh();
+}
+
+void NatPage::selectPolicy(const core::Uuid &policyId)
+{
+    m_policyByNode.insert(m_nodeId, policyId);
+    refresh();
+}
+
 void NatPage::reloadPolicy()
 {
-    m_policy = domain::Policy{};
+    const core::Uuid preferred = m_policyByNode.value(m_nodeId);
+    core::Uuid id;
     for (const db::PolicySummary &summary : m_workspace.policySummaries()) {
-        if (summary.kind != domain::PolicyKind::Nat)
+        if (summary.kind != domain::PolicyKind::Nat || summary.nodeId != m_nodeId)
             continue;
-        auto policy = m_workspace.policies().load(summary.id);
-        if (!policy)
-            continue;
-        // Keep the current choice when it is still a NAT policy.
-        if (!m_policy.id.isNull() && policy->id != m_policy.id)
-            continue;
-        m_policy = std::move(*policy);
+        if (id.isNull() || summary.id == preferred)
+            id = summary.id;
     }
-    if (m_policy.id.isNull()) {
-        for (const db::PolicySummary &summary : m_workspace.policySummaries()) {
-            if (summary.kind != domain::PolicyKind::Nat)
-                continue;
-            auto policy = m_workspace.policies().load(summary.id);
-            if (policy)
-                m_policy = std::move(*policy);
-            break;
+    m_policy = domain::Policy{};
+    if (!id.isNull()) {
+        if (auto policy = m_workspace.policies().load(id)) {
+            m_policy = std::move(*policy);
+            m_policyByNode.insert(m_nodeId, id);
         }
     }
 }
@@ -152,7 +159,7 @@ void NatPage::refresh()
         const QSignalBlocker blocker(m_policySelector);
         m_policySelector->clear();
         for (const db::PolicySummary &summary : m_workspace.policySummaries()) {
-            if (summary.kind != domain::PolicyKind::Nat)
+            if (summary.kind != domain::PolicyKind::Nat || summary.nodeId != m_nodeId)
                 continue;
             m_policySelector->addItem(summary.name, core::uuidToString(summary.id));
         }

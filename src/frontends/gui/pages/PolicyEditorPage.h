@@ -83,6 +83,7 @@ public:
                      const IconProvider &icons, UndoBridge &undo, QWidget *parent = nullptr);
 
     void refresh();
+    void setNode(const core::Uuid &nodeId);
     /// Re-tint every tool bar icon for the current theme.
     void refreshIcons();
     void focusFilter();
@@ -96,6 +97,9 @@ signals:
     void policyActivated(const core::Uuid &policyId);
     /// The operator asked for a new policy.
     void newPolicyRequested();
+    void assignPolicyRequested();
+    void validateRequested();
+    void deployRequested();
 
 private:
     void buildUi();
@@ -123,6 +127,8 @@ private:
     void exportPreview();
 
     application::Workspace &m_workspace;
+    core::Uuid m_nodeId;
+    QList<QAction *> m_policyActions;
     ThemeManager &m_theme;
     const IconProvider &m_icons;
     UndoBridge &m_undo;

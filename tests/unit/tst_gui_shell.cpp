@@ -7,6 +7,7 @@
 #include "TestSupport.h"
 
 #include "MainWindow.h"
+#include "GuiSettings.h"
 #include "domain/BuiltinObjects.h"
 #include "gui/IconProvider.h"
 #include "gui/Theme.h"
@@ -23,6 +24,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDockWidget>
+#include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -62,7 +64,7 @@ private slots:
     void cleanupTestCase();
 
     void navigationHasLabelsAndContrast();
-    void navigationStartsOnAccessPolicies();
+    void navigationStartsOnDashboard();
     void navigationHasGroupHeaders();
     void lightThemeStaysLegible();
     void dockTitleButtonsAreClickable();
@@ -96,6 +98,7 @@ void TestGuiShell::initTestCase()
     m_fixture = std::make_unique<test::TempWorkspace>(true);
     QVERIFY2(m_fixture->isValid(), qPrintable(m_fixture->error().toString()));
 
+    qputenv("WULFWALL_CONFIG_DIR", QFileInfo(m_fixture->path()).absolutePath().toUtf8());
     m_window = std::make_unique<MainWindow>(*m_fixture->workspace());
     m_window->resize(1400, 900);
     m_window->show();
@@ -137,7 +140,7 @@ void TestGuiShell::navigationHasLabelsAndContrast()
     QVERIFY2(labelled >= 16, "expected at least 16 labelled destinations");
 }
 
-void TestGuiShell::navigationStartsOnAccessPolicies()
+void TestGuiShell::navigationStartsOnDashboard()
 {
     int firstDestination = -1;
     for (int row = 0; row < m_navigation->count(); ++row) {
@@ -147,11 +150,18 @@ void TestGuiShell::navigationStartsOnAccessPolicies()
         }
     }
     QVERIFY(firstDestination >= 0);
-    QCOMPARE(m_navigation->item(firstDestination)->text(), QStringLiteral("Access policies"));
+    QCOMPARE(m_navigation->item(firstDestination)->text(), QStringLiteral("Dashboard"));
     QCOMPARE(m_navigation->currentRow(), firstDestination);
 
     auto *stack = m_window->findChild<QStackedWidget *>();
     QVERIFY(stack != nullptr);
+    QCOMPARE(stack->currentWidget(), static_cast<QWidget *>(m_window->findChild<DashboardPage *>()));
+    for (int row = 0; row < m_navigation->count(); ++row) {
+        if (m_navigation->item(row)->text() == QStringLiteral("Access policies")) {
+            m_navigation->setCurrentRow(row);
+            break;
+        }
+    }
     QCOMPARE(stack->currentWidget(), static_cast<QWidget *>(m_editor));
 }
 

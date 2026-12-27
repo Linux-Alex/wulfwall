@@ -74,6 +74,7 @@ public:
     ObjectLibraryPage(application::Workspace &workspace, ThemeManager &theme,
                       const IconProvider &icons, UndoBridge &undo, QWidget *parent = nullptr);
     void refresh();
+    void setNode(const core::Uuid &nodeId);
     /// Re-tint the tool bar icons for the current theme.
     void refreshIcons();
     [[nodiscard]] QTreeView *treeView() const { return m_tree; }
@@ -91,6 +92,7 @@ private:
     void addToSelectedGroup();
 
     application::Workspace &m_workspace;
+    core::Uuid m_nodeId;
     ThemeManager &m_theme;
     const IconProvider &m_icons;
     UndoBridge &m_undo;
@@ -163,6 +165,7 @@ public:
     RevisionsPage(application::Workspace &workspace, ThemeManager &theme,
                   const IconProvider &icons, QWidget *parent = nullptr);
     void refresh();
+    void setNode(const core::Uuid &nodeId);
 
 signals:
     void statusMessage(const QString &text);
@@ -174,10 +177,15 @@ private:
     void approveSelected();
     void rejectSelected();
     void updateActionState();
+    [[nodiscard]] core::Uuid selectedPolicyId() const;
+    [[nodiscard]] bool activateSelectedPolicy();
 
     application::Workspace &m_workspace;
+    core::Uuid m_nodeId;
     ThemeManager &m_theme;
     const IconProvider &m_icons;
+    QComboBox *m_policySelector{nullptr};
+    QAction *m_captureAction{nullptr};
     QTableWidget *m_table{nullptr};
     QPlainTextEdit *m_detail{nullptr};
     QLabel *m_summary{nullptr};
@@ -193,9 +201,11 @@ public:
     DeploymentsPage(application::Workspace &workspace, ThemeManager &theme,
                     const IconProvider &icons, QWidget *parent = nullptr);
     void refresh();
+    void setNode(const core::Uuid &nodeId);
 
 private:
     application::Workspace &m_workspace;
+    core::Uuid m_nodeId;
     QTableWidget *m_table{nullptr};
     QPlainTextEdit *m_detail{nullptr};
 };
@@ -208,10 +218,13 @@ public:
     NatPage(application::Workspace &workspace, ThemeManager &theme, const IconProvider &icons,
             UndoBridge &undo, QWidget *parent = nullptr);
     void refresh();
+    void setNode(const core::Uuid &nodeId);
+    void selectPolicy(const core::Uuid &policyId);
     void refreshIcons();
 
 signals:
     void statusMessage(const QString &text);
+    void newPolicyRequested();
 
 private:
     void reloadPolicy();
@@ -224,10 +237,12 @@ private:
     void preview();
 
     application::Workspace &m_workspace;
+    core::Uuid m_nodeId;
     ThemeManager &m_theme;
     const IconProvider &m_icons;
     UndoBridge &m_undo;
     domain::Policy m_policy;
+    QHash<core::Uuid, core::Uuid> m_policyByNode;
     QComboBox *m_policySelector{nullptr};
     QTableWidget *m_table{nullptr};
     QLabel *m_summary{nullptr};
@@ -240,9 +255,11 @@ public:
     DiscoveryPage(application::Workspace &workspace, ThemeManager &theme,
                   const IconProvider &icons, PageId section, QWidget *parent = nullptr);
     void refresh();
+    void setNode(const core::Uuid &nodeId);
 
 private:
     application::Workspace &m_workspace;
+    core::Uuid m_nodeId;
     ThemeManager &m_theme;
     const IconProvider &m_icons;
     PageId m_section;

@@ -25,6 +25,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QSignalBlocker>
 #include <QSplitter>
 #include <QTableWidget>
 #include <QTabWidget>
@@ -150,6 +151,12 @@ RevisionsPage::RevisionsPage(application::Workspace &workspace, ThemeManager &th
     subtitle->setProperty("role", "pageSubtitle");
     layout->addWidget(subtitle);
 
+    m_policySelector = new QComboBox;
+    m_policySelector->setObjectName(QStringLiteral("RevisionPolicySelector"));
+    m_policySelector->setAccessibleName(QStringLiteral("Policy to review"));
+    layout->addWidget(m_policySelector);
+    connect(m_policySelector, &QComboBox::activated, this, [this] { refresh(); });
+
     auto *toolBar = new QToolBar;
     toolBar->setMovable(false);
     const ThemeTokens &tokens = m_theme.tokens();
@@ -157,6 +164,7 @@ RevisionsPage::RevisionsPage(application::Workspace &workspace, ThemeManager &th
         toolBar->addAction(m_icons.icon(QStringLiteral("action-add"), tokens.text, 16),
                            QStringLiteral("Capture revision"));
     capture->setToolTip(QStringLiteral("Snapshot the current draft as a new immutable revision"));
+    m_captureAction = capture;
     QAction *compare =
         toolBar->addAction(m_icons.icon(QStringLiteral("action-compare"), tokens.text, 16),
                            QStringLiteral("Compare"));
@@ -235,13 +243,38 @@ RevisionsPage::RevisionsPage(application::Workspace &workspace, ThemeManager &th
     refresh();
 }
 
+void RevisionsPage::setNode(const core::Uuid &nodeId)
+{
+    m_nodeId = nodeId;
+    refresh();
+}
+
+core::Uuid RevisionsPage::selectedPolicyId() const
+{
+    return core::uuidFromStringOrNil(m_policySelector->currentData().toString());
+}
+
+bool RevisionsPage::activateSelectedPolicy()
+{
+    const auto id = selectedPolicyId();
+    if (id.isNull())
+        return false;
+    if (id != m_workspace.policyId()) {
+        if (const auto status = m_workspace.selectPolicy(id); !status) {
+            QMessageBox::warning(this, QStringLiteral("Cannot select policy"), status.error().toString());
+            return false;
+        }
+    }
+    return true;
+}
+
 void RevisionsPage::captureRevision()
 {
     bool ok = false;
     const QString note = QInputDialog::getText(
         this, QStringLiteral("Capture revision"),
         QStringLiteral("Note for this revision (optional):"), QLineEdit::Normal, QString(), &ok);
-    if (!ok)
+    if (!ok || !activateSelectedPolicy())
         return;
     const auto revision = m_workspace.captureRevision(note);
     if (!revision) {
@@ -372,7 +405,7 @@ void RevisionsPage::restoreSelected()
         QStringLiteral("Replace the current draft with revision %1?\n\nThe revision itself is "
                        "kept; the draft becomes a copy of it and can be captured again.")
             .arg(m_table->item(row, 0)->text()));
-    if (answer != QMessageBox::Yes)
+    if (answer != QMessageBox::Yes || !activateSelectedPolicy())
         return;
     if (const auto status = m_workspace.restoreRevision(*revisionId); !status) {
         QMessageBox::warning(this, QStringLiteral("Restore failed"), status.error().toString());
@@ -385,17 +418,32 @@ void RevisionsPage::restoreSelected()
 
 void RevisionsPage::refresh()
 {
-    m_table->setRowCount(0);
-    if (m_workspace.policyId().isNull())
-        return;
-    if (m_summary != nullptr) {
-        m_summary->setText(QStringLiteral("Policy \"%1\" — revision %2, state %3")
-                               .arg(m_workspace.policy().name,
-                                    QString::number(m_workspace.policy().revisionNumber),
-                                    domain::revisionStateTable.labelOf(
-                                        static_cast<int>(m_workspace.policy().state))));
+    const QString previous = m_policySelector->currentData().toString();
+    const QSignalBlocker blocker(m_policySelector);
+    m_policySelector->clear();
+    for (const db::PolicySummary &summary : m_workspace.policySummaries()) {
+        if (summary.nodeId != m_nodeId)
+            continue;
+        const QString label = summary.kind == domain::PolicyKind::Nat
+            ? QStringLiteral("%1 (NAT)").arg(summary.name) : summary.name;
+        m_policySelector->addItem(label, core::uuidToString(summary.id));
     }
-    const auto revisions = m_workspace.policies().listRevisions(m_workspace.policyId());
+    int selected = m_policySelector->findData(previous);
+    if (selected < 0)
+        selected = m_policySelector->findData(core::uuidToString(m_workspace.policyId()));
+    m_policySelector->setCurrentIndex(selected >= 0 ? selected : 0);
+
+    m_table->setRowCount(0);
+    m_detail->clear();
+    const core::Uuid id = selectedPolicyId();
+    m_captureAction->setEnabled(!id.isNull());
+    if (id.isNull()) {
+        m_summary->setText(QStringLiteral("No policies for this node."));
+        updateActionState();
+        return;
+    }
+    m_summary->setText(m_policySelector->currentText());
+    const auto revisions = m_workspace.policies().listRevisions(id);
     if (!revisions)
         return;
     for (const domain::RevisionSummary &revision : *revisions) {
@@ -466,11 +514,20 @@ DeploymentsPage::DeploymentsPage(application::Workspace &workspace, ThemeManager
     refresh();
 }
 
+void DeploymentsPage::setNode(const core::Uuid &nodeId)
+{
+    m_nodeId = nodeId;
+    refresh();
+}
+
 void DeploymentsPage::refresh()
 {
     m_table->setRowCount(0);
+    m_detail->clear();
+    if (m_nodeId.isNull())
+        return;
     db::DeploymentRepository repository(m_workspace.database());
-    const auto records = repository.recent(core::Uuid{}, 200);
+    const auto records = repository.recent(m_nodeId, 200);
     if (!records)
         return;
     for (const db::DeploymentRecord &record : *records) {

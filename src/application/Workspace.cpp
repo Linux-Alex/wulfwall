@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 #include "application/Workspace.h"
 
+#include "compiler/NatCompiler.h"
+
 #include "application/NodeBootstrap.h"
 #include "compiler/IptablesCompiler.h"
 #include "transport/LocalChannel.h"
@@ -137,6 +139,14 @@ core::Status Workspace::reloadAll()
 
 core::Status Workspace::selectPolicy(const core::Uuid &policyId)
 {
+    if (policyId.isNull()) {
+        m_policy = {};
+        m_validation = {};
+        m_compiled = {};
+        m_undoStack.clear();
+        emit changed(WorkspaceChange::PolicyContent);
+        return core::okStatus();
+    }
     auto policy = m_policyRepository.load(policyId);
     if (!policy)
         return std::unexpected(policy.error());
@@ -262,7 +272,9 @@ void Workspace::revalidate()
     }
     m_validation = validation::PolicyValidator::validate(m_policy, m_objectIndex,
                                                          validatorOptions());
-    auto compiled = compiler::NftablesCompiler::compile(m_policy, m_objectIndex, compileContext());
+    auto compiled = m_policy.kind == domain::PolicyKind::Nat
+        ? compiler::NatCompiler::compile(m_policy, m_objectIndex, compileContext())
+        : compiler::NftablesCompiler::compile(m_policy, m_objectIndex, compileContext());
     m_compiled = compiled ? *compiled : compiler::CompiledRuleset{};
     if (!compiled) {
         qCWarning(lcCompiler) << "compilation preview failed:" << compiled.error().toString();
@@ -513,12 +525,15 @@ core::Result<compiler::DiffResult> Workspace::compareRevisions(const core::Uuid 
     if (!newerPolicy)
         return std::unexpected(newerPolicy.error());
 
-    const auto olderCompiled =
-        compiler::NftablesCompiler::compile(*olderPolicy, m_objectIndex, compileContext());
+    const auto compile = [this](const domain::Policy &policy) {
+        return policy.kind == domain::PolicyKind::Nat
+            ? compiler::NatCompiler::compile(policy, m_objectIndex, compileContext())
+            : compiler::NftablesCompiler::compile(policy, m_objectIndex, compileContext());
+    };
+    const auto olderCompiled = compile(*olderPolicy);
     if (!olderCompiled)
         return std::unexpected(olderCompiled.error());
-    const auto newerCompiled =
-        compiler::NftablesCompiler::compile(*newerPolicy, m_objectIndex, compileContext());
+    const auto newerCompiled = compile(*newerPolicy);
     if (!newerCompiled)
         return std::unexpected(newerCompiled.error());
 

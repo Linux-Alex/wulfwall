@@ -411,19 +411,16 @@ DiscoveryPage::DiscoveryPage(application::Workspace &workspace, ThemeManager &th
     refresh();
 }
 
+void DiscoveryPage::setNode(const core::Uuid &nodeId)
+{
+    m_nodeId = nodeId;
+    refresh();
+}
+
 void DiscoveryPage::refresh()
 {
     m_table->setRowCount(0);
-    const domain::Node *local = nullptr;
-    for (const domain::Node &node : m_workspace.nodeList()) {
-        if (node.isLocal) {
-            local = &node;
-            break;
-        }
-    }
-    if (local == nullptr && !m_workspace.nodeList().isEmpty())
-        local = &m_workspace.nodeList().first();
-
+    const domain::Node *local = m_workspace.findNode(m_nodeId);
     if (local != nullptr && !local->lastDiscoveryAt.isValid()) {
         m_hint->setText(QStringLiteral("Nothing discovered yet. Run discovery on \"%1\" from the "
                                        "Firewall nodes page or with: wulfwall discover --node \"%1\"")

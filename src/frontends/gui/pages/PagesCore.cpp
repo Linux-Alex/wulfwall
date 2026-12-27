@@ -335,9 +335,10 @@ ObjectLibraryPage::ObjectLibraryPage(application::Workspace &workspace, ThemeMan
 
     auto *searchRow = new QWidget;
     auto *searchLayout = new QHBoxLayout(searchRow);
-    searchLayout->setContentsMargins(8, 4, 8, 0);
+    searchLayout->setContentsMargins(0, 0, 0, 0);
     searchLayout->setSpacing(6);
     m_search = new QLineEdit;
+    m_search->setObjectName(QStringLiteral("ObjectLibrarySearch"));
     m_search->setPlaceholderText(QStringLiteral("Search objects by name, value or tag"));
     m_search->setClearButtonEnabled(true);
     searchLayout->addWidget(m_search);
@@ -426,6 +427,13 @@ ObjectLibraryPage::ObjectLibraryPage(application::Workspace &workspace, ThemeMan
     });
 }
 
+void ObjectLibraryPage::setNode(const core::Uuid &nodeId)
+{
+    m_nodeId = nodeId;
+    m_model->setNodeScope(nodeId);
+    m_tree->expandToDepth(0);
+}
+
 void ObjectLibraryPage::refresh()
 {
     m_model->refresh();
@@ -445,6 +453,10 @@ void ObjectLibraryPage::createObject()
     domain::NetworkObject object;
     object.id = core::newUuid();
     object.type = domain::ObjectType::Ipv4Subnet;
+    if (!m_nodeId.isNull()) {
+        object.scope = domain::ObjectScope::Node;
+        object.nodeId = m_nodeId;
+    }
     object.createdAt = QDateTime::currentDateTimeUtc();
     object.modifiedAt = object.createdAt;
 
@@ -525,7 +537,7 @@ void ObjectLibraryPage::addToSelectedGroup()
 
     QList<domain::NetworkObject> groups;
     for (const domain::NetworkObject &object : m_workspace.objectList()) {
-        if (object.isGroup())
+        if (object.isGroup() && (!object.isNodeSpecific() || object.nodeId == m_nodeId))
             groups.append(object);
     }
     if (groups.isEmpty()) {

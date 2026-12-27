@@ -46,6 +46,7 @@ public:
     /// Find the index of an object anywhere in the tree.
     [[nodiscard]] QModelIndex indexForObject(const core::Uuid &id) const;
     void setFilterText(const QString &text);
+    void setNodeScope(const core::Uuid &nodeId);
 
     // QAbstractItemModel
     [[nodiscard]] QModelIndex index(int row, int column,
@@ -84,6 +85,8 @@ private:
     const ThemeManager *m_theme{nullptr};
     std::unique_ptr<Entry> m_root;
     QString m_filter;
+    core::Uuid m_nodeId;
+    bool m_scoped{false};
 };
 
 } // namespace ww::gui

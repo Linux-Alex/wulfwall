@@ -14,8 +14,10 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QComboBox>
 #include <QDir>
 #include <QDockWidget>
+#include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QJsonDocument>
@@ -122,6 +124,8 @@ struct NavigationEntry {
 /// Visual order matters: policy work comes first, because that is what the
 /// application is for. Headers keep sixteen destinations scannable.
 const NavigationEntry kNavigation[] = {
+    {false, "Dashboard", PageId::Dashboard, "nav-dashboard"},
+
     {true, "POLICY", PageId::AccessPolicies, nullptr},
     {false, "Access policies", PageId::AccessPolicies, "nav-access-policy"},
     {false, "NAT policies", PageId::NatPolicies, "nav-nat-policy"},
@@ -140,8 +144,7 @@ const NavigationEntry kNavigation[] = {
     {false, "VPN", PageId::Vpn, "nav-vpn"},
     {false, "Reverse proxies", PageId::Proxies, "nav-proxy"},
 
-    {true, "OPERATIONS", PageId::Dashboard, nullptr},
-    {false, "Dashboard", PageId::Dashboard, "nav-dashboard"},
+    {true, "OPERATIONS", PageId::Monitoring, nullptr},
     {false, "Monitoring", PageId::Monitoring, "nav-monitoring"},
     {false, "Logs", PageId::Logs, "nav-logs"},
 
@@ -171,9 +174,11 @@ MainWindow::MainWindow(application::Workspace &workspace, QWidget *parent)
     connect(&m_theme, &ThemeManager::themeChanged, this, &MainWindow::onThemeChanged);
 
     restoreLayout();
+    refreshNodeSelector();
     refreshAllPages();
     onUndoStackChanged();
-    showPage(PageId::AccessPolicies);
+    showPage(static_cast<PageId>(guiSettings().value(QStringLiteral("ui/page"),
+                                                   static_cast<int>(PageId::Dashboard)).toInt()));
 }
 
 MainWindow::~MainWindow()
@@ -297,7 +302,7 @@ void MainWindow::buildUi()
     buildPages();
     buildDocks();
     buildMenus();
-    buildToolBar();
+    buildNodeBar();
     buildStatusBar();
     refreshNavigation();
     refreshIcons();
@@ -325,60 +330,25 @@ void MainWindow::buildPages()
                     handleFailure(status.error());
                     return;
                 }
+                m_accessByNode.insert(m_nodeId, policyId);
                 m_undo.clear();
                 refreshAllPages();
             });
-    connect(m_policyEditor, &PolicyEditorPage::newPolicyRequested, this, [this] {
-        bool ok = false;
-        const QString name = QInputDialog::getText(
-            this, QStringLiteral("New policy"), QStringLiteral("Policy name:"),
-            QLineEdit::Normal, QStringLiteral("Untitled policy"), &ok);
-        if (!ok || name.trimmed().isEmpty())
-            return;
-
-        domain::Policy policy;
-        policy.id = core::newUuid();
-        policy.name = name.trimmed();
-        policy.kind = domain::PolicyKind::Access;
-        policy.createdBy = m_workspace.actor();
-        policy.modifiedBy = policy.createdBy;
-        policy.createdAt = QDateTime::currentDateTimeUtc();
-        policy.modifiedAt = policy.createdAt;
-        domain::PolicySection section;
-        section.id = core::newUuid();
-        section.name = QStringLiteral("Rules");
-        section.order = 1;
-        policy.sections = {section};
-
-        db::Transaction transaction(m_workspace.database());
-        if (!transaction.startedSuccessfully()) {
-            handleFailure(transaction.startError());
-            return;
-        }
-        if (const auto status = m_workspace.policies().insertPolicy(policy); !status) {
-            handleFailure(status.error());
-            return;
-        }
-        if (const auto status = m_workspace.policies().insertSection(policy.id, section); !status) {
-            handleFailure(status.error());
-            return;
-        }
-        if (const auto status = transaction.commit(); !status) {
-            handleFailure(status.error());
-            return;
-        }
-        m_workspace.recordAudit(QStringLiteral("policy"), QStringLiteral("policy.create"),
-                                policy.name, QString::fromLatin1(domain::audit::OutcomeOk));
-        if (const auto status = m_workspace.reloadAll(); !status)
-            handleFailure(status.error());
-        if (const auto status = m_workspace.selectPolicy(policy.id); !status)
-            handleFailure(status.error());
-        m_undo.clear();
+    connect(m_policyEditor, &PolicyEditorPage::newPolicyRequested, this,
+            [this] { createPolicy(domain::PolicyKind::Access); });
+    connect(m_policyEditor, &PolicyEditorPage::assignPolicyRequested, this,
+            &MainWindow::assignSelectedPolicy);
+    connect(m_policyEditor, &PolicyEditorPage::validateRequested, this, [this] {
+        m_workspace.revalidate();
+        showValidationDock();
         refreshAllPages();
     });
+    connect(m_policyEditor, &PolicyEditorPage::deployRequested, this, &MainWindow::deploySelectedPolicy);
     m_pageIndices.insert(static_cast<int>(PageId::AccessPolicies), m_pages->addWidget(m_policyEditor));
 
     m_natPage = new NatPage(m_workspace, m_theme, m_icons, m_undo);
+    connect(m_natPage, &NatPage::newPolicyRequested, this,
+            [this] { createPolicy(domain::PolicyKind::Nat); });
     connect(m_natPage, &NatPage::statusMessage, this,
             [this](const QString &text) { statusBar()->showMessage(text, 4000); });
     m_pageIndices.insert(static_cast<int>(PageId::NatPolicies), m_pages->addWidget(m_natPage));
@@ -554,7 +524,7 @@ void MainWindow::buildMenus()
         m_icons.icon(QStringLiteral("action-add"), tokens.text, 16), QStringLiteral("New object..."));
     newObject->setShortcut(QKeySequence::New);
     connect(newObject, &QAction::triggered, this, [this] {
-        m_navigation->setCurrentRow(static_cast<int>(PageId::Objects));
+        showPage(PageId::Objects);
         m_objectLibrary->treeView()->setFocus();
     });
     fileMenu->addSeparator();
@@ -615,7 +585,7 @@ void MainWindow::buildMenus()
     QAction *find = editMenu->addAction(QStringLiteral("Filter rules"));
     find->setShortcut(QKeySequence::Find);
     connect(find, &QAction::triggered, this, [this] {
-        m_navigation->setCurrentRow(static_cast<int>(PageId::AccessPolicies));
+        showPage(PageId::AccessPolicies);
         m_policyEditor->focusFilter();
     });
 
@@ -649,6 +619,7 @@ void MainWindow::buildMenus()
 
     QMenu *policyMenu = menuBar()->addMenu(QStringLiteral("&Policy"));
     QAction *validate = policyMenu->addAction(QStringLiteral("Validate policy"));
+    m_validateAction = validate;
     validate->setShortcut(QKeySequence(QStringLiteral("F5")));
     connect(validate, &QAction::triggered, this, [this] {
         const auto report = validation::PolicyValidator::validate(
@@ -658,8 +629,9 @@ void MainWindow::buildMenus()
                                                   : report.summaryLine());
     });
     QAction *preview = policyMenu->addAction(QStringLiteral("Preview generated configuration"));
+    m_previewAction = preview;
     connect(preview, &QAction::triggered, this, [this] {
-        m_navigation->setCurrentRow(static_cast<int>(PageId::AccessPolicies));
+        showPage(PageId::AccessPolicies);
     });
     policyMenu->addSeparator();
     m_deployAction = policyMenu->addAction(
@@ -692,49 +664,187 @@ void MainWindow::buildMenus()
     connect(about, &QAction::triggered, this, &MainWindow::aboutDialog);
 }
 
-void MainWindow::buildToolBar()
+void MainWindow::buildNodeBar()
 {
-    const ThemeTokens &tokens = m_theme.tokens();
-    auto *toolBar = addToolBar(QStringLiteral("Main"));
-    toolBar->setObjectName(QStringLiteral("MainToolBar"));
-    toolBar->setMovable(false);
-    toolBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    toolBar->setIconSize(QSize(17, 17));
-
-    QAction *refresh = toolBar->addAction(
-        m_icons.icon(QStringLiteral("action-refresh"), tokens.text, 17), QStringLiteral("Refresh"));
+    m_nodeBar = addToolBar(QStringLiteral("Firewall node"));
+    m_nodeBar->setObjectName(QStringLiteral("NodeToolBar"));
+    m_nodeBar->setMovable(false);
+    m_nodeBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    auto *caption = new QLabel(QStringLiteral("Firewall node"));
+    caption->setContentsMargins(8, 0, 8, 0);
+    m_nodeBar->addWidget(caption);
+    m_nodeSelector = new QComboBox;
+    m_nodeSelector->setObjectName(QStringLiteral("FirewallNodeSelector"));
+    m_nodeSelector->setMinimumWidth(210);
+    m_nodeSelector->setAccessibleName(QStringLiteral("Firewall node"));
+    m_nodeBar->addWidget(m_nodeSelector);
+    connect(m_nodeSelector, &QComboBox::activated, this, [this](int index) {
+        selectNode(core::uuidFromStringOrNil(m_nodeSelector->itemData(index).toString()));
+    });
+    QAction *refresh = m_nodeBar->addAction(QStringLiteral("Refresh"));
+    bindIcon(refresh, QStringLiteral("action-refresh"));
     connect(refresh, &QAction::triggered, this, [this] {
         if (const auto status = m_workspace.reloadAll(); !status)
             handleFailure(status.error());
     });
-    toolBar->addSeparator();
-    QAction *validate = toolBar->addAction(
-        m_icons.icon(QStringLiteral("action-validate"), tokens.text, 17),
-        QStringLiteral("Validate"));
-    connect(validate, &QAction::triggered, this, [this] {
-        m_workspace.revalidate();
-        showValidationDock();
-        refreshAllPages();
-    });
-    QAction *preview = toolBar->addAction(
-        m_icons.icon(QStringLiteral("action-compare"), tokens.text, 17),
-        QStringLiteral("Preview"));
-    connect(preview, &QAction::triggered, this, [this] {
-        m_navigation->setCurrentRow(static_cast<int>(PageId::AccessPolicies));
-    });
-    m_deployAction = toolBar->addAction(
-        m_icons.icon(QStringLiteral("action-deploy"), tokens.text, 17), QStringLiteral("Deploy"));
-    connect(m_deployAction, &QAction::triggered, this, [this] { deploySelectedPolicy(); });
+}
 
-    auto *spacer = new QWidget;
-    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-    toolBar->addWidget(spacer);
-    QAction *themeToggle = toolBar->addAction(
-        m_icons.icon(m_theme.mode() == ThemeMode::Dark ? QStringLiteral("theme-dark")
-                                                       : QStringLiteral("theme-light"),
-                     tokens.text, 17),
-        QStringLiteral("Theme"));
-    connect(themeToggle, &QAction::triggered, this, [this] { m_theme.toggleMode(); });
+void MainWindow::refreshNodeSelector()
+{
+    const QSignalBlocker blocker(m_nodeSelector);
+    m_nodeSelector->clear();
+    int localIndex = -1;
+    for (const domain::Node &node : m_workspace.nodeList()) {
+        if (node.isLocal)
+            localIndex = m_nodeSelector->count();
+        m_nodeSelector->addItem(node.displayName, core::uuidToString(node.id));
+    }
+    m_nodeSelector->addItem(QStringLiteral("Unassigned policies / shared objects"), QString());
+
+    QString desired = core::uuidToString(m_nodeId);
+    if (!m_nodeSelectionReady) {
+        QSettings settings = guiSettings();
+        if (settings.contains(QStringLiteral("ui/node")))
+            desired = settings.value(QStringLiteral("ui/node")).toString();
+        else if (!m_workspace.policy().nodeId.isNull())
+            desired = core::uuidToString(m_workspace.policy().nodeId);
+        else if (localIndex >= 0)
+            desired = m_nodeSelector->itemData(localIndex).toString();
+    }
+    int index = m_nodeSelector->findData(desired);
+    if (m_nodeId.isNull() && m_nodeSelectionReady)
+        index = m_nodeSelector->count() - 1;
+    if (index < 0)
+        index = localIndex >= 0 ? localIndex : 0;
+    m_nodeSelector->setCurrentIndex(index);
+    const auto nodeId = core::uuidFromStringOrNil(m_nodeSelector->currentData().toString());
+    if (!m_nodeSelectionReady || m_nodeId != nodeId)
+        selectNode(nodeId);
+}
+
+void MainWindow::selectNode(const core::Uuid &nodeId)
+{
+    m_nodeId = nodeId;
+    m_nodeSelectionReady = true;
+    const QSignalBlocker blocker(m_nodeSelector);
+    m_nodeSelector->setCurrentIndex(nodeId.isNull() ? m_nodeSelector->count() - 1
+                                                  : m_nodeSelector->findData(core::uuidToString(nodeId)));
+    m_undo.clear();
+    m_policyEditor->setNode(nodeId);
+    m_natPage->setNode(nodeId);
+    m_revisions->setNode(nodeId);
+    m_deployments->setNode(nodeId);
+    m_objectLibrary->setNode(nodeId);
+    m_objectLibraryDock->setNode(nodeId);
+    for (DiscoveryPage *page : m_discoveryPages)
+        page->setNode(nodeId);
+    selectAccessPolicyForNode();
+    updateWindowTitle();
+}
+
+void MainWindow::selectAccessPolicyForNode()
+{
+    const auto &active = m_workspace.policy();
+    if (!active.id.isNull() && active.kind == domain::PolicyKind::Access && active.nodeId == m_nodeId)
+        return;
+
+    core::Uuid id;
+    const core::Uuid preferred = m_accessByNode.value(m_nodeId);
+    for (const db::PolicySummary &summary : m_workspace.policySummaries()) {
+        if (summary.kind != domain::PolicyKind::Access || summary.nodeId != m_nodeId)
+            continue;
+        if (id.isNull() || summary.id == preferred)
+            id = summary.id;
+    }
+    if (id != m_workspace.policyId()) {
+        if (const auto status = m_workspace.selectPolicy(id); !status)
+            handleFailure(status.error());
+        else
+            m_undo.clear();
+    }
+}
+
+void MainWindow::createPolicy(domain::PolicyKind kind)
+{
+    bool ok = false;
+    const QString name = QInputDialog::getText(
+        this, QStringLiteral("New policy"), QStringLiteral("Policy name"),
+        QLineEdit::Normal, QString(), &ok).trimmed();
+    if (!ok || name.isEmpty())
+        return;
+
+    domain::Policy policy;
+    policy.id = core::newUuid();
+    policy.name = name;
+    policy.kind = kind;
+    policy.nodeId = m_nodeId;
+    policy.createdBy = m_workspace.actor();
+    policy.modifiedBy = policy.createdBy;
+    domain::PolicySection section;
+    section.id = core::newUuid();
+    section.name = QStringLiteral("Rules");
+    section.order = 1;
+
+    const auto status = m_workspace.mutate(
+        QStringLiteral("policy.create"), name, [this, &policy, &section]() -> core::Status {
+            if (const auto inserted = m_workspace.policies().insertPolicy(policy); !inserted)
+                return inserted;
+            return m_workspace.policies().insertSection(policy.id, section);
+        }, application::WorkspaceChange::PolicyList);
+    if (!status) {
+        handleFailure(status.error());
+        return;
+    }
+    if (kind == domain::PolicyKind::Nat) {
+        m_natPage->selectPolicy(policy.id);
+    } else {
+        m_accessByNode.insert(m_nodeId, policy.id);
+        if (const auto selected = m_workspace.selectPolicy(policy.id); !selected)
+            handleFailure(selected.error());
+        m_undo.clear();
+    }
+}
+
+void MainWindow::assignSelectedPolicy()
+{
+    if (m_workspace.policyId().isNull())
+        return;
+    domain::Policy policy = m_workspace.policy();
+    QDialog dialog(this);
+    dialog.setWindowTitle(QStringLiteral("Assign firewall node"));
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *nodes = new QComboBox;
+    nodes->addItem(QStringLiteral("Unassigned"), QString());
+    for (const domain::Node &node : m_workspace.nodeList())
+        nodes->addItem(node.displayName, core::uuidToString(node.id));
+    if (!policy.nodeId.isNull())
+        nodes->setCurrentIndex(nodes->findData(core::uuidToString(policy.nodeId)));
+    layout->addWidget(nodes);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    const auto previous = policy.nodeId;
+    policy.nodeId = core::uuidFromStringOrNil(nodes->currentData().toString());
+    if (policy.nodeId == previous)
+        return;
+    policy.modifiedBy = m_workspace.actor();
+    const auto status = m_workspace.mutate(
+        QStringLiteral("policy.assign"), policy.name,
+        [this, &policy] { return m_workspace.policies().updatePolicyMeta(policy); },
+        application::WorkspaceChange::PolicyList);
+    if (!status) {
+        handleFailure(status.error());
+        return;
+    }
+    m_accessByNode.insert(policy.nodeId, policy.id);
+    selectNode(policy.nodeId);
+    if (m_workspace.policyId() != policy.id) {
+        if (const auto selected = m_workspace.selectPolicy(policy.id); !selected)
+            handleFailure(selected.error());
+    }
 }
 
 void MainWindow::buildStatusBar()
@@ -764,6 +874,8 @@ void MainWindow::saveLayout() const
     QSettings settings = guiSettings();
     settings.setValue(QStringLiteral("ui/geometry"), saveGeometry());
     settings.setValue(QStringLiteral("ui/windowState"), saveState());
+    settings.setValue(QStringLiteral("ui/page"), static_cast<int>(m_currentPage));
+    settings.setValue(QStringLiteral("ui/node"), m_nodeId.isNull() ? QString() : core::uuidToString(m_nodeId));
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)
@@ -775,9 +887,21 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
 void MainWindow::showPage(PageId page)
 {
-    const auto it = m_pageIndices.constFind(static_cast<int>(page));
-    if (it != m_pageIndices.constEnd() && it.value() >= 0 && it.value() < m_pages->count())
-        m_pages->setCurrentIndex(it.value());
+    if (!m_pageIndices.contains(static_cast<int>(page)))
+        page = PageId::Dashboard;
+    m_currentPage = page;
+    const bool access = page == PageId::AccessPolicies;
+    if (access)
+        selectAccessPolicyForNode();
+    const bool contextual = access || page == PageId::NatPolicies || page == PageId::Objects
+        || page == PageId::Revisions || page == PageId::Deployments
+        || page == PageId::Interfaces || page == PageId::Routing || page == PageId::Docker
+        || page == PageId::Vpn || page == PageId::Proxies || page == PageId::Monitoring;
+    m_nodeBar->setVisible(contextual);
+    m_validateAction->setEnabled(access);
+    m_previewAction->setEnabled(access);
+    m_deployAction->setEnabled(access && !m_busy);
+    m_pages->setCurrentIndex(m_pageIndices.value(static_cast<int>(page)));
 
     // Keep the navigation selection in step without re-entering showPage().
     for (int row = 0; row < kNavigationCount; ++row) {
@@ -789,6 +913,7 @@ void MainWindow::showPage(PageId page)
         m_navigation->setCurrentRow(row);
         break;
     }
+    refreshNavigation();
 }
 
 void MainWindow::bindIcon(QAction *action, const QString &iconName)
@@ -881,9 +1006,13 @@ void MainWindow::onWorkspaceChanged(application::WorkspaceChange change)
         m_policyEditor->refresh();
         break;
     case application::WorkspaceChange::Nodes:
+        refreshNodeSelector();
         m_nodesPage->refresh();
         break;
+    case application::WorkspaceChange::PolicyList:
     case application::WorkspaceChange::PolicyContent:
+        if (m_nodeSelectionReady && m_currentPage == PageId::AccessPolicies)
+            selectAccessPolicyForNode();
         m_policyEditor->refresh();
         break;
     default:
@@ -935,10 +1064,8 @@ void MainWindow::refreshAllPages()
         m_logs->refresh();
     if (m_settings != nullptr)
         m_settings->refresh();
-    for (QWidget *page : m_discoveryPages) {
-        if (auto *discoveryPage = qobject_cast<DiscoveryPage *>(page))
-            discoveryPage->refresh();
-    }
+    for (DiscoveryPage *page : m_discoveryPages)
+        page->refresh();
 
     // Validation dock.
     if (m_validationList != nullptr) {
@@ -1020,14 +1147,6 @@ void MainWindow::deploySelectedPolicy()
     const domain::Node *node = m_workspace.findNode(m_workspace.policy().nodeId);
     if (node == nullptr)
         return;
-    if (!node->isLocal) {
-        QMessageBox::information(
-            this, QStringLiteral("Remote deployment not enabled"),
-            QStringLiteral("Remote deployment requires the SSH transport, which is not part of "
-                           "this build, so the backend can only act on this machine. The "
-                           "deployment will be planned against the local kernel if you choose the "
-                           "live backend, or rehearsed if you keep the simulated one."));
-    }
     DeployPreviewDialog dialog(m_workspace, m_theme, m_icons, node->id, this);
     dialog.exec();
     if (dialog.deployedSuccessfully()) {

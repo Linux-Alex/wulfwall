@@ -537,6 +537,23 @@ void PolicyEditorPage::buildToolBar(QToolBar *toolBar)
                            QStringLiteral("Show the generated configuration"));
     connect(preview, &QAction::triggered, this, [this] { exportPreview(); });
 
+    QAction *assign = add(QStringLiteral("action-edit"), QStringLiteral("Assign node"),
+                          QStringLiteral("Choose the firewall node for this policy"));
+    connect(assign, &QAction::triggered, this, &PolicyEditorPage::assignPolicyRequested);
+    QAction *validate = add(QStringLiteral("action-validate"), QStringLiteral("Validate"),
+                            QStringLiteral("Validate the active policy"));
+    connect(validate, &QAction::triggered, this, &PolicyEditorPage::validateRequested);
+    QAction *deploy = add(QStringLiteral("action-deploy"), QStringLiteral("Deploy"),
+                          QStringLiteral("Review deployment to the assigned node"));
+    connect(deploy, &QAction::triggered, this, &PolicyEditorPage::deployRequested);
+
+    for (QAction *action : m_toolBar->actions()) {
+        if (action != newPolicy && !action->isSeparator() && m_toolBar->widgetForAction(action)
+            && !qobject_cast<QComboBox *>(m_toolBar->widgetForAction(action))) {
+            m_policyActions.append(action);
+        }
+    }
+
     auto *spacer = new QWidget;
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_toolBar->addWidget(spacer);
@@ -630,6 +647,15 @@ QList<int> PolicyEditorPage::selectedRows() const
     return rows;
 }
 
+void PolicyEditorPage::setNode(const core::Uuid &nodeId)
+{
+    if (m_nodeId != nodeId) {
+        m_nodeId = nodeId;
+        clearObjectFilter();
+    }
+    refresh();
+}
+
 void PolicyEditorPage::refresh()
 {
     if (m_policySelector != nullptr) {
@@ -637,11 +663,16 @@ void PolicyEditorPage::refresh()
         m_policySelector->clear();
         int active = -1;
         for (const db::PolicySummary &summary : m_workspace.policySummaries()) {
+            if (summary.kind != domain::PolicyKind::Access || summary.nodeId != m_nodeId)
+                continue;
             m_policySelector->addItem(summary.name, core::uuidToString(summary.id));
             if (summary.id == m_workspace.policyId())
                 active = m_policySelector->count() - 1;
         }
         m_policySelector->setCurrentIndex(active);
+        m_policySelector->setPlaceholderText(QStringLiteral("No access policy"));
+        for (QAction *action : m_policyActions)
+            action->setEnabled(active >= 0);
     }
     m_model->refresh();
     updateSectionSpans();

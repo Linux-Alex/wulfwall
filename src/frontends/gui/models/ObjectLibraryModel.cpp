@@ -49,6 +49,15 @@ void ObjectLibraryModel::setFilterText(const QString &text)
     endResetModel();
 }
 
+void ObjectLibraryModel::setNodeScope(const core::Uuid &nodeId)
+{
+    if (m_scoped && m_nodeId == nodeId)
+        return;
+    m_nodeId = nodeId;
+    m_scoped = true;
+    refresh();
+}
+
 void ObjectLibraryModel::rebuild()
 {
     m_root->children.clear();
@@ -71,7 +80,8 @@ void ObjectLibraryModel::rebuild()
 void ObjectLibraryModel::buildCategory(Entry &category, domain::ObjectCategory categoryId)
 {
     for (const domain::NetworkObject &object : m_workspace.objectList()) {
-        if (object.category() != categoryId)
+        if (object.category() != categoryId
+            || (m_scoped && object.isNodeSpecific() && object.nodeId != m_nodeId))
             continue;
         if (!m_filter.isEmpty()
             && !object.name.contains(m_filter, Qt::CaseInsensitive)
@@ -102,6 +112,9 @@ void ObjectLibraryModel::expandEntry(Entry *entry, QSet<core::Uuid> &visited, in
     visited.insert(entry->objectId);
     entry->children.clear();
     for (const core::Uuid &memberId : object->members) {
+        const auto *member = m_workspace.findObject(memberId);
+        if (m_scoped && member != nullptr && member->isNodeSpecific() && member->nodeId != m_nodeId)
+            continue;
         auto child = std::make_unique<Entry>();
         child->objectId = memberId;
         child->parent = entry;

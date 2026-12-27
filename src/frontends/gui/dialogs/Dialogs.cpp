@@ -880,8 +880,9 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
     auto *backendCombo = new QComboBox;
     backendCombo->addItem(QStringLiteral("Simulated — rehearse in a private sandbox"),
                           QStringLiteral("mock"));
-    backendCombo->addItem(QStringLiteral("Live nftables — this machine's kernel"),
-                          QStringLiteral("nftables"));
+    if (node != nullptr && node->isLocal)
+        backendCombo->addItem(QStringLiteral("Live nftables — this machine's kernel"),
+                              QStringLiteral("nftables"));
     backendLayout->addWidget(backendCombo);
 
     auto *persistRow = new QWidget;
