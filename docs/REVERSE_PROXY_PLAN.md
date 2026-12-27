@@ -1,6 +1,6 @@
 # Apache and Caddy integration plan
 
-Status: proposed for review. Approval starts the read-only work. Managing proxy configuration is a later milestone with its own approval.
+Apache site discovery and scoped upstream and module management are now available. See [Apache reverse proxies](APACHE_MANAGEMENT.md) for the implemented workflow and its requirements. This plan records the original baseline and the remaining work for structured Caddy and advanced Apache discovery.
 
 ## What Wulfwall already does
 

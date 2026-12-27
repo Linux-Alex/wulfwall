@@ -6,6 +6,7 @@
 
 #include <QComboBox>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QGraphicsEllipseItem>
 #include <QGraphicsItem>
 #include <QGraphicsScene>
@@ -618,7 +619,8 @@ DiscoveryPage::DiscoveryPage(application::Workspace &workspace, ThemeManager &th
         headers = {tr("Interface"), tr("Public key"), tr("Listen port"), tr("Peers")};
         break;
     case PageId::Proxies:
-        headers = {tr("Software"), tr("Config root"), tr("Host names"), tr("Backends")};
+        headers = {tr("Site and aliases"), tr("Software"), tr("Listeners"), tr("Configuration path"),
+                   tr("Upstreams")};
         break;
     case PageId::Monitoring:
         headers = {tr("Protocol"), tr("Local address"), tr("Port"), tr("Process")};
@@ -626,12 +628,33 @@ DiscoveryPage::DiscoveryPage(application::Workspace &workspace, ThemeManager &th
     default:
         break;
     }
+    m_table->setColumnCount(headers.size());
     m_table->setHorizontalHeaderLabels(headers);
     m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     m_table->setColumnWidth(0, 180);
     m_table->setColumnWidth(1, 200);
     m_table->setColumnWidth(2, 130);
     m_table->setColumnWidth(3, 300);
+    if (m_section == PageId::Proxies) {
+        m_table->setColumnWidth(0, 245);
+        m_table->setColumnWidth(1, 100);
+        m_table->setColumnWidth(2, 100);
+        m_table->setColumnWidth(3, 295);
+        m_table->setColumnWidth(4, 310);
+        auto *actions = new QHBoxLayout;
+        auto *scan = new QPushButton(tr("Scan selected node"));
+        auto *modules = new QPushButton(tr("Apache modules…"));
+        actions->addWidget(scan);
+        actions->addWidget(modules);
+        actions->addStretch();
+        layout->addLayout(actions);
+        connect(scan, &QPushButton::clicked, this, [this] {
+            if (!m_nodeId.isNull())
+                emit discoverRequested(m_nodeId);
+        });
+        connect(modules, &QPushButton::clicked, this, &DiscoveryPage::manageApacheModules);
+        connect(m_table, &QTableWidget::cellDoubleClicked, this, &DiscoveryPage::openApacheSite);
+    }
     m_table->verticalHeader()->hide();
     m_table->setShowGrid(false);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -758,9 +781,18 @@ void DiscoveryPage::refresh()
             if (payload) {
                 const domain::DiscoverySnapshot snapshot = domain::DiscoverySnapshot::fromJson(*payload);
                 for (const domain::DiscoveredProxy &proxy : snapshot.proxies) {
-                    addRow({proxy.software, proxy.configRoot,
-                            proxy.serverNames.join(QStringLiteral(", ")),
+                    const QString label = proxy.serverNames.isEmpty()
+                        ? QFileInfo(proxy.configRoot).fileName() : proxy.serverNames.join(QStringLiteral(", "));
+                    addRow({label, proxy.software, proxy.listen.join(QStringLiteral(", ")),
+                            proxy.configRoot,
                             proxy.destinations.join(QStringLiteral(", "))});
+                    const int row = m_table->rowCount() - 1;
+                    auto *site = m_table->item(row, 0);
+                    site->setData(Qt::UserRole, proxy.sourceLine);
+                    site->setToolTip(QStringList{label, proxy.warnings.join(QLatin1Char('\n'))}
+                                         .join(QLatin1Char('\n')).trimmed());
+                    m_table->item(row, 3)->setToolTip(proxy.configRoot);
+                    m_table->item(row, 4)->setToolTip(proxy.destinations.join(QLatin1Char('\n')));
                 }
                 if (m_table->rowCount() == 0) {
                     m_hint->setText(m_hint->text()

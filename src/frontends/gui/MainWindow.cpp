@@ -373,6 +373,7 @@ void MainWindow::buildPages()
     for (const PageId section : {PageId::Interfaces, PageId::Routing, PageId::Docker, PageId::Vpn,
                                  PageId::Proxies, PageId::Monitoring}) {
         auto *page = new DiscoveryPage(m_workspace, m_theme, m_icons, section);
+        connect(page, &DiscoveryPage::discoverRequested, this, &MainWindow::runDiscovery);
         m_discoveryPages.append(page);
         m_pageIndices.insert(static_cast<int>(section), m_pages->addWidget(page));
     }

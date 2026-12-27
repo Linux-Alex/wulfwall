@@ -262,7 +262,13 @@ public:
     void refresh();
     void setNode(const core::Uuid &nodeId);
 
+signals:
+    void discoverRequested(const core::Uuid &nodeId);
+
 private:
+    void openApacheSite(int row);
+    void manageApacheModules();
+
     application::Workspace &m_workspace;
     core::Uuid m_nodeId;
     ThemeManager &m_theme;
