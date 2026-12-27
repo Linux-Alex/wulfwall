@@ -33,6 +33,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMimeData>
+#include <QScrollBar>
 #include <QStackedWidget>
 #include <QTest>
 #include <QPainter>
@@ -43,6 +44,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QTreeView>
+#include <QWheelEvent>
 
 using namespace ww;
 using namespace ww::gui;
@@ -255,6 +257,16 @@ void TestGuiShell::topologyPinchAndSelection()
                               0.12, QPointF());
     QCoreApplication::sendEvent(view->viewport(), &pinch);
     QVERIFY(view->transform().m11() > before);
+    auto *vertical = view->verticalScrollBar();
+    QVERIFY(vertical->maximum() > vertical->minimum());
+    vertical->setValue(vertical->maximum());
+    const qreal pinched = view->transform().m11();
+    QWheelEvent scroll(point, view->viewport()->mapToGlobal(point.toPoint()),
+                       QPoint(0, 40), QPoint(), Qt::NoButton, Qt::NoModifier,
+                       Qt::ScrollUpdate, false);
+    QCoreApplication::sendEvent(view->viewport(), &scroll);
+    QVERIFY(vertical->value() < vertical->maximum());
+    QCOMPARE(view->transform().m11(), pinched);
     for (auto *item : view->scene()->items()) {
         if (item->flags().testFlag(QGraphicsItem::ItemIsSelectable)) {
             item->setSelected(true);
