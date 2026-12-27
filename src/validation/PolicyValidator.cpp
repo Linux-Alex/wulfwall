@@ -112,12 +112,21 @@ ValidationReport PolicyValidator::validateObjects(const domain::ObjectIndex &ind
                 report.add(std::move(issue));
             }
             for (const core::Uuid &memberId : object.members) {
-                if (!index.contains(memberId)) {
+                const domain::NetworkObject *member = index.find(memberId);
+                if (member == nullptr) {
                     auto issue = makeIssue(Severity::Error, codes::MissingObject,
                                            QStringLiteral("group \"%1\" references a missing object")
                                                .arg(object.name));
                     issue.objectId = object.id;
                     issue.hint = QStringLiteral("Remove the dangling reference or re-import the object.");
+                    report.add(std::move(issue));
+                } else if (!member->isAvailableOn(object.isNodeSpecific() ? object.nodeId
+                                                                         : core::Uuid{})) {
+                    auto issue = makeIssue(Severity::Error, codes::WrongNodeObject,
+                                           QStringLiteral("group \"%1\" cannot include \"%2\" from a different scope")
+                                               .arg(object.name, member->name));
+                    issue.objectId = object.id;
+                    issue.hint = QStringLiteral("Use a shared object or an object owned by the group's firewall.");
                     report.add(std::move(issue));
                 }
             }
@@ -171,6 +180,12 @@ ValidationReport PolicyValidator::validate(const domain::Policy &policy,
             queue.append(rule->destinations);
             queue.append(rule->services);
             queue.append(rule->zones);
+            queue.append(rule->scheduleId);
+            if (policy.kind == domain::PolicyKind::Nat) {
+                queue.append(rule->nat.translatedSources);
+                queue.append(rule->nat.translatedDestinations);
+                queue.append(rule->nat.translatedServices);
+            }
         }
         while (!queue.isEmpty()) {
             const core::Uuid id = queue.takeFirst();
@@ -183,7 +198,8 @@ ValidationReport PolicyValidator::validate(const domain::Policy &policy,
             }
         }
     }
-    ValidationReport report = validateObjects(index, referenced);
+    ValidationReport report = referenced.isEmpty() ? ValidationReport{}
+                                                   : validateObjects(index, referenced);
     QList<const domain::Rule *> activeRules;
     for (const domain::Rule *rule : rules) {
         if (rule->enabled)
@@ -198,6 +214,19 @@ ValidationReport PolicyValidator::validate(const domain::Policy &policy,
         if (rule->enabled)
             active.append(RuleRefs{rule, number});
 
+        const auto checkScope = [&](const domain::NetworkObject &object, const QString &column) {
+            if (!rule->enabled || policy.nodeId.isNull() || object.isAvailableOn(policy.nodeId))
+                return;
+            auto issue = makeIssue(Severity::Error, codes::WrongNodeObject,
+                                   QStringLiteral("%1 uses \"%2\" from another firewall in %3")
+                                       .arg(ruleLabel(number, *rule), object.name, column));
+            issue.ruleId = rule->id;
+            issue.ruleNumber = number;
+            issue.policyId = policy.id;
+            issue.objectId = object.id;
+            issue.hint = QStringLiteral("Use a shared object or one owned by this firewall.");
+            report.add(std::move(issue));
+        };
         const auto checkColumn = [&](const QList<core::Uuid> &refs, const QString &column) {
             for (const core::Uuid &ref : refs) {
                 if (ref == domain::anyObjectId())
@@ -214,6 +243,7 @@ ValidationReport PolicyValidator::validate(const domain::Policy &policy,
                     report.add(std::move(issue));
                     continue;
                 }
+                checkScope(*object, column);
                 if (column == QStringLiteral("service")) {
                     if (!domain::ObjectIndex::isServiceFieldCompatible(*object)) {
                         auto issue = makeIssue(Severity::Error, codes::WrongFieldObject,
@@ -240,6 +270,25 @@ ValidationReport PolicyValidator::validate(const domain::Policy &policy,
         checkColumn(rule->destinations, QStringLiteral("destination"));
         checkColumn(rule->services, QStringLiteral("service"));
         checkColumn(rule->zones, QStringLiteral("zone"));
+        if (const auto *schedule = index.find(rule->scheduleId))
+            checkScope(*schedule, QStringLiteral("schedule"));
+        if (rule->enabled && !rule->scheduleId.isNull()) {
+            auto issue = makeIssue(Severity::Warning, codes::BackendUnsupported,
+                                   QStringLiteral("%1 has a schedule that the firewall backend does not enforce")
+                                       .arg(ruleLabel(number, *rule)));
+            issue.ruleId = rule->id;
+            issue.ruleNumber = number;
+            issue.hint = QStringLiteral("The generated rule is active at all times.");
+            report.add(std::move(issue));
+        }
+        if (policy.kind == domain::PolicyKind::Nat) {
+            checkColumn(rule->nat.translatedSources, QStringLiteral("translated source"));
+            checkColumn(rule->nat.translatedDestinations, QStringLiteral("translated destination"));
+            for (const core::Uuid &ref : rule->nat.translatedServices) {
+                if (const auto *service = index.find(ref))
+                    checkScope(*service, QStringLiteral("translated service"));
+            }
+        }
 
         // A SecurityZone is a label, not an interface name: until zone resolution is
         // implemented, a rule that binds to a zone cannot match anything, which must be

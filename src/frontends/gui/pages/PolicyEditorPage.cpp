@@ -857,7 +857,7 @@ void PolicyEditorPage::showCellOptions(const QModelIndex &index, const QPoint &g
         add(QStringLiteral("Always"), original.scheduleId.isNull(), QString());
         for (const domain::NetworkObject &object : m_workspace.objectList()) {
             if (object.type == domain::ObjectType::Schedule
-                && (!object.isNodeSpecific() || object.nodeId == m_nodeId)) {
+                && object.isAvailableOn(m_nodeId)) {
                 add(object.name, original.scheduleId == object.id, core::uuidToString(object.id));
             }
         }

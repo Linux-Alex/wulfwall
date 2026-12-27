@@ -8,6 +8,8 @@
 #include "domain/ObjectType.h"
 #include "models/PolicyTableModel.h"
 
+#include <algorithm>
+
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFrame>
@@ -583,12 +585,19 @@ void ObjectLibraryPage::addToSelectedGroup()
 
     QList<domain::NetworkObject> groups;
     for (const domain::NetworkObject &object : m_workspace.objectList()) {
-        if (object.isGroup() && (!object.isNodeSpecific() || object.nodeId == m_nodeId))
+        if (!object.isGroup() || !object.isAvailableOn(m_nodeId))
+            continue;
+        const core::Uuid groupNode = object.isNodeSpecific() ? object.nodeId : core::Uuid{};
+        if (std::all_of(ids.cbegin(), ids.cend(), [this, &groupNode](const core::Uuid &id) {
+                const auto *member = m_workspace.findObject(id);
+                return member && member->isAvailableOn(groupNode);
+            })) {
             groups.append(object);
+        }
     }
     if (groups.isEmpty()) {
-        QMessageBox::information(this, QStringLiteral("No groups"),
-                                 QStringLiteral("Create a static group first."));
+        QMessageBox::information(this, QStringLiteral("No matching groups"),
+                                 QStringLiteral("Create a group in the same scope as the selected objects."));
         return;
     }
 

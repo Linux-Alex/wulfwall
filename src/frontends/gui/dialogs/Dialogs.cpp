@@ -179,12 +179,13 @@ ObjectPickerDialog::ObjectPickerDialog(application::Workspace &workspace, const 
         const QString needle = search->text().trimmed();
         table->setRowCount(0);
         for (const domain::NetworkObject &object : m_workspace.objectList()) {
-            if ((nodeScope && object.isNodeSpecific() && object.nodeId != *nodeScope)
+            if ((nodeScope && !object.isAvailableOn(*nodeScope))
                 || (!m_allowed.isEmpty() && !m_allowed.contains(object.type)))
                 continue;
             if (!needle.isEmpty()
                 && !object.name.contains(needle, Qt::CaseInsensitive)
-                && !object.displayValue().contains(needle, Qt::CaseInsensitive)) {
+                && !object.displayValue().contains(needle, Qt::CaseInsensitive)
+                && !object.tags.join(QLatin1Char(' ')).contains(needle, Qt::CaseInsensitive)) {
                 continue;
             }
             const int row = table->rowCount();
@@ -447,8 +448,10 @@ ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
         m_object.scope = static_cast<domain::ObjectScope>(scopeCombo->currentData().toInt());
         nodeCombo->setEnabled(m_object.scope == domain::ObjectScope::Node);
     });
-    connect(addMember, &QPushButton::clicked, this, [this, reloadMembers] {
-        ObjectPickerDialog picker(m_workspace, ThemeManager{}, IconProvider{}, {}, this);
+    connect(addMember, &QPushButton::clicked, this, [this, reloadMembers, nodeCombo] {
+        const auto node = m_object.isNodeSpecific()
+            ? core::uuidFromStringOrNil(nodeCombo->currentData().toString()) : core::Uuid{};
+        ObjectPickerDialog picker(m_workspace, ThemeManager{}, IconProvider{}, {}, this, node);
         if (picker.exec() != QDialog::Accepted)
             return;
         for (const core::Uuid &id : picker.selectedObjects()) {
@@ -489,13 +492,25 @@ ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
                 tags.append(trimmed);
         }
         m_object.tags = tags;
-        m_object.nodeId = core::uuidFromStringOrNil(nodeCombo->currentData().toString());
+        m_object.nodeId = m_object.isNodeSpecific()
+            ? core::uuidFromStringOrNil(nodeCombo->currentData().toString()) : core::Uuid{};
         m_object.dynamicMode = static_cast<domain::DynamicMode>(dynamicCombo->currentData().toInt());
         m_object.refreshSeconds = refreshSpin->value();
 
         if (const auto status = m_object.validate(); !status) {
             QMessageBox::warning(this, QStringLiteral("Invalid object"), status.error().toString());
             return;
+        }
+        if (m_object.isGroup()) {
+            for (const core::Uuid &id : m_object.members) {
+                const auto *member = m_workspace.findObject(id);
+                if (member && !member->isAvailableOn(m_object.nodeId)) {
+                    QMessageBox::warning(this, QStringLiteral("Invalid group scope"),
+                                         QStringLiteral("Remove \"%1\" or select its firewall for this group.")
+                                             .arg(member->name));
+                    return;
+                }
+            }
         }
         accept();
     });
@@ -540,7 +555,8 @@ RulePropertiesDialog::RulePropertiesDialog(application::Workspace &workspace,
     auto *scheduleCombo = new QComboBox;
     scheduleCombo->addItem(QStringLiteral("Always active"), QString());
     for (const domain::NetworkObject &object : m_workspace.objectList()) {
-        if (domain::isScheduleType(object.type))
+        if (domain::isScheduleType(object.type)
+            && (object.isAvailableOn(m_workspace.policy().nodeId) || object.id == m_rule.scheduleId))
             scheduleCombo->addItem(object.name, core::uuidToString(object.id));
     }
     scheduleCombo->setCurrentIndex(std::max(

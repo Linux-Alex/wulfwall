@@ -72,6 +72,10 @@ public:
     [[nodiscard]] bool isGroup() const { return isGroupType(type); }
     [[nodiscard]] bool isDynamic() const { return dynamicMode != DynamicMode::None; }
     [[nodiscard]] bool isNodeSpecific() const { return scope == ObjectScope::Node; }
+    [[nodiscard]] bool isAvailableOn(const core::Uuid &node) const
+    {
+        return !isNodeSpecific() || (!node.isNull() && nodeId == node);
+    }
     [[nodiscard]] ObjectCategory category() const { return objectTypeCategory(type); }
 
     /// Validate type, name and value. Does not check group membership cycles or

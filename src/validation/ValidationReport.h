@@ -22,6 +22,7 @@ inline constexpr const char *EmptyGroup = "object.empty_group";
 inline constexpr const char *GroupCycle = "object.group_cycle";
 inline constexpr const char *UnresolvedDynamic = "object.unresolved_dynamic";
 inline constexpr const char *WrongFieldObject = "rule.wrong_field_object";
+inline constexpr const char *WrongNodeObject = "object.wrong_node";
 inline constexpr const char *UnnamedRule = "rule.unnamed";
 inline constexpr const char *DuplicateRule = "rule.duplicate";
 inline constexpr const char *ShadowedRule = "rule.shadowed";

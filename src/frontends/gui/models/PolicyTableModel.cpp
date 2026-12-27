@@ -560,18 +560,23 @@ bool PolicyTableModel::dropMimeData(const QMimeData *data, Qt::DropAction action
             || !columnAcceptsObjects(static_cast<Column>(targetColumn))) {
             return false;
         }
+        const QByteArray payload = data->data(QString::fromLatin1(ObjectMimeType));
+        const QJsonArray array = QJsonDocument::fromJson(payload).array();
+        QList<core::Uuid> ids;
+        for (const QJsonValue &value : array) {
+            if (const auto id = core::uuidFromString(value.toString()))
+                ids.append(*id);
+        }
+        if (ids.isEmpty())
+            return false;
         if (isSectionRow(targetRow)) {
             // Dropping onto a section header creates a new rule in that section
             // with the dropped objects already placed in the matching column.
-            const QByteArray payload = data->data(QString::fromLatin1(ObjectMimeType));
-            const QJsonArray array = QJsonDocument::fromJson(payload).array();
-            QList<core::Uuid> ids;
-            for (const QJsonValue &value : array) {
-                if (const auto id = core::uuidFromString(value.toString()))
-                    ids.append(*id);
+            for (const core::Uuid &id : ids) {
+                const auto *object = m_workspace.findObject(id);
+                if (!object || !object->isAvailableOn(m_workspace.policy().nodeId))
+                    return false;
             }
-            if (ids.isEmpty())
-                return false;
             domain::Rule rule;
             rule.id = core::newUuid();
             rule.action = domain::RuleAction::Allow;
@@ -590,15 +595,6 @@ bool PolicyTableModel::dropMimeData(const QMimeData *data, Qt::DropAction action
                 refresh();
             return ok;
         }
-        const QByteArray payload = data->data(QString::fromLatin1(ObjectMimeType));
-        const QJsonArray array = QJsonDocument::fromJson(payload).array();
-        QList<core::Uuid> ids;
-        for (const QJsonValue &value : array) {
-            if (const auto id = core::uuidFromString(value.toString()))
-                ids.append(*id);
-        }
-        if (ids.isEmpty())
-            return false;
         return dropObjectsIntoRule(targetRow, static_cast<Column>(targetColumn), ids,
                                    action != Qt::MoveAction);
     }
@@ -841,6 +837,11 @@ bool PolicyTableModel::dropObjectsIntoRule(int row, Column column, const QList<c
     const domain::Rule *rule = ruleAt(row);
     if (rule == nullptr || !columnAcceptsObjects(column) || objectIds.isEmpty())
         return false;
+    for (const core::Uuid &id : objectIds) {
+        const auto *object = m_workspace.findObject(id);
+        if (id != domain::anyObjectId() && (!object || !object->isAvailableOn(m_workspace.policy().nodeId)))
+            return false;
+    }
 
     domain::Rule after = *rule;
     QList<core::Uuid> &field = after.field(fieldForColumn(column));

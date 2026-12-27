@@ -4,6 +4,7 @@
 
 #include "validation/PolicyValidator.h"
 
+#include <algorithm>
 #include <QTest>
 
 using namespace ww;
@@ -13,6 +14,7 @@ class TestValidation : public QObject {
 
 private slots:
     void seededPolicyHasNoErrors();
+    void preventsCrossFirewallObjectReferences();
     void emptyGroupIsReported();
     void duplicateRuleIsReported();
     void shadowedRuleIsReported();
@@ -36,6 +38,44 @@ void TestValidation::seededPolicyHasNoErrors()
     // The demo environment deliberately contains an unresolved dynamic group, so
     // warnings are expected - but nothing that blocks deployment except that.
     QVERIFY(report.warningCount() > 0);
+}
+
+void TestValidation::preventsCrossFirewallObjectReferences()
+{
+    ww::test::TempWorkspace fixture(true);
+    QVERIFY(fixture.isValid());
+    auto policy = fixture.workspace()->policy();
+    auto objects = fixture.workspace()->objectIndex().all();
+    auto &rule = policy.sections.first().rules.first();
+    rule.enabled = true;
+
+    domain::NetworkObject wan;
+    wan.id = core::newUuid();
+    wan.name = QStringLiteral("Other firewall WAN");
+    wan.type = domain::ObjectType::Interface;
+    wan.value = QStringLiteral("eth0");
+    wan.scope = domain::ObjectScope::Node;
+    wan.nodeId = core::newUuid();
+    objects.append(wan);
+    rule.zones = {wan.id};
+    const auto validateScope = [&policy, &objects] {
+        const auto report = validation::PolicyValidator::validate(policy, domain::ObjectIndex(objects));
+        return std::any_of(report.issues().cbegin(), report.issues().cend(), [](const auto &issue) {
+            return issue.code == QLatin1StringView(validation::codes::WrongNodeObject);
+        });
+    };
+    QVERIFY(validateScope());
+    policy.nodeId = wan.nodeId;
+    QVERIFY(!validateScope());
+
+    domain::NetworkObject group;
+    group.id = core::newUuid();
+    group.name = QStringLiteral("Shared interfaces");
+    group.type = domain::ObjectType::GroupStatic;
+    group.members = {wan.id};
+    objects.append(group);
+    rule.zones = {group.id};
+    QVERIFY(validateScope());
 }
 
 void TestValidation::emptyGroupIsReported()
