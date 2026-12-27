@@ -929,7 +929,7 @@ void PolicyEditorPage::showContextMenu(const QPoint &position)
                 QAction *pick = menu.addAction(QStringLiteral("Choose objects for this column..."));
                 connect(pick, &QAction::triggered, this, [this, index, column] {
                     ObjectPickerDialog picker(m_workspace, m_theme, m_icons, allowedTypesFor(column),
-                                              this);
+                                              this, m_nodeId);
                     if (picker.exec() != QDialog::Accepted)
                         return;
                     const QList<core::Uuid> selected = picker.selectedObjects();

@@ -151,7 +151,8 @@ TypeGuidance guidanceFor(domain::ObjectType type)
 
 ObjectPickerDialog::ObjectPickerDialog(application::Workspace &workspace, const ThemeManager &theme,
                                        const IconProvider &icons,
-                                       QList<domain::ObjectType> allowedTypes, QWidget *parent)
+                                       QList<domain::ObjectType> allowedTypes, QWidget *parent,
+                                       std::optional<core::Uuid> nodeScope)
     : QDialog(parent), m_workspace(workspace), m_allowed(std::move(allowedTypes))
 {
     setWindowTitle(QStringLiteral("Select network objects"));
@@ -164,8 +165,9 @@ ObjectPickerDialog::ObjectPickerDialog(application::Workspace &workspace, const 
 
     auto *table = new QTableWidget(0, 2);
     table->setHorizontalHeaderLabels({QStringLiteral("Object"), QStringLiteral("Value")});
-    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    table->setColumnWidth(0, 285);
+    table->setColumnWidth(1, 260);
     table->verticalHeader()->hide();
     table->setShowGrid(false);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -173,11 +175,12 @@ ObjectPickerDialog::ObjectPickerDialog(application::Workspace &workspace, const 
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     layout->addWidget(table, 1);
 
-    const auto populate = [this, table, icons, &theme, search] {
+    const auto populate = [this, table, icons, tint = theme.tokens().text, search, nodeScope] {
         const QString needle = search->text().trimmed();
         table->setRowCount(0);
         for (const domain::NetworkObject &object : m_workspace.objectList()) {
-            if (!m_allowed.isEmpty() && !m_allowed.contains(object.type))
+            if ((nodeScope && object.isNodeSpecific() && object.nodeId != *nodeScope)
+                || (!m_allowed.isEmpty() && !m_allowed.contains(object.type)))
                 continue;
             if (!needle.isEmpty()
                 && !object.name.contains(needle, Qt::CaseInsensitive)
@@ -188,7 +191,7 @@ ObjectPickerDialog::ObjectPickerDialog(application::Workspace &workspace, const 
             table->insertRow(row);
             auto *nameItem = new QTableWidgetItem(object.name);
             nameItem->setIcon(icons.icon(domain::objectTypeIconName(object.type),
-                                        theme.tokens().textDim, 14));
+                                        tint, 14));
             nameItem->setData(Qt::UserRole, core::uuidToString(object.id));
             table->setItem(row, 0, nameItem);
             table->setItem(row, 1, new QTableWidgetItem(object.displayValue()));
@@ -580,7 +583,8 @@ RulePropertiesDialog::RulePropertiesDialog(application::Workspace &workspace,
                            domain::ObjectType::VpnNetwork, domain::ObjectType::DockerNetwork,
                            domain::ObjectType::GroupStatic, domain::ObjectType::GroupDynamic};
             }
-            ObjectPickerDialog picker(m_workspace, ThemeManager{}, IconProvider{}, allowed, this);
+            ObjectPickerDialog picker(m_workspace, ThemeManager{}, IconProvider{}, allowed, this,
+                                      m_workspace.policy().nodeId);
             if (picker.exec() != QDialog::Accepted)
                 return;
             const QList<core::Uuid> selected = picker.selectedObjects();
@@ -636,8 +640,9 @@ void RulePropertiesDialog::reloadColumnLabels() {}
 // --------------------------------------------------------------- NAT rule ---
 
 NatRuleDialog::NatRuleDialog(application::Workspace &workspace, const ThemeManager &theme,
-                             const IconProvider &icons, domain::Rule rule, QWidget *parent)
-    : QDialog(parent), m_workspace(workspace), m_rule(std::move(rule))
+                             const IconProvider &icons, domain::Rule rule, QWidget *parent,
+                             core::Uuid nodeId)
+    : QDialog(parent), m_workspace(workspace), m_nodeId(nodeId), m_rule(std::move(rule))
 {
     Q_UNUSED(theme);
     Q_UNUSED(icons);
@@ -696,7 +701,7 @@ NatRuleDialog::NatRuleDialog(application::Workspace &workspace, const ThemeManag
                 allowed = {domain::ObjectType::Interface, domain::ObjectType::SecurityZone,
                            domain::ObjectType::GroupStatic};
             }
-            ObjectPickerDialog picker(m_workspace, ThemeManager{}, IconProvider{}, allowed, this);
+            ObjectPickerDialog picker(m_workspace, ThemeManager{}, IconProvider{}, allowed, this, m_nodeId);
             if (picker.exec() != QDialog::Accepted)
                 return;
             const QList<core::Uuid> selected = picker.selectedObjects();
@@ -742,7 +747,7 @@ NatRuleDialog::NatRuleDialog(application::Workspace &workspace, const ThemeManag
                                   {domain::ObjectType::Ipv4Host, domain::ObjectType::Ipv6Host,
                                    domain::ObjectType::Ipv4Subnet, domain::ObjectType::IpRange,
                                    domain::ObjectType::GroupStatic},
-                                  this);
+                                  this, m_nodeId);
         if (picker.exec() != QDialog::Accepted)
             return;
         const QList<core::Uuid> selected = picker.selectedObjects();

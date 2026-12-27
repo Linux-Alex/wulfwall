@@ -297,6 +297,10 @@ QTableView, QTreeView, QListView {
     selection-color: %%selectionText%%;
     outline: none;
 }
+QTableView#AuditTrailTable {
+    border: none;
+    border-radius: 0;
+}
 QTableView::item, QTreeView::item {
     padding: 2px 6px;
     border: none;

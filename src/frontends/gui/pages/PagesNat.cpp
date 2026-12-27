@@ -249,7 +249,7 @@ void NatPage::newRule()
     rule.services = {domain::anyObjectId()};
     rule.nat.kind = domain::NatKind::DestinationNat;
 
-    NatRuleDialog dialog(m_workspace, m_theme, m_icons, rule, this);
+    NatRuleDialog dialog(m_workspace, m_theme, m_icons, rule, this, m_nodeId);
     if (dialog.exec() != QDialog::Accepted)
         return;
     const QString sectionId =
@@ -273,7 +273,7 @@ void NatPage::editRow(int row)
     const domain::Rule *rule = m_policy.findRule(ruleId);
     if (rule == nullptr)
         return;
-    NatRuleDialog dialog(m_workspace, m_theme, m_icons, *rule, this);
+    NatRuleDialog dialog(m_workspace, m_theme, m_icons, *rule, this, m_nodeId);
     if (dialog.exec() != QDialog::Accepted)
         return;
     if (m_undo.execute(std::make_unique<application::UpdateRuleCommand>(

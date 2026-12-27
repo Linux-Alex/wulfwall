@@ -10,6 +10,8 @@
 
 #include <QDialog>
 
+#include <optional>
+
 class QLabel;
 
 namespace ww::gui {
@@ -20,7 +22,8 @@ class ObjectPickerDialog : public QDialog {
 public:
     ObjectPickerDialog(application::Workspace &workspace, const ThemeManager &theme,
                        const IconProvider &icons, QList<domain::ObjectType> allowedTypes,
-                       QWidget *parent = nullptr);
+                       QWidget *parent = nullptr,
+                       std::optional<core::Uuid> nodeScope = std::nullopt);
 
     [[nodiscard]] QList<core::Uuid> selectedObjects() const;
 
@@ -58,7 +61,8 @@ class RulePropertiesDialog : public QDialog {
 
 public:
     RulePropertiesDialog(application::Workspace &workspace, const ThemeManager &theme,
-                         const IconProvider &icons, domain::Rule rule, QWidget *parent = nullptr);
+                         const IconProvider &icons, domain::Rule rule, QWidget *parent = nullptr,
+                  core::Uuid nodeId = {});
 
     [[nodiscard]] domain::Rule result() const { return m_rule; }
 
@@ -85,6 +89,7 @@ private:
     void refreshTranslationVisibility();
 
     application::Workspace &m_workspace;
+    core::Uuid m_nodeId;
     domain::Rule m_rule;
     QList<QLabel *> m_columnLabels; ///< Source, destination, service, interface
     QLabel *m_targetLabel{nullptr}; ///< Translated address

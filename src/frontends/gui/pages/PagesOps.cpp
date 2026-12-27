@@ -72,13 +72,16 @@ LogsPage::LogsPage(application::Workspace &workspace, ThemeManager &theme,
 
     auto *auditTab = new QWidget;
     auto *auditLayout = new QVBoxLayout(auditTab);
+    auditLayout->setContentsMargins(0, 0, 0, 0);
     m_audit = new QTableWidget(0, 6);
+    m_audit->setObjectName(QStringLiteral("AuditTrailTable"));
     m_audit->setHorizontalHeaderLabels({QStringLiteral("Time"), QStringLiteral("Actor"),
                                         QStringLiteral("Category"), QStringLiteral("Action"),
                                         QStringLiteral("Target"), QStringLiteral("Outcome")});
-    m_audit->horizontalHeader()->setSectionResizeMode(4, QHeaderView::Stretch);
-    for (int column = 0; column < 4; ++column)
-        m_audit->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    m_audit->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    m_audit->setColumnWidth(0, 155);
+    m_audit->setColumnWidth(3, 160);
+    m_audit->setColumnWidth(4, 195);
     m_audit->verticalHeader()->hide();
     m_audit->setShowGrid(false);
     m_audit->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -205,7 +208,9 @@ RevisionsPage::RevisionsPage(application::Workspace &workspace, ThemeManager &th
     m_table->setHorizontalHeaderLabels({QStringLiteral("Revision"), QStringLiteral("State"),
                                         QStringLiteral("Summary"), QStringLiteral("Created"),
                                         QStringLiteral("By")});
-    m_table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+    m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    m_table->setColumnWidth(2, 285);
+    m_table->setColumnWidth(3, 172);
     m_table->verticalHeader()->hide();
     m_table->setShowGrid(false);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -487,9 +492,10 @@ DeploymentsPage::DeploymentsPage(application::Workspace &workspace, ThemeManager
     m_table->setHorizontalHeaderLabels({QStringLiteral("Started"), QStringLiteral("Node"),
                                         QStringLiteral("Outcome"), QStringLiteral("Stage"),
                                         QStringLiteral("Rehearsal"), QStringLiteral("Message")});
-    m_table->horizontalHeader()->setSectionResizeMode(5, QHeaderView::Stretch);
-    for (int column = 0; column < 5; ++column)
-        m_table->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    m_table->setColumnWidth(0, 172);
+    m_table->setColumnWidth(1, 156);
+    m_table->setColumnWidth(5, 245);
     m_table->verticalHeader()->hide();
     m_table->setShowGrid(false);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);

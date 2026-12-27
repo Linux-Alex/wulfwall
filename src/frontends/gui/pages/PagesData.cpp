@@ -468,9 +468,10 @@ NodesPage::NodesPage(application::Workspace &workspace, ThemeManager &theme,
         {QStringLiteral("Node"), QStringLiteral("Environment"), QStringLiteral("Connection"),
          QStringLiteral("Address"), QStringLiteral("Backend"), QStringLiteral("Kernel"),
          QStringLiteral("Last discovery")});
-    m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    for (int column = 1; column < 7; ++column)
-        m_table->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    m_table->setColumnWidth(0, 245);
+    for (int column = 1; column < m_table->columnCount(); ++column)
+        m_table->setColumnWidth(column, 132);
     m_table->verticalHeader()->hide();
     m_table->setShowGrid(false);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -578,9 +579,12 @@ DiscoveryPage::DiscoveryPage(application::Workspace &workspace, ThemeManager &th
     layout->addWidget(subtitle);
 
     m_table = new QTableWidget(0, 4);
-    m_table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    for (int column = 1; column < 4; ++column)
-        m_table->horizontalHeader()->setSectionResizeMode(column, QHeaderView::ResizeToContents);
+    m_table->setObjectName(QStringLiteral("DiscoveryTable"));
+    m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    m_table->setColumnWidth(0, 180);
+    m_table->setColumnWidth(1, 200);
+    m_table->setColumnWidth(2, 130);
+    m_table->setColumnWidth(3, 300);
     m_table->verticalHeader()->hide();
     m_table->setShowGrid(false);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
