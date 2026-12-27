@@ -13,6 +13,8 @@
 #include <QFrame>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPainterPath>
 #include <QToolBar>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -30,9 +32,39 @@
 namespace ww::gui {
 namespace {
 
-/// Side of the emblem on the dashboard: twice the 96 px used in a dialog, because the
-/// page has the room and the painted detail only reads at that size.
-constexpr int kDashboardEmblemSize = 192;
+constexpr int kDashboardEmblemSize = 140;
+
+class DashboardHero final : public QWidget {
+public:
+    using QWidget::QWidget;
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setRenderHint(QPainter::SmoothPixmapTransform);
+        QPainterPath outline;
+        outline.addRoundedRect(QRectF(rect()), 9, 9);
+        painter.setClipPath(outline);
+        painter.fillRect(rect(), QColor(0x07, 0x11, 0x20));
+        if (!m_background.isNull()) {
+            const QSizeF cropSize = QSizeF(size()).scaled(m_background.size(), Qt::KeepAspectRatio);
+            const QRectF crop((m_background.width() - cropSize.width()) / 2.0,
+                              (m_background.height() - cropSize.height()) * 0.43,
+                              cropSize.width(), cropSize.height());
+            painter.drawPixmap(QRectF(rect()), m_background, crop);
+        }
+        QLinearGradient scrim(0, 0, width() * 0.78, 0);
+        scrim.setColorAt(0, QColor(4, 12, 21, 228));
+        scrim.setColorAt(0.65, QColor(4, 12, 21, 150));
+        scrim.setColorAt(1, QColor(4, 12, 21, 0));
+        painter.fillRect(rect(), scrim);
+    }
+
+private:
+    QPixmap m_background{QStringLiteral(":/wulfwall/images/dashboard-hero.png")};
+};
 
 QString pageLabel(PageId id)
 {
@@ -133,27 +165,37 @@ DashboardPage::DashboardPage(application::Workspace &workspace, ThemeManager &th
     layout->setContentsMargins(16, 14, 16, 14);
     layout->setSpacing(12);
 
-    // The dashboard is the one place with room for the full painted emblem, so it is
-    // shown here rather than the small icon mark used in the sidebar and the task bar:
-    // centred, at twice the size that fits a dialog, with the title underneath.
-    auto *hero = new QVBoxLayout;
-    hero->setSpacing(6);
+    auto *hero = new DashboardHero;
+    hero->setObjectName(QStringLiteral("DashboardHero"));
+    hero->setMinimumHeight(190);
+    auto *heroLayout = new QHBoxLayout(hero);
+    heroLayout->setContentsMargins(24, 16, 24, 16);
+    heroLayout->setSpacing(18);
     m_emblem = new QLabel;
     m_emblem->setObjectName(QStringLiteral("DashboardEmblem"));
     m_emblem->setFixedSize(kDashboardEmblemSize, kDashboardEmblemSize);
-    m_emblem->setScaledContents(true);
     m_emblem->setAlignment(Qt::AlignCenter);
-    hero->addWidget(m_emblem, 0, Qt::AlignHCenter);
-    auto *header = new QLabel(pageTitle(PageId::Dashboard));
-    header->setProperty("role", "pageTitle");
-    header->setAlignment(Qt::AlignHCenter);
-    hero->addWidget(header, 0, Qt::AlignHCenter);
-    auto *subtitle = new QLabel(pageSubtitle(PageId::Dashboard));
-    subtitle->setProperty("role", "pageSubtitle");
+    heroLayout->addWidget(m_emblem, 0, Qt::AlignVCenter);
+
+    auto *intro = new QVBoxLayout;
+    intro->setSpacing(5);
+    intro->addStretch();
+    auto *heading = new QLabel(pageTitle(PageId::Dashboard));
+    heading->setObjectName(QStringLiteral("DashboardHeroTitle"));
+    QFont headingFont = heading->font();
+    headingFont.setPointSize(26);
+    headingFont.setBold(true);
+    heading->setFont(headingFont);
+    intro->addWidget(heading);
+
+    auto *subtitle = new QLabel(QStringLiteral("Firewall nodes, policy status, and recent activity"));
+    subtitle->setObjectName(QStringLiteral("DashboardHeroSubtitle"));
+    subtitle->setMaximumWidth(360);
     subtitle->setWordWrap(true);
-    subtitle->setAlignment(Qt::AlignHCenter);
-    hero->addWidget(subtitle, 0, Qt::AlignHCenter);
-    layout->addLayout(hero);
+    intro->addWidget(subtitle);
+    intro->addStretch();
+    heroLayout->addLayout(intro, 1);
+    layout->addWidget(hero);
     refreshIcons();
 
     auto *cards = new QGridLayout;
@@ -187,10 +229,11 @@ DashboardPage::DashboardPage(application::Workspace &workspace, ThemeManager &th
     m_nodeTable->setHorizontalHeaderLabels({QStringLiteral("Node"), QStringLiteral("Environment"),
                                             QStringLiteral("Connection"),
                                             QStringLiteral("Last discovery")});
-    m_nodeTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    m_nodeTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    m_nodeTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    m_nodeTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+    m_nodeTable->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    m_nodeTable->setColumnWidth(0, 168);
+    m_nodeTable->setColumnWidth(1, 120);
+    m_nodeTable->setColumnWidth(2, 132);
+    m_nodeTable->setColumnWidth(3, 150);
     m_nodeTable->verticalHeader()->hide();
     m_nodeTable->setShowGrid(false);
     m_nodeTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -214,11 +257,12 @@ void DashboardPage::refreshIcons()
 {
     if (m_emblem == nullptr)
         return;
-    const ThemeTokens &tokens = m_theme.tokens();
-    // Dark navy artwork on a dark page needs the pale plate; the light theme does not.
-    const QColor plate = tokens.dark ? IconProvider::emblemPlateColour() : QColor();
-    m_emblem->setPixmap(
-        m_icons.emblemPixmap(kDashboardEmblemSize, plate, devicePixelRatioF()));
+    QPixmap emblem(QStringLiteral(":/wulfwall/images/dashboard-emblem.png"));
+    const qreal scale = devicePixelRatioF();
+    const int pixels = qRound(kDashboardEmblemSize * scale);
+    emblem = emblem.scaled(pixels, pixels, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    emblem.setDevicePixelRatio(scale);
+    m_emblem->setPixmap(emblem);
 }
 
 void DashboardPage::refresh()
@@ -420,10 +464,12 @@ ObjectLibraryPage::ObjectLibraryPage(application::Workspace &workspace, ThemeMan
             m_details->clear();
             return;
         }
-        m_details->setText(QStringLiteral("%1 · %2 · %3")
-                               .arg(object->name, domain::objectTypeLabel(object->type),
-                                    object->description.isEmpty() ? QStringLiteral("no description")
-                                                                  : object->description));
+        QStringList details{object->name, domain::objectTypeLabel(object->type),
+                            object->isNodeSpecific() ? QStringLiteral("Node-specific")
+                                                     : QStringLiteral("Shared")};
+        if (!object->description.isEmpty())
+            details.append(object->description);
+        m_details->setText(details.join(QStringLiteral(" · ")));
     });
 }
 

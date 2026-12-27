@@ -865,6 +865,12 @@ void MainWindow::restoreLayout()
     const QByteArray state = settings.value(QStringLiteral("ui/windowState")).toByteArray();
     if (!state.isEmpty())
         restoreState(state);
+    if (!settings.value(QStringLiteral("ui/rightObjectDockDefault"), false).toBool()
+        && !m_objectDock->isFloating() && dockWidgetArea(m_objectDock) == Qt::LeftDockWidgetArea) {
+        const bool hidden = m_objectDock->isHidden();
+        addDockWidget(Qt::RightDockWidgetArea, m_objectDock);
+        m_objectDock->setHidden(hidden);
+    }
 }
 
 void MainWindow::saveLayout() const
@@ -872,6 +878,7 @@ void MainWindow::saveLayout() const
     QSettings settings = guiSettings();
     settings.setValue(QStringLiteral("ui/geometry"), saveGeometry());
     settings.setValue(QStringLiteral("ui/windowState"), saveState());
+    settings.setValue(QStringLiteral("ui/rightObjectDockDefault"), true);
     settings.setValue(QStringLiteral("ui/page"), static_cast<int>(m_currentPage));
     settings.setValue(QStringLiteral("ui/node"), m_nodeId.isNull() ? QString() : core::uuidToString(m_nodeId));
 }
@@ -982,7 +989,7 @@ void MainWindow::refreshNavigation()
         }
         const bool active = row == m_navigation->currentRow();
         item->setIcon(
-            m_icons.icon(QString::fromUtf8(entry.icon), active ? tokens.accent : tokens.textDim, 18));
+            m_icons.icon(QString::fromUtf8(entry.icon), active ? tokens.accent : (tokens.dark ? tokens.textDim : tokens.text), 18));
         // Set the label colour explicitly instead of relying on the stylesheet's
         // ::item colour: item data always wins, so the contrast cannot be lost to
         // a stylesheet/palette interaction (which made the labels unreadable).

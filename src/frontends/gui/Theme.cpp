@@ -55,8 +55,8 @@ void fillLight(ThemeTokens &t)
     t.borderStrong = hex(0xc0c5cd);
     t.text = hex(0x1f242b);
     t.textDim = hex(0x59606b);
-    t.textFaint = hex(0x878e99);
-    t.accent = hex(0x1f6feb);
+    t.textFaint = hex(0x666d77);
+    t.accent = hex(0x1558b0);
     t.accentHover = hex(0x3b83f2);
     t.accentText = hex(0xffffff);
     t.selection = hex(0xd8e6fb);
@@ -338,6 +338,20 @@ QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QComboBox {
     padding: 5px 8px;
     selection-background-color: %%accent%%;
     selection-color: %%accentText%%;
+}
+QLineEdit#ObjectLibrarySearch {
+    border-left: none;
+    border-right: none;
+    border-radius: 0;
+    padding: 6px 10px;
+}
+QLabel#DashboardHeroTitle {
+    color: #f3f7ff;
+    background: transparent;
+}
+QLabel#DashboardHeroSubtitle {
+    color: #ccdaec;
+    background: transparent;
 }
 QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus, QSpinBox:focus, QComboBox:focus {
     border-color: %%accent%%;
