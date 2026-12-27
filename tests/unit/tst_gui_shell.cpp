@@ -781,6 +781,19 @@ void TestGuiShell::deployDialogGatesTheLiveBackend()
     // Back to the simulation: consent no longer applies.
     combo->setCurrentIndex(0);
     QVERIFY(deploy->isEnabled());
+
+    for (const domain::Node &node : workspace->nodeList()) {
+        if (node.isLocal)
+            continue;
+        DeployPreviewDialog remote(*workspace, theme, icons, node.id);
+        auto *remoteBackend = remote.findChild<QComboBox *>(QStringLiteral("DeployBackendCombo"));
+        auto *remoteDeploy = remote.findChild<QAbstractButton *>(QStringLiteral("DeployButton"));
+        QVERIFY(remoteBackend);
+        QVERIFY(remoteDeploy);
+        QCOMPARE(remoteBackend->count(), 1);
+        QCOMPARE(remoteBackend->currentData().toString(), QStringLiteral("mock"));
+        QVERIFY(remoteDeploy->isHidden());
+    }
 }
 
 void TestGuiShell::collapsingASectionKeepsHeadersReadable()

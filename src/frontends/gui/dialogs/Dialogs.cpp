@@ -862,7 +862,9 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
     Q_UNUSED(theme);
     Q_UNUSED(icons);
     const domain::Node *node = m_workspace.findNode(m_nodeId);
-    setWindowTitle(QStringLiteral("Deploy to %1")
+    const bool localTarget = node && node->isLocal;
+    setWindowTitle((localTarget ? QStringLiteral("Deploy to %1")
+                                : QStringLiteral("Rehearse deployment for %1"))
                        .arg(node != nullptr ? node->displayName : QStringLiteral("node")));
     resize(880, 660);
 
@@ -901,7 +903,7 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
     auto *backendCombo = new QComboBox;
     backendCombo->addItem(QStringLiteral("Simulated — rehearse in a private sandbox"),
                           QStringLiteral("mock"));
-    if (node != nullptr && node->isLocal)
+    if (localTarget)
         backendCombo->addItem(QStringLiteral("Live nftables — this machine's kernel"),
                               QStringLiteral("nftables"));
     backendLayout->addWidget(backendCombo);
@@ -925,8 +927,7 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
                        "created, replaced or deleted — the rest of the ruleset is left alone. The "
                        "candidate is validated with \"nft -c\" before anything is applied and an "
                        "independent rollback restores the previous configuration if this "
-                       "application disappears. Rules become active immediately: Wulfwall does "
-                       "not talk to a remote host yet, so the target is always this machine."));
+                       "application disappears. Rules become active immediately on this machine."));
     backendLayout->addWidget(liveNote);
     auto *consentBox = new QCheckBox(
         QStringLiteral("I understand that the deployed rules take effect on this machine now"));
@@ -941,10 +942,11 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
                                            QDialogButtonBox::AcceptRole);
     deployButton->setProperty("accent", true);
     deployButton->setObjectName(QStringLiteral("DeployButton"));
+    deployButton->setVisible(localTarget);
     auto *closeButton = buttons->addButton(QDialogButtonBox::Close);
     layout->addWidget(buttons);
 
-    const bool production = node != nullptr && node->isProduction();
+    const bool production = localTarget && node->isProduction();
     // Approval gate: a production target only accepts an approved revision, so the
     // dialog states that up front instead of failing inside the engine.
     if (production) {
@@ -1024,6 +1026,7 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
     // revision instead of capturing a new one.
     auto *captureBox = new QCheckBox(QStringLiteral("Capture the current draft as a new revision"));
     captureBox->setChecked(true);
+    captureBox->setVisible(localTarget);
     layout->insertWidget(layout->count() - 2, captureBox);
 
     const auto runDeployment = [this, stages, diffView, buttons, deployButton, captureBox,
@@ -1061,8 +1064,8 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
         request.dryRun = dryRun;
         request.confirmationPhrase = confirmPhrase;
         const domain::Node *targetNode = m_workspace.findNode(m_nodeId);
-        request.requireApproval =
-            targetNode != nullptr && application::Workspace::approvalRequired(*targetNode);
+        request.requireApproval = !dryRun && targetNode != nullptr
+            && application::Workspace::approvalRequired(*targetNode);
         if (!dryRun && captureBox->isChecked()) {
             const auto captured =
                 m_workspace.captureRevision(QStringLiteral("captured for deployment"));
