@@ -712,8 +712,9 @@ void PolicyEditorPage::filterByObject(const core::Uuid &objectId)
     }
     updateSectionSpans();
     updateActions();
-    emit statusMessage(QStringLiteral("Showing rules that use %1")
-                           .arg(m_workspace.objectName(objectId)));
+    if (!objectId.isNull())
+        emit statusMessage(QStringLiteral("Showing rules that use %1")
+                               .arg(m_workspace.objectName(objectId)));
 }
 
 void PolicyEditorPage::clearObjectFilter()

@@ -603,6 +603,30 @@ DiscoveryPage::DiscoveryPage(application::Workspace &workspace, ThemeManager &th
 
     m_table = new QTableWidget(0, 4);
     m_table->setObjectName(QStringLiteral("DiscoveryTable"));
+    QStringList headers;
+    switch (m_section) {
+    case PageId::Interfaces:
+        headers = {tr("Interface"), tr("Kind"), tr("State"), tr("Addresses")};
+        break;
+    case PageId::Docker:
+        headers = {tr("Container"), tr("Image"), tr("Addresses"), tr("Published ports")};
+        break;
+    case PageId::Routing:
+        headers = {tr("Destination"), tr("Gateway"), tr("Device"), tr("Metric")};
+        break;
+    case PageId::Vpn:
+        headers = {tr("Interface"), tr("Public key"), tr("Listen port"), tr("Peers")};
+        break;
+    case PageId::Proxies:
+        headers = {tr("Software"), tr("Config root"), tr("Host names"), tr("Backends")};
+        break;
+    case PageId::Monitoring:
+        headers = {tr("Protocol"), tr("Local address"), tr("Port"), tr("Process")};
+        break;
+    default:
+        break;
+    }
+    m_table->setHorizontalHeaderLabels(headers);
     m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     m_table->setColumnWidth(0, 180);
     m_table->setColumnWidth(1, 200);
@@ -647,10 +671,6 @@ void DiscoveryPage::refresh()
                         .arg(local->lastDiscoveryAt.toString(Qt::ISODate), local->displayName));
 
     const core::Uuid nodeId = local->id;
-    const auto setHeaders = [this](const QStringList &headers) {
-        m_table->setColumnCount(headers.size());
-        m_table->setHorizontalHeaderLabels(headers);
-    };
     const auto addRow = [this](const QStringList &values) {
         const int row = m_table->rowCount();
         m_table->insertRow(row);
@@ -660,8 +680,6 @@ void DiscoveryPage::refresh()
 
     switch (m_section) {
     case PageId::Interfaces: {
-        setHeaders({QStringLiteral("Interface"), QStringLiteral("Kind"), QStringLiteral("State"),
-                    QStringLiteral("Addresses")});
         if (const auto interfaces = m_workspace.discovery().interfaces(nodeId)) {
             for (const domain::DiscoveredInterface &iface : *interfaces) {
                 QStringList addresses;
@@ -677,8 +695,6 @@ void DiscoveryPage::refresh()
         break;
     }
     case PageId::Docker: {
-        setHeaders({QStringLiteral("Container"), QStringLiteral("Image"),
-                    QStringLiteral("Addresses"), QStringLiteral("Published ports")});
         if (const auto containers = m_workspace.discovery().containers(nodeId)) {
             for (const domain::DiscoveredContainer &container : *containers) {
                 addRow({container.name,
@@ -695,8 +711,6 @@ void DiscoveryPage::refresh()
         break;
     }
     case PageId::Routing: {
-        setHeaders({QStringLiteral("Destination"), QStringLiteral("Gateway"),
-                    QStringLiteral("Device"), QStringLiteral("Metric")});
         // Routes come from the last discovery payload.
         const auto runs = m_workspace.discovery().recentRuns(nodeId, 1);
         if (runs && !runs->isEmpty()) {
@@ -712,8 +726,6 @@ void DiscoveryPage::refresh()
         break;
     }
     case PageId::Vpn: {
-        setHeaders({QStringLiteral("Interface"), QStringLiteral("Public key"),
-                    QStringLiteral("Listen port"), QStringLiteral("Peers")});
         const auto runs = m_workspace.discovery().recentRuns(nodeId, 1);
         if (runs && !runs->isEmpty()) {
             const auto payload = m_workspace.discovery().loadRunPayload(runs->first().id);
@@ -740,8 +752,6 @@ void DiscoveryPage::refresh()
         break;
     }
     case PageId::Proxies: {
-        setHeaders({QStringLiteral("Software"), QStringLiteral("Config root"),
-                    QStringLiteral("Host names"), QStringLiteral("Backends")});
         const auto runs = m_workspace.discovery().recentRuns(nodeId, 1);
         if (runs && !runs->isEmpty()) {
             const auto payload = m_workspace.discovery().loadRunPayload(runs->first().id);
@@ -762,8 +772,6 @@ void DiscoveryPage::refresh()
         break;
     }
     case PageId::Monitoring: {
-        setHeaders({QStringLiteral("Protocol"), QStringLiteral("Local address"),
-                    QStringLiteral("Port"), QStringLiteral("Process")});
         const auto runs = m_workspace.discovery().recentRuns(nodeId, 1);
         if (runs && !runs->isEmpty()) {
             const auto payload = m_workspace.discovery().loadRunPayload(runs->first().id);
@@ -784,10 +792,8 @@ void DiscoveryPage::refresh()
         }
         break;
     }
-    default: {
-        setHeaders({QStringLiteral("Item"), QStringLiteral("Value"), QString(), QString()});
+    default:
         break;
-    }
     }
 }
 

@@ -633,10 +633,8 @@ SettingsPage::SettingsPage(application::Workspace &workspace, ThemeManager &them
     auto *safety = new QGroupBox(QStringLiteral("Deployment safety"));
     auto *safetyLayout = new QVBoxLayout(safety);
     auto *note = new QLabel(QStringLiteral(
-        "This build ships the simulated nftables backend only: deployments rehearse the full "
-        "staged workflow (lock, drift check, backup, armed rollback, verification) without "
-        "touching the host firewall. Production targets additionally require typing the node "
-        "name. A real backend is the next milestone."));
+        "The desktop can rehearse any node's policy in a sandbox. Applying rules to this "
+        "workstation requires selecting the live backend and confirming that it is the target."));
     note->setWordWrap(true);
     note->setProperty("role", "dim");
     safetyLayout->addWidget(note);
