@@ -286,8 +286,13 @@ void MainWindow::buildUi()
     sidebarLayout->addWidget(m_navigation, 1);
     centralLayout->addWidget(sidebar);
 
+    auto *workspacePane = new QWidget;
+    auto *workspaceLayout = new QVBoxLayout(workspacePane);
+    workspaceLayout->setContentsMargins(0, 0, 0, 0);
+    workspaceLayout->setSpacing(0);
     m_pages = new QStackedWidget;
-    centralLayout->addWidget(m_pages, 1);
+    workspaceLayout->addWidget(m_pages, 1);
+    centralLayout->addWidget(workspacePane, 1);
     setCentralWidget(central);
 
     connect(m_navigation, &QListWidget::currentRowChanged, this, [this](int row) {
@@ -302,7 +307,7 @@ void MainWindow::buildUi()
     buildPages();
     buildDocks();
     buildMenus();
-    buildNodeBar();
+    buildNodeBar(*workspaceLayout);
     buildStatusBar();
     refreshNavigation();
     refreshIcons();
@@ -664,9 +669,10 @@ void MainWindow::buildMenus()
     connect(about, &QAction::triggered, this, &MainWindow::aboutDialog);
 }
 
-void MainWindow::buildNodeBar()
+void MainWindow::buildNodeBar(QVBoxLayout &layout)
 {
-    m_nodeBar = addToolBar(QStringLiteral("Firewall node"));
+    m_nodeBar = new QToolBar(QStringLiteral("Firewall node"));
+    layout.insertWidget(0, m_nodeBar);
     m_nodeBar->setObjectName(QStringLiteral("NodeToolBar"));
     m_nodeBar->setMovable(false);
     m_nodeBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);

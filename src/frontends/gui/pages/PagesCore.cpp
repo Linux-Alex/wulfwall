@@ -179,9 +179,12 @@ DashboardPage::DashboardPage(application::Workspace &workspace, ThemeManager &th
     m_emblem->setAlignment(Qt::AlignCenter);
     heroLayout->addWidget(m_emblem, 0, Qt::AlignVCenter);
 
-    auto *intro = new QVBoxLayout;
+    auto *copy = new QWidget;
+    copy->setObjectName(QStringLiteral("DashboardHeroCopy"));
+    copy->setMaximumWidth(360);
+    auto *intro = new QVBoxLayout(copy);
+    intro->setContentsMargins(16, 12, 16, 12);
     intro->setSpacing(5);
-    intro->addStretch();
     auto *heading = new QLabel(pageTitle(PageId::Dashboard));
     heading->setObjectName(QStringLiteral("DashboardHeroTitle"));
     QFont headingFont = heading->font();
@@ -195,8 +198,8 @@ DashboardPage::DashboardPage(application::Workspace &workspace, ThemeManager &th
     subtitle->setMaximumWidth(360);
     subtitle->setWordWrap(true);
     intro->addWidget(subtitle);
-    intro->addStretch();
-    heroLayout->addLayout(intro, 1);
+    heroLayout->addWidget(copy, 0, Qt::AlignVCenter);
+    heroLayout->addStretch();
     layout->addWidget(hero);
     refreshIcons();
 
@@ -228,6 +231,7 @@ DashboardPage::DashboardPage(application::Workspace &workspace, ThemeManager &th
     auto *nodesGroup = new QGroupBox(QStringLiteral("Nodes"));
     auto *nodesLayout = new QVBoxLayout(nodesGroup);
     m_nodeTable = new QTableWidget(0, 4);
+    m_nodeTable->setObjectName(QStringLiteral("DashboardNodeTable"));
     m_nodeTable->setHorizontalHeaderLabels({QStringLiteral("Node"), QStringLiteral("Environment"),
                                             QStringLiteral("Connection"),
                                             QStringLiteral("Last discovery")});
@@ -246,6 +250,7 @@ DashboardPage::DashboardPage(application::Workspace &workspace, ThemeManager &th
     auto *activityGroup = new QGroupBox(QStringLiteral("Recent activity"));
     auto *activityLayout = new QVBoxLayout(activityGroup);
     m_activity = new QListWidget;
+    m_activity->setObjectName(QStringLiteral("DashboardRecentActivity"));
     activityLayout->addWidget(m_activity);
     splitter->addWidget(activityGroup);
     splitter->setStretchFactor(0, 3);

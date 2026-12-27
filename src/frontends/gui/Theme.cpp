@@ -8,7 +8,6 @@
 #include <QApplication>
 #include <QPalette>
 #include <QSettings>
-#include <QStyleFactory>
 #include <QWidget>
 
 namespace ww::gui {
@@ -301,6 +300,10 @@ QTableView#AuditTrailTable {
     border: none;
     border-radius: 0;
 }
+QTableWidget#DashboardNodeTable, QListWidget#DashboardRecentActivity {
+    border: none;
+    background: transparent;
+}
 QTableView::item, QTreeView::item {
     padding: 2px 6px;
     border: none;
@@ -352,6 +355,10 @@ QLineEdit#ObjectLibrarySearch {
 QLabel#DashboardHeroTitle {
     color: #f3f7ff;
     background: transparent;
+}
+QWidget#DashboardHeroCopy {
+    background: rgba(4, 12, 21, 225);
+    border-radius: 6px;
 }
 QLabel#DashboardHeroSubtitle {
     color: #ccdaec;
@@ -464,38 +471,6 @@ QStatusBar::item {
     border: none;
 }
 
-/* ------------------------------------------------------------- scrollbar - */
-QScrollBar:vertical {
-    background: transparent;
-    width: 11px;
-    margin: 0;
-}
-QScrollBar::handle:vertical {
-    background: %%borderStrong%%;
-    border-radius: 5px;
-    min-height: 28px;
-}
-QScrollBar::handle:vertical:hover {
-    background: %%textFaint%%;
-}
-QScrollBar:horizontal {
-    background: transparent;
-    height: 11px;
-    margin: 0;
-}
-QScrollBar::handle:horizontal {
-    background: %%borderStrong%%;
-    border-radius: 5px;
-    min-width: 28px;
-}
-QScrollBar::add-line, QScrollBar::sub-line {
-    height: 0;
-    width: 0;
-}
-QScrollBar::add-page, QScrollBar::sub-page {
-    background: transparent;
-}
-
 /* -------------------------------------------------------------- splitter - */
 QSplitter::handle {
     background: %%border%%;
@@ -586,8 +561,6 @@ void ThemeManager::apply(ThemeMode mode, Density density)
     rebuildTokens();
 
     if (auto *app = qobject_cast<QApplication *>(QCoreApplication::instance())) {
-        app->setStyle(QStyleFactory::create(QStringLiteral("Fusion")));
-
         QPalette palette;
         const ThemeTokens &t = m_tokens;
         palette.setColor(QPalette::Window, t.window);

@@ -23,6 +23,7 @@ class QToolBar;
 class QLabel;
 class QListWidget;
 class QStackedWidget;
+class QVBoxLayout;
 
 namespace ww::gui {
 
@@ -50,7 +51,7 @@ private:
     /// Remember an action so its icon can be re-tinted on a theme change.
     void bindIcon(QAction *action, const QString &iconName);
     void buildMenus();
-    void buildNodeBar();
+    void buildNodeBar(QVBoxLayout &layout);
     void refreshNodeSelector();
     void selectNode(const core::Uuid &nodeId);
     void selectAccessPolicyForNode();
