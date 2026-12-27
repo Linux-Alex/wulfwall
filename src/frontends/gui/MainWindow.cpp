@@ -409,7 +409,6 @@ void MainWindow::buildDocks()
     addDockWidget(Qt::RightDockWidgetArea, m_objectDock);
     // The library is also a full page; the dock shows the same widget so drag and
     // drop always works from wherever the operator is.
-    Q_UNUSED(tokens);
 
     m_validationDock = new QDockWidget(QStringLiteral("Validation"), this);
     m_validationDock->setObjectName(QStringLiteral("ValidationDock"));
@@ -456,7 +455,9 @@ void MainWindow::buildDocks()
     addDockWidget(Qt::BottomDockWidgetArea, m_logDock);
 
     tabifyDockWidget(m_validationDock, m_inspectorDock);
-    m_validationDock->raise();
+    m_validationDock->hide();
+    m_inspectorDock->hide();
+    m_logDock->hide();
 
     // Every panel gets our own title bar, so the close control is a plain ✕ instead
     // of whatever glyph the platform style draws inside a themed frame.
@@ -876,6 +877,8 @@ void MainWindow::restoreLayout()
     const QByteArray state = settings.value(QStringLiteral("ui/windowState")).toByteArray();
     if (!state.isEmpty())
         restoreState(state);
+    else
+        resizeDocks({m_objectDock}, {305}, Qt::Horizontal);
     if (!settings.value(QStringLiteral("ui/rightObjectDockDefault"), false).toBool()
         && !m_objectDock->isFloating() && dockWidgetArea(m_objectDock) == Qt::LeftDockWidgetArea) {
         const bool hidden = m_objectDock->isHidden();

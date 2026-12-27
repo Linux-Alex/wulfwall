@@ -19,6 +19,7 @@
 #include <QNativeGestureEvent>
 #include <QScrollBar>
 #include <QShowEvent>
+#include <QSignalBlocker>
 #include <QWheelEvent>
 
 #include <cmath>
@@ -488,8 +489,9 @@ NodesPage::NodesPage(application::Workspace &workspace, ThemeManager &theme,
     m_detail = new QLabel;
     m_detail->setWordWrap(true);
     m_detail->setProperty("role", "dim");
-    layout->addWidget(m_detail, 1);
+    layout->addWidget(m_detail);
 
+    connect(m_table, &QTableWidget::itemSelectionChanged, this, &NodesPage::updateDetails);
     connect(discover, &QPushButton::clicked, this, [this] {
         const int row = m_table->currentRow();
         if (row < 0)
@@ -510,12 +512,18 @@ void NodesPage::refreshIcons()
 void NodesPage::refresh()
 {
     const ThemeTokens &tokens = m_theme.tokens();
+    const QSignalBlocker blocker(m_table);
+    const auto *selected = m_table->item(m_table->currentRow(), 0);
+    const QString selectedId = selected ? selected->data(Qt::UserRole).toString() : QString();
     m_table->setRowCount(0);
+    int currentRow = 0;
     for (const domain::Node &node : m_workspace.nodeList()) {
         const int row = m_table->rowCount();
         m_table->insertRow(row);
         auto *nameItem = new QTableWidgetItem(node.displayName);
         nameItem->setData(Qt::UserRole, core::uuidToString(node.id));
+        if (nameItem->data(Qt::UserRole).toString() == selectedId)
+            currentRow = row;
         nameItem->setIcon(m_icons.icon(node.isLocal ? QStringLiteral("action-terminal")
                                                     : QStringLiteral("nav-nodes"),
                                        tokens.textDim, 14));
@@ -536,26 +544,41 @@ void NodesPage::refresh()
                                                   ? node.lastDiscoveryAt.toString(Qt::ISODate)
                                                   : QStringLiteral("never")));
     }
-    if (m_workspace.nodeList().isEmpty()) {
-        m_detail->setText(QStringLiteral("No nodes yet."));
+    if (m_table->rowCount() > 0)
+        m_table->selectRow(currentRow);
+    updateDetails();
+}
+
+void NodesPage::updateDetails()
+{
+    const auto *selection = m_table->item(m_table->currentRow(), 0);
+    const auto *node = selection
+        ? m_workspace.findNode(core::uuidFromStringOrNil(selection->data(Qt::UserRole).toString()))
+        : nullptr;
+    if (!node) {
+        m_detail->setText(QStringLiteral("Select a firewall to see its capabilities."));
         return;
     }
-    const domain::Node &first = m_workspace.nodeList().first();
+    const auto &found = node->capabilities;
     QStringList capabilities;
-    if (first.capabilities.nftables)
+    if (found.nftables)
         capabilities.append(QStringLiteral("nftables"));
-    if (first.capabilities.iptablesNft)
+    if (found.iptablesNft)
         capabilities.append(QStringLiteral("iptables-nft"));
-    if (first.capabilities.iptablesLegacy)
+    if (found.iptablesLegacy)
         capabilities.append(QStringLiteral("iptables-legacy"));
-    if (first.capabilities.docker)
+    if (found.docker)
         capabilities.append(QStringLiteral("docker"));
-    if (first.capabilities.wireguard)
+    if (found.wireguard)
         capabilities.append(QStringLiteral("wireguard"));
-    if (first.capabilities.nginx)
+    if (found.nginx)
         capabilities.append(QStringLiteral("nginx"));
+    if (found.apache)
+        capabilities.append(QStringLiteral("Apache"));
+    if (found.caddy)
+        capabilities.append(QStringLiteral("Caddy"));
     m_detail->setText(QStringLiteral("Capabilities on %1: %2")
-                          .arg(first.displayName,
+                          .arg(node->displayName,
                                capabilities.isEmpty() ? QStringLiteral("not yet discovered")
                                                       : capabilities.join(QStringLiteral(", "))));
 }

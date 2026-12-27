@@ -115,6 +115,8 @@ signals:
     void discoverRequested(const core::Uuid &nodeId);
 
 private:
+    void updateDetails();
+
     application::Workspace &m_workspace;
     ThemeManager &m_theme;
     const IconProvider &m_icons;
