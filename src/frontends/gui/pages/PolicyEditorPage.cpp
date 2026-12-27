@@ -8,6 +8,7 @@
 #include "domain/BuiltinObjects.h"
 
 #include <QApplication>
+#include <QActionGroup>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -318,11 +319,17 @@ void PolicyTableView::mouseDoubleClickEvent(QMouseEvent *event)
         emit sectionToggleRequested(index.row());
         return;
     }
-    // Double click on any part of a rule opens its properties. Picking replacement
-    // objects is available from the same dialog and from the context menu, but it is
-    // not the default action.
     if (policyModel != nullptr) {
-        emit ruleActivated(index.row());
+        const auto column = index.column();
+        if (column == PolicyTableModel::Action || column == PolicyTableModel::Logging
+            || column == PolicyTableModel::Schedule) {
+            emit cellOptionsRequested(index, viewport()->mapToGlobal(visualRect(index).bottomLeft()));
+        } else if (const ChipHit hit = chipAt(event->position().toPoint());
+                   hit.valid && hit.objectId != domain::anyObjectId()) {
+            emit objectActivated(hit.objectId);
+        } else {
+            emit ruleActivated(index.row());
+        }
         return;
     }
     QTableView::mouseDoubleClickEvent(event);
@@ -375,10 +382,11 @@ void PolicyEditorPage::buildUi()
     m_summary->setContentsMargins(10, 4, 10, 6);
     layout->addWidget(m_summary);
 
-    // Double click on a rule opens its properties dialog (object picking lives
-    // inside that dialog and in the context menu).
+    // The view resolves whether the pointer hit a chip, a quick-edit cell or the rule.
     connect(m_view, &PolicyTableView::ruleActivated, this,
             [this](int row) { showRuleProperties(row); });
+    connect(m_view, &PolicyTableView::objectActivated, this, &PolicyEditorPage::editObject);
+    connect(m_view, &PolicyTableView::cellOptionsRequested, this, &PolicyEditorPage::showCellOptions);
     connect(m_view, &PolicyTableView::chipDragStarted, this, [this](const core::Uuid &) {
         emit statusMessage(QStringLiteral("Dragging one object; drop it on a column of a rule"));
     });
@@ -410,8 +418,8 @@ void PolicyEditorPage::buildUi()
             [this](const QPoint &position) { showContextMenu(position); });
     // Object columns advertise their contents in a tooltip; the chips are already
     // click-through, so a double click opens the picker and a right click the menu.
-    m_view->setToolTip(QStringLiteral("Drag objects here from the object library, or "
-                                      "double-click a cell to pick them. Right-click for more."));
+    m_view->setToolTip(QStringLiteral("Double-click an object to edit it or a rule cell to change it. "
+                                      "Drag objects from the library to add them."));
 
     buildToolBar(m_toolBar);
     refresh();
@@ -435,6 +443,7 @@ void PolicyEditorPage::buildToolBar(QToolBar *toolBar)
     };
 
     m_policySelector = new QComboBox;
+    m_policySelector->setObjectName(QStringLiteral("AccessPolicySelector"));
     m_policySelector->setMinimumWidth(220);
     m_policySelector->setToolTip(QStringLiteral("Active policy"));
     m_toolBar->addWidget(m_policySelector);
@@ -800,6 +809,83 @@ bool PolicyEditorPage::moveSelectedRules(int delta)
     return ok;
 }
 
+void PolicyEditorPage::editObject(const core::Uuid &objectId)
+{
+    const domain::NetworkObject *target = m_workspace.findObject(objectId);
+    if (target == nullptr || target->id == domain::anyObjectId())
+        return;
+    const auto original = *target;
+    ObjectEditorDialog dialog(m_workspace, m_theme, m_icons,
+                              ObjectEditorDialog::Mode::Edit, original, this);
+    if (dialog.exec() == QDialog::Accepted) {
+        (void)m_undo.execute(std::make_unique<application::ObjectCommand>(
+            m_workspace, application::ObjectCommand::Mode::Update, original, dialog.result()));
+    }
+}
+
+void PolicyEditorPage::showCellOptions(const QModelIndex &index, const QPoint &globalPosition)
+{
+    const domain::Rule *rule = m_model->ruleAt(index.row());
+    if (rule == nullptr)
+        return;
+
+    const domain::Rule original = *rule;
+    QMenu menu(this);
+    QActionGroup group(&menu);
+    group.setExclusive(true);
+    const auto add = [&menu, &group](const QString &label, bool checked, const QVariant &value) {
+        QAction *action = menu.addAction(label);
+        action->setCheckable(true);
+        action->setChecked(checked);
+        action->setData(value);
+        group.addAction(action);
+    };
+
+    if (index.column() == PolicyTableModel::Action) {
+        for (const auto action : {domain::RuleAction::Allow, domain::RuleAction::Deny,
+                                  domain::RuleAction::Reject}) {
+            const int value = static_cast<int>(action);
+            add(domain::ruleActionTable.labelOf(value), action == original.action, value);
+        }
+    } else if (index.column() == PolicyTableModel::Logging) {
+        for (const auto logging : {domain::LogMode::None, domain::LogMode::Connections,
+                                   domain::LogMode::Packets, domain::LogMode::Both}) {
+            const int value = static_cast<int>(logging);
+            add(domain::logModeTable.labelOf(value), logging == original.logging, value);
+        }
+    } else {
+        add(QStringLiteral("Always"), original.scheduleId.isNull(), QString());
+        for (const domain::NetworkObject &object : m_workspace.objectList()) {
+            if (object.type == domain::ObjectType::Schedule
+                && (!object.isNodeSpecific() || object.nodeId == m_nodeId)) {
+                add(object.name, original.scheduleId == object.id, core::uuidToString(object.id));
+            }
+        }
+    }
+
+    QAction *action = menu.exec(globalPosition);
+    if (action == nullptr)
+        return;
+    const auto *current = m_workspace.policy().findRule(original.id);
+    if (current == nullptr)
+        return;
+    domain::Rule updated = *current;
+    if (index.column() == PolicyTableModel::Action) {
+        updated.action = static_cast<domain::RuleAction>(action->data().toInt());
+        if (updated.action == current->action)
+            return;
+    } else if (index.column() == PolicyTableModel::Logging) {
+        updated.logging = static_cast<domain::LogMode>(action->data().toInt());
+        if (updated.logging == current->logging)
+            return;
+    } else {
+        updated.scheduleId = core::uuidFromStringOrNil(action->data().toString());
+        if (updated.scheduleId == current->scheduleId)
+            return;
+    }
+    (void)m_model->updateRule(*current, updated);
+}
+
 void PolicyEditorPage::showContextMenu(const QPoint &position)
 {
     const QModelIndex index = m_view->indexAt(position);
@@ -821,19 +907,8 @@ void PolicyEditorPage::showContextMenu(const QPoint &position)
                 QAction *editObject = menu.addAction(
                     QStringLiteral("Edit \"%1\"...")
                         .arg(object != nullptr ? object->name : QStringLiteral("object")));
-                connect(editObject, &QAction::triggered, this, [this, chip] {
-                    const domain::NetworkObject *target = m_workspace.findObject(chip.objectId);
-                    if (target == nullptr)
-                        return;
-                    ObjectEditorDialog dialog(m_workspace, m_theme, m_icons,
-                                              ObjectEditorDialog::Mode::Edit, *target, this);
-                    if (dialog.exec() != QDialog::Accepted)
-                        return;
-                    (void)m_undo.execute(std::make_unique<application::ObjectCommand>(
-                        m_workspace, application::ObjectCommand::Mode::Update, *target,
-                        dialog.result()));
-                    m_model->refresh();
-                });
+                connect(editObject, &QAction::triggered, this,
+                        [this, chip] { this->editObject(chip.objectId); });
                 QAction *removeChip = menu.addAction(QStringLiteral("Remove this object"));
                 connect(removeChip, &QAction::triggered, this, [this, chip] {
                     (void)m_model->removeObjectFromRule(chip.index.row(),

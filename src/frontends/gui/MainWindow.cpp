@@ -630,9 +630,7 @@ void MainWindow::buildMenus()
     });
     QAction *preview = policyMenu->addAction(QStringLiteral("Preview generated configuration"));
     m_previewAction = preview;
-    connect(preview, &QAction::triggered, this, [this] {
-        showPage(PageId::AccessPolicies);
-    });
+    connect(preview, &QAction::triggered, m_policyEditor, &PolicyEditorPage::exportPreview);
     policyMenu->addSeparator();
     m_deployAction = policyMenu->addAction(
         m_icons.icon(QStringLiteral("action-deploy"), tokens.text, 16),

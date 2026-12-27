@@ -53,6 +53,8 @@ private:
 signals:
     /// A rule was activated (double click). The page opens its properties.
     void ruleActivated(int row);
+    void objectActivated(const core::Uuid &objectId);
+    void cellOptionsRequested(const QModelIndex &index, const QPoint &globalPosition);
     /// A section header was double-clicked. The page owns the toggle, because
     /// collapsing changes the row layout (spans and heights) as well as the model.
     void sectionToggleRequested(int row);
@@ -110,6 +112,8 @@ private:
     void updateSectionSpans();
     void updateActions();
     void showRuleProperties(int row);
+    void editObject(const core::Uuid &objectId);
+    void showCellOptions(const QModelIndex &index, const QPoint &globalPosition);
     void showContextMenu(const QPoint &position);
     void insertRuleAtSelection(bool above);
     [[nodiscard]] bool moveSelectedRules(int delta);
@@ -121,10 +125,10 @@ public:
     /// header stays visible so the policy structure remains readable.
     void filterByObject(const core::Uuid &objectId);
     void clearObjectFilter();
+    void exportPreview();
 
 private:
     void applyObjectDropFromLibrary();
-    void exportPreview();
 
     application::Workspace &m_workspace;
     core::Uuid m_nodeId;
