@@ -82,6 +82,9 @@ core::Status insertDemoDiscovery(Workspace &workspace, domain::Node node, const 
         {"database", "postgres:17", "10.20.40.22"},
         {"cache", "redis:7-alpine", "10.20.40.23"},
         {"metrics", "prom/prometheus", "10.20.40.31"},
+        {"partner-proxy", "caddy:2", "10.20.40.40"},
+        {"partner-portal", "nginx:1.28-alpine", "10.20.40.41"},
+        {"remote-access", "lscr.io/linuxserver/wireguard", "10.20.40.50"},
     };
     for (const auto &sample : containers) {
         domain::DiscoveredContainer container;
@@ -110,6 +113,48 @@ core::Status insertDemoDiscovery(Workspace &workspace, domain::Node node, const 
             snapshot.proxies.append(site);
         }
     }
+    const struct { const char *name; const char *upstream; } caddySites[] = {
+        {"portal.example.net", "10.20.40.41:80"},
+        {"api.example.net", "10.20.40.12:80"},
+        {"metrics.example.net", "10.20.40.31:9090"},
+    };
+    for (const auto &sample : caddySites) {
+        domain::DiscoveredProxy site;
+        site.software = QStringLiteral("caddy");
+        site.instance = QStringLiteral("Partner proxy");
+        site.containerName = QStringLiteral("partner-proxy");
+        site.configRoot = QStringLiteral("/etc/caddy/Caddyfile");
+        site.hostConfigPath = QStringLiteral("/srv/partner-proxy/Caddyfile");
+        site.serverNames = {QString::fromLatin1(sample.name)};
+        site.listen = {QStringLiteral(":443")};
+        site.destinations = {QString::fromLatin1(sample.upstream)};
+        snapshot.proxies.append(site);
+    }
+    snapshot.routes = {
+        {QStringLiteral("default"), QStringLiteral("192.0.2.1"), QStringLiteral("wan0"),
+         QStringLiteral("main"), QStringLiteral("static"), 100},
+        {QStringLiteral("198.51.100.0/24"), {}, QStringLiteral("dmz0"), QStringLiteral("main"),
+         QStringLiteral("kernel"), 0},
+        {QStringLiteral("10.90.0.0/24"), {}, QStringLiteral("wg0"), QStringLiteral("main"),
+         QStringLiteral("kernel"), 0},
+    };
+    domain::DiscoveredVpnInterface vpn;
+    vpn.name = QStringLiteral("wg0");
+    vpn.listenPort = QStringLiteral("51820");
+    vpn.insideContainer = true;
+    vpn.containerName = QStringLiteral("remote-access");
+    vpn.peers = {
+        {QStringLiteral("Demo administrator peer"), QStringLiteral("203.0.113.7:51820"),
+         {QStringLiteral("10.90.0.2/32")}, now.addSecs(-655).toSecsSinceEpoch(), 204800, 81920},
+        {QStringLiteral("Demo site peer"), QStringLiteral("203.0.113.15:51820"),
+         {QStringLiteral("10.90.0.3/32")}, now.addSecs(-675).toSecsSinceEpoch(), 131072, 71680},
+    };
+    snapshot.vpnInterfaces.append(vpn);
+    snapshot.sockets = {
+        {QStringLiteral("tcp"), QStringLiteral("192.0.2.10"), 22, QStringLiteral("sshd"), QStringLiteral("LISTEN")},
+        {QStringLiteral("tcp"), QStringLiteral("192.0.2.10"), 443, QStringLiteral("apache2"), QStringLiteral("LISTEN")},
+        {QStringLiteral("udp"), QStringLiteral("192.0.2.10"), 51820, QStringLiteral("wireguard"), QStringLiteral("UNCONN")},
+    };
     if (const auto status = workspace.discovery().saveRun(snapshot, true, {}); !status)
         return status;
     if (const auto status = workspace.discovery().replaceInterfaces(node.id, snapshot.interfaces); !status)
