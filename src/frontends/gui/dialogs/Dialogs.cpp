@@ -26,6 +26,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTextBrowser>
@@ -135,7 +136,7 @@ TypeGuidance guidanceFor(domain::ObjectType type)
     case ObjectType::GroupStatic:
         return {"A hand-picked group. Members are references, so editing a member "
                 "updates every rule and group that uses it.",
-                "No value: add members below.", "", "Every column"};
+                "Manage the group on the Members tab.", "", "Every column"};
     case ObjectType::GroupDynamic:
         return {"A group resolved from DNS or Docker labels at discovery time.",
                 "Selector for the resolution mode.", "com.example.role=web", "Every column"};
@@ -257,13 +258,22 @@ ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
                                        Mode mode, domain::NetworkObject object, QWidget *parent)
     : QDialog(parent), m_workspace(workspace), m_mode(mode), m_object(std::move(object))
 {
-    Q_UNUSED(theme);
-    Q_UNUSED(icons);
-    setWindowTitle(m_mode == Mode::Create ? QStringLiteral("New network object")
-                                          : QStringLiteral("Edit \"%1\"").arg(m_object.name));
-    resize(560, 640);
+    setWindowTitle(m_mode == Mode::Create ? tr("New network object") : tr("Edit “%1”").arg(m_object.name));
+    resize(m_object.isGroup() ? QSize(790, 550) : QSize(610, 500));
 
     auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(18, 14, 18, 14);
+    layout->setSpacing(10);
+    auto *heading = new QLabel(m_mode == Mode::Create ? tr("New network object") : m_object.name);
+    heading->setTextFormat(Qt::PlainText);
+    heading->setProperty("role", "pageTitle");
+    layout->addWidget(heading);
+    auto *tabs = new QTabWidget;
+    layout->addWidget(tabs, 1);
+    auto *details = new QWidget;
+    auto *detailsLayout = new QVBoxLayout(details);
+    detailsLayout->setContentsMargins(12, 12, 12, 12);
+    tabs->addTab(details, tr("Details"));
     auto *form = new QFormLayout;
     form->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
@@ -320,7 +330,6 @@ ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
     if (!m_object.nodeId.isNull())
         nodeCombo->setCurrentIndex(
             std::max(0, nodeCombo->findData(core::uuidToString(m_object.nodeId))));
-    nodeCombo->setEnabled(m_object.scope == domain::ObjectScope::Node);
     form->addRow(QStringLiteral("Node"), nodeCombo);
 
     auto *dynamicCombo = new QComboBox;
@@ -337,34 +346,129 @@ ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
     refreshSpin->setSuffix(QStringLiteral(" s"));
     form->addRow(QStringLiteral("Refresh interval"), refreshSpin);
 
-    layout->addLayout(form);
+    detailsLayout->addLayout(form);
+    detailsLayout->addStretch();
 
-    auto *membersGroup = new QGroupBox(QStringLiteral("Members"));
-    auto *membersLayout = new QVBoxLayout(membersGroup);
-    auto *memberList = new QListWidget;
-    memberList->setSelectionMode(QAbstractItemView::ExtendedSelection);
-    membersLayout->addWidget(memberList);
-    auto *memberButtons = new QHBoxLayout;
-    auto *addMember = new QPushButton(QStringLiteral("Add members..."));
-    auto *removeMember = new QPushButton(QStringLiteral("Remove selected"));
-    memberButtons->addWidget(addMember);
-    memberButtons->addWidget(removeMember);
-    memberButtons->addStretch(1);
-    membersLayout->addLayout(memberButtons);
-    layout->addWidget(membersGroup, 1);
-
-    const auto reloadMembers = [this, memberList] {
-        memberList->clear();
-        if (!m_object.isGroup())
-            return;
-        for (const core::Uuid &memberId : m_object.members) {
-            auto *item = new QListWidgetItem(m_workspace.objectName(memberId));
-            item->setData(Qt::UserRole, core::uuidToString(memberId));
-            memberList->addItem(item);
-        }
+    auto *membersPage = new QWidget;
+    auto *membersLayout = new QVBoxLayout(membersPage);
+    membersLayout->setContentsMargins(12, 12, 12, 12);
+    const int membersTab = tabs->addTab(membersPage, tr("Members"));
+    auto *search = new QLineEdit;
+    search->setObjectName(QStringLiteral("GroupMemberSearch"));
+    search->setPlaceholderText(tr("Search available objects by name, type, value or tag"));
+    search->setClearButtonEnabled(true);
+    membersLayout->addWidget(search);
+    auto *columns = new QHBoxLayout;
+    membersLayout->addLayout(columns, 1);
+    const auto memberColumn = [columns](const QString &title, const QString &name) {
+        auto *column = new QVBoxLayout;
+        auto *label = new QLabel(title);
+        label->setProperty("role", "pageSubtitle");
+        column->addWidget(label);
+        auto *list = new QListWidget;
+        list->setObjectName(name);
+        list->setAccessibleName(title);
+        list->setSelectionMode(QAbstractItemView::ExtendedSelection);
+        list->setTextElideMode(Qt::ElideRight);
+        column->addWidget(list, 1);
+        columns->addLayout(column, 1);
+        return list;
     };
-    membersGroup->setVisible(m_object.isGroup());
-    reloadMembers();
+    auto *available = memberColumn(tr("Available objects"), QStringLiteral("AvailableGroupMembers"));
+    auto *transfer = new QVBoxLayout;
+    auto *addMember = new QPushButton(tr("Add →"));
+    auto *removeMember = new QPushButton(tr("← Remove"));
+    addMember->setObjectName(QStringLiteral("AddGroupMembers"));
+    removeMember->setObjectName(QStringLiteral("RemoveGroupMembers"));
+    transfer->addStretch();
+    transfer->addWidget(addMember);
+    transfer->addWidget(removeMember);
+    transfer->addStretch();
+    columns->addLayout(transfer);
+    auto *memberList = memberColumn(tr("Group members"), QStringLiteral("CurrentGroupMembers"));
+    auto *memberStatus = new QLabel;
+    memberStatus->setProperty("role", "dim");
+    memberStatus->setTextFormat(Qt::PlainText);
+    memberStatus->setWordWrap(true);
+    membersLayout->addWidget(memberStatus);
+
+    const auto groupNode = [this, nodeCombo] {
+        return m_object.isNodeSpecific()
+            ? core::uuidFromStringOrNil(nodeCombo->currentData().toString()) : core::Uuid{};
+    };
+    const auto addItem = [&icons, color = theme.tokens().text](QListWidget *list,
+                                                            const domain::NetworkObject &object) {
+        const auto iconName = IconProvider::objectIconName(static_cast<int>(object.type));
+        auto *item = new QListWidgetItem(icons.icon(iconName, color, 16), object.displayLabel(), list);
+        item->setData(Qt::UserRole, core::uuidToString(object.id));
+        item->setToolTip(QObject::tr("%1 · %2").arg(object.displayLabel(), domain::objectTypeLabel(object.type)));
+        return item;
+    };
+    const auto updateMemberButtons = [=] {
+        addMember->setEnabled(!available->selectedItems().isEmpty());
+        removeMember->setEnabled(!memberList->selectedItems().isEmpty());
+    };
+    const auto reloadAvailable = [this, available, search, groupNode, addItem, updateMemberButtons] {
+        available->clear();
+        const auto node = groupNode();
+        if (m_object.isNodeSpecific() && node.isNull()) {
+            updateMemberButtons();
+            return;
+        }
+        const auto needle = search->text().trimmed();
+        for (const auto &object : m_workspace.objectList()) {
+            if (!object.isAvailableOn(node) || m_object.members.contains(object.id)
+                || m_workspace.objectIndex().wouldCreateCycle(m_object.id, object.id))
+                continue;
+            const auto haystack = object.displayLabel() + QLatin1Char(' ')
+                + domain::objectTypeLabel(object.type) + QLatin1Char(' ') + object.tags.join(QLatin1Char(' '));
+            if (haystack.contains(needle, Qt::CaseInsensitive))
+                addItem(available, object);
+        }
+        available->sortItems();
+        updateMemberButtons();
+    };
+    const auto reloadMembers = [this, memberList, memberStatus, groupNode, addItem, reloadAvailable] {
+        memberList->clear();
+        const auto node = groupNode();
+        bool incompatible = false;
+        for (const auto &id : m_object.members) {
+            if (const auto *member = m_workspace.findObject(id)) {
+                auto *item = addItem(memberList, *member);
+                if (!member->isAvailableOn(node)) {
+                    incompatible = true;
+                    item->setText(item->text() + tr(" · Outside scope"));
+                }
+            } else {
+                auto *item = new QListWidgetItem(tr("Missing object"), memberList);
+                item->setData(Qt::UserRole, core::uuidToString(id));
+                incompatible = true;
+            }
+        }
+        if (m_object.isNodeSpecific() && node.isNull())
+            memberStatus->setText(tr("Choose a firewall in Details to find eligible members."));
+        else if (incompatible)
+            memberStatus->setText(tr("Remove the unavailable members or change the firewall in Details."));
+        else
+            memberStatus->setText(tr("Members · %1").arg(memberList->count()));
+        reloadAvailable();
+    };
+    const auto moveSelected = [this, reloadMembers](QListWidget *list, bool add) {
+        for (const auto *item : list->selectedItems()) {
+            const auto id = core::uuidFromStringOrNil(item->data(Qt::UserRole).toString());
+            if (add)
+                m_object.members.append(id);
+            else
+                m_object.members.removeAll(id);
+        }
+        reloadMembers();
+    };
+    connect(search, &QLineEdit::textChanged, this, reloadAvailable);
+    connect(available, &QListWidget::itemSelectionChanged, this, updateMemberButtons);
+    connect(memberList, &QListWidget::itemSelectionChanged, this, updateMemberButtons);
+    connect(addMember, &QPushButton::clicked, this, [=] { moveSelected(available, true); });
+    connect(removeMember, &QPushButton::clicked, this, [=] { moveSelected(memberList, false); });
+    connect(available, &QListWidget::itemDoubleClicked, this, [=] { moveSelected(available, true); });
 
     const auto refreshGuidance = [this, guidance, valueEdit] {
         const TypeGuidance info = guidanceFor(m_object.type);
@@ -380,9 +484,7 @@ ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
         }
         if (*info.usage != '\0')
             lines.append(QStringLiteral("<br><b>Used in:</b> ") + QString::fromUtf8(info.usage));
-        if (guidance->objectName() == QStringLiteral("ObjectGuidance")) {
-            guidance->setText(lines.join(QStringLiteral("<br>")));
-        }
+        guidance->setText(lines.join(QStringLiteral("<br>")));
         valueEdit->setPlaceholderText(
             *info.example != '\0' ? QString::fromUtf8(info.example)
                                    : domain::objectValuePlaceholder(m_object.type));
@@ -396,8 +498,6 @@ ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
         }
         const auto status =
             domain::validateObjectValue(type, domain::normaliseObjectValue(type, valueEdit->text()));
-        const ThemeTokens tokens;
-        Q_UNUSED(tokens);
         if (status) {
             validity->setText(valueEdit->text().trimmed().isEmpty()
                                   ? QString()
@@ -409,75 +509,83 @@ ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
         }
     };
 
-    connect(valueEdit, &QLineEdit::textChanged, this, [refreshValidity](const QString &) {
+    connect(valueEdit, &QLineEdit::textChanged, this, refreshValidity);
+    const auto refreshDetails = [this, form, tabs, membersTab, nodeCombo, valueEdit, validity,
+                                 dynamicCombo, refreshSpin, refreshGuidance, refreshValidity,
+                                 reloadMembers] {
+        const auto type = m_object.type;
+        const bool hasValue = domain::objectTypeValueKind(type) != domain::ValueKind::None;
+        const bool supportsResolution = m_object.isGroup() || type == domain::ObjectType::Fqdn
+            || type == domain::ObjectType::DockerLabelSelector || type == domain::ObjectType::DockerNetwork;
+        form->setRowVisible(valueEdit, hasValue);
+        form->setRowVisible(validity, hasValue);
+        form->setRowVisible(nodeCombo, m_object.isNodeSpecific());
+        form->setRowVisible(dynamicCombo, supportsResolution);
+        form->setRowVisible(refreshSpin, supportsResolution && m_object.isDynamic());
+        tabs->setTabVisible(membersTab, m_object.isGroup());
+        tabs->tabBar()->setVisible(m_object.isGroup());
+        refreshGuidance();
         refreshValidity();
-    });
-    refreshGuidance();
-    refreshValidity();
-
-    connect(typeCombo, &QComboBox::currentIndexChanged, this, [this, typeCombo, valueEdit,
-                                                             dynamicCombo, refreshSpin,
-                                                             membersGroup, reloadMembers,
-                                                             guidance] {
+        if (m_object.isGroup())
+            reloadMembers();
+    };
+    connect(typeCombo, &QComboBox::currentIndexChanged, this, [=, this] {
         m_object.type = static_cast<domain::ObjectType>(typeCombo->currentData().toInt());
-        valueEdit->setPlaceholderText(domain::objectValuePlaceholder(m_object.type));
-        membersGroup->setVisible(m_object.isGroup());
-        dynamicCombo->setEnabled(m_object.isGroup() || m_object.type == domain::ObjectType::Fqdn
-                                 || m_object.type == domain::ObjectType::DockerLabelSelector
-                                 || m_object.type == domain::ObjectType::DockerNetwork);
-        refreshSpin->setEnabled(m_object.isDynamic());
-        reloadMembers();
-        m_object.value.clear();
-        m_object.modifiedAt = QDateTime::currentDateTimeUtc();
         valueEdit->clear();
-        const TypeGuidance info = guidanceFor(m_object.type);
-        QStringList lines;
-        lines.append(QStringLiteral("<b>%1</b>")
-                         .arg(domain::objectTypeLabel(m_object.type).toHtmlEscaped()));
-        lines.append(QString::fromUtf8(info.what));
-        if (*info.value != '\0')
-            lines.append(QStringLiteral("<br><b>Value:</b> ") + QString::fromUtf8(info.value));
-        if (*info.example != '\0') {
-            lines.append(QStringLiteral("<br><b>Example:</b> <code>%1</code>")
-                             .arg(QString::fromUtf8(info.example).toHtmlEscaped()));
-        }
-        if (*info.usage != '\0')
-            lines.append(QStringLiteral("<br><b>Used in:</b> ") + QString::fromUtf8(info.usage));
-        guidance->setText(lines.join(QStringLiteral("<br>")));
+        refreshDetails();
     });
-    connect(scopeCombo, &QComboBox::currentIndexChanged, this, [this, scopeCombo, nodeCombo] {
+    connect(scopeCombo, &QComboBox::currentIndexChanged, this, [=, this] {
         m_object.scope = static_cast<domain::ObjectScope>(scopeCombo->currentData().toInt());
-        nodeCombo->setEnabled(m_object.scope == domain::ObjectScope::Node);
+        refreshDetails();
     });
-    connect(addMember, &QPushButton::clicked, this, [this, reloadMembers, nodeCombo] {
-        const auto node = m_object.isNodeSpecific()
-            ? core::uuidFromStringOrNil(nodeCombo->currentData().toString()) : core::Uuid{};
-        ObjectPickerDialog picker(m_workspace, ThemeManager{}, IconProvider{}, {}, this, node);
-        if (picker.exec() != QDialog::Accepted)
-            return;
-        for (const core::Uuid &id : picker.selectedObjects()) {
-            if (id == m_object.id || m_workspace.objectIndex().wouldCreateCycle(m_object.id, id))
-                continue;
-            if (!m_object.members.contains(id))
-                m_object.members.append(id);
-        }
-        reloadMembers();
+    connect(dynamicCombo, &QComboBox::currentIndexChanged, this, [=, this] {
+        m_object.dynamicMode = static_cast<domain::DynamicMode>(dynamicCombo->currentData().toInt());
+        refreshDetails();
     });
-    connect(removeMember, &QPushButton::clicked, this, [this, memberList, reloadMembers] {
-        const auto selected = memberList->selectedItems();
-        for (const QListWidgetItem *item : selected) {
-            const auto id = core::uuidFromString(item->data(Qt::UserRole).toString());
-            if (id)
-                m_object.members.removeAll(*id);
-        }
-        reloadMembers();
+    connect(nodeCombo, &QComboBox::currentIndexChanged, this, [this, reloadMembers] {
+        if (m_object.isGroup())
+            reloadMembers();
     });
+    refreshDetails();
+    if (m_mode == Mode::Edit && m_object.isGroup())
+        tabs->setCurrentIndex(membersTab);
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     buttons->button(QDialogButtonBox::Ok)->setText(m_mode == Mode::Create
                                                        ? QStringLiteral("Create")
                                                        : QStringLiteral("Save"));
     buttons->button(QDialogButtonBox::Ok)->setProperty("accent", true);
+    if (m_mode == Mode::Edit) {
+        auto *membership = buttons->addButton(tr("Member of…"), QDialogButtonBox::ActionRole);
+        membership->setObjectName(QStringLiteral("InspectObjectMemberships"));
+        connect(membership, &QPushButton::clicked, this, [this] {
+            QDialog inspector(this);
+            inspector.setWindowTitle(tr("Groups containing “%1”").arg(m_object.name));
+            inspector.resize(480, 330);
+            auto *panel = new QVBoxLayout(&inspector);
+            auto *list = new QListWidget;
+            list->setObjectName(QStringLiteral("ContainingObjectGroups"));
+            for (const auto &object : m_workspace.objectList()) {
+                if (object.isGroup() && object.members.contains(m_object.id)) {
+                    const auto *node = m_workspace.findNode(object.nodeId);
+                    list->addItem(tr("%1 · %2").arg(object.name, node ? node->displayName : tr("Shared")));
+                }
+            }
+            list->sortItems();
+            if (list->count() == 0) {
+                delete list;
+                auto *empty = new QLabel(tr("This object is not a direct member of any group."));
+                empty->setProperty("role", "dim");
+                panel->addWidget(empty, 1, Qt::AlignCenter);
+            } else {
+                panel->addWidget(list, 1);
+            }
+            auto *actions = new QDialogButtonBox(QDialogButtonBox::Close);
+            connect(actions, &QDialogButtonBox::rejected, &inspector, &QDialog::reject);
+            panel->addWidget(actions);
+            inspector.exec();
+        });
+    }
     layout->addWidget(buttons);
 
     connect(buttons, &QDialogButtonBox::accepted, this, [this, nameEdit, valueEdit,
@@ -497,6 +605,8 @@ ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
             ? core::uuidFromStringOrNil(nodeCombo->currentData().toString()) : core::Uuid{};
         m_object.dynamicMode = static_cast<domain::DynamicMode>(dynamicCombo->currentData().toInt());
         m_object.refreshSeconds = refreshSpin->value();
+        if (!m_object.isGroup())
+            m_object.members.clear();
 
         if (const auto status = m_object.validate(); !status) {
             QMessageBox::warning(this, QStringLiteral("Invalid object"), status.error().toString());
@@ -518,9 +628,6 @@ ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
 }
 
-void ObjectEditorDialog::reloadMembers() {}
-
-bool ObjectEditorDialog::applyToObject() { return true; }
 
 // ------------------------------------------------------------ rule editor ---
 

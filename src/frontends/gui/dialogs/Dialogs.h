@@ -47,9 +47,6 @@ public:
     [[nodiscard]] domain::NetworkObject result() const { return m_object; }
 
 private:
-    void reloadMembers();
-    [[nodiscard]] bool applyToObject();
-
     application::Workspace &m_workspace;
     Mode m_mode;
     domain::NetworkObject m_object;

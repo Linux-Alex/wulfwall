@@ -89,6 +89,7 @@ private slots:
     void objectColumnsReportReadableWidth();
     void policyTableInvitesContextMenu();
     void objectEditorExplainsEveryType();
+    void objectEditorManagesGroupMembers();
     void multiLineCellsGrowRows();
     void objectFilterKeepsSectionHeaders();
     void objectFilterBannerRestoresRules();
@@ -598,6 +599,56 @@ void TestGuiShell::objectEditorExplainsEveryType()
     QVERIFY(checked >= 20);
 }
 
+void TestGuiShell::objectEditorManagesGroupMembers()
+{
+    auto &workspace = *m_fixture->workspace();
+    const auto &objects = workspace.objectList();
+    const auto group = std::find_if(objects.cbegin(), objects.cend(), [](const auto &object) {
+        return object.isGroup() && !object.members.isEmpty();
+    });
+    QVERIFY(group != objects.cend());
+    const auto *member = workspace.findObject(group->members.first());
+    QVERIFY(member);
+    ThemeManager theme;
+    IconProvider icons;
+    ObjectEditorDialog editor(workspace, theme, icons, ObjectEditorDialog::Mode::Edit, *group);
+    auto *available = editor.findChild<QListWidget *>(QStringLiteral("AvailableGroupMembers"));
+    auto *members = editor.findChild<QListWidget *>(QStringLiteral("CurrentGroupMembers"));
+    auto *add = editor.findChild<QPushButton *>(QStringLiteral("AddGroupMembers"));
+    auto *remove = editor.findChild<QPushButton *>(QStringLiteral("RemoveGroupMembers"));
+    QVERIFY(available && members && add && remove);
+    QVERIFY(available->count() > 0);
+    QVERIFY(!add->isEnabled());
+    QVERIFY(!remove->isEnabled());
+    available->setCurrentRow(0);
+    const auto id = core::uuidFromStringOrNil(available->currentItem()->data(Qt::UserRole).toString());
+    QVERIFY(!id.isNull());
+    add->click();
+    QCOMPARE(members->count(), group->members.size() + 1);
+    QVERIFY(editor.result().members.contains(id));
+    members->setCurrentRow(members->count() - 1);
+    remove->click();
+    QCOMPARE(editor.result().members, group->members);
+
+    ObjectEditorDialog memberEditor(workspace, theme, icons, ObjectEditorDialog::Mode::Edit, *member);
+    auto *inspect = memberEditor.findChild<QPushButton *>(QStringLiteral("InspectObjectMemberships"));
+    QVERIFY(inspect);
+    bool groupListed = false;
+    QTimer::singleShot(0, &memberEditor, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        const auto *list = dialog->findChild<QListWidget *>(QStringLiteral("ContainingObjectGroups"));
+        if (list) {
+            for (int i = 0; i < list->count(); ++i)
+                groupListed |= list->item(i)->text().startsWith(group->name + QStringLiteral(" · "));
+        }
+        dialog->reject();
+    });
+    inspect->click();
+    QVERIFY(groupListed);
+}
+
 void TestGuiShell::multiLineCellsGrowRows()
 {
     auto *workspace = m_fixture->workspace();
@@ -754,6 +805,15 @@ void TestGuiShell::doubleClickOpensRuleProperties()
     QTest::mouseDClick(view.viewport(), Qt::LeftButton, Qt::NoModifier, view.visualRect(nameCell).center());
     QCOMPARE(rule.size(), 1);
     QCOMPARE(rule.first().first().toInt(), row);
+    const auto point = view.visualRect(nameCell).center();
+    view.setCurrentIndex(nameCell);
+    QTest::mouseClick(view.viewport(), Qt::LeftButton, Qt::NoModifier, point);
+    QTest::qWait(QApplication::doubleClickInterval() + 25);
+    QVERIFY(view.findChild<QLineEdit *>() == nullptr);
+    QTest::keyClick(&view, Qt::Key_F2);
+    QCOMPARE(rule.size(), 2);
+    QVERIFY(view.findChild<QLineEdit *>() == nullptr);
+
 }
 
 void TestGuiShell::chipLabelsAreFullyLaidOut()
