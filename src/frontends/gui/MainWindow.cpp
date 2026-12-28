@@ -1438,19 +1438,11 @@ void MainWindow::capturePages(const QString &directory)
             qWarning("cannot write %s", qPrintable(path));
     }
 
-    // The deployment dialog carries the backend choice and the consent gate, so it is
-    // rendered as well. A development node is used: production would ask for the node
-    // name and hide the backend controls behind a disabled Deploy button.
-    core::Uuid developmentNode;
-    for (const domain::Node &node : m_workspace.nodeList()) {
-        if (node.environment == domain::NodeEnvironment::Development) {
-            developmentNode = node.id;
-            break;
-        }
-    }
-    if (!developmentNode.isNull()) {
-        DeployPreviewDialog dialog(m_workspace, m_theme, m_icons, developmentNode, this);
-        dialog.resize(900, 760);
+    // Use the active demo policy's firewall so the review shows the same target
+    // and policy as the captured workspace.
+    const auto nodeId = m_workspace.policy().nodeId;
+    if (!nodeId.isNull() && m_workspace.findNode(nodeId)) {
+        DeployPreviewDialog dialog(m_workspace, m_theme, m_icons, nodeId, this);
         dialog.show();
         QCoreApplication::processEvents();
         const QString dialogPath = QStringLiteral("%1/deploy-dialog.png").arg(directory);

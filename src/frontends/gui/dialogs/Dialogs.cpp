@@ -4,7 +4,6 @@
 #include "RemoteDeploy.h"
 #include "gui/ComboIndicator.h"
 
-#include "compiler/ConfigDiff.h"
 #include "core/Paths.h"
 #include "database/DeploymentRepository.h"
 #include "deployment/DeploymentEngine.h"
@@ -27,7 +26,6 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSpinBox>
-#include <QSplitter>
 #include <QTabWidget>
 #include <QTableWidget>
 #include <QTextBrowser>
