@@ -22,9 +22,11 @@
 #include <QDir>
 #include <QDockWidget>
 #include <QDialogButtonBox>
+#include <QDesktopServices>
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QJsonDocument>
+#include <QKeySequence>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QListWidget>
@@ -39,6 +41,7 @@
 #include <QToolBar>
 #include <QToolButton>
 #include <QTreeView>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace ww::gui {
@@ -666,6 +669,13 @@ void MainWindow::buildMenus()
     });
 
     QMenu *helpMenu = menuBar()->addMenu(QStringLiteral("&Help"));
+    auto *documentation = helpMenu->addAction(tr("Online documentation"));
+    documentation->setShortcut(QKeySequence::HelpContents);
+    connect(documentation, &QAction::triggered, this, [this] {
+        if (!QDesktopServices::openUrl(QUrl(QStringLiteral("https://wulfwall.marinic.eu/docs/"))))
+            statusBar()->showMessage(tr("Could not open the documentation in your browser."), 5000);
+    });
+    helpMenu->addSeparator();
     QAction *about = helpMenu->addAction(QStringLiteral("About Wulfwall"));
     connect(about, &QAction::triggered, this, &MainWindow::aboutDialog);
 }
