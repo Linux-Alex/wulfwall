@@ -94,12 +94,16 @@ void TestPolicyDatabase::expandedDemoIncludesScopedHistoryAndDiscovery()
     QVERIFY(!deployments.lastSuccessful(policy.nodeId));
     const auto containers = workspace.discovery().containers(policy.nodeId);
     QVERIFY(containers);
-    QCOMPARE(containers->size(), 6);
+    QCOMPARE(containers->size(), 9);
     const auto discovery = workspace.discovery().recentRuns(policy.nodeId, 1);
     QVERIFY(discovery && discovery->size() == 1);
     const auto payload = workspace.discovery().loadRunPayload(discovery->first().id);
     QVERIFY(payload);
-    QCOMPARE(domain::DiscoverySnapshot::fromJson(*payload).proxies.size(), 6);
+    const auto snapshot = domain::DiscoverySnapshot::fromJson(*payload);
+    QCOMPARE(snapshot.proxies.size(), 9);
+    QCOMPARE(snapshot.routes.size(), 3);
+    QCOMPARE(snapshot.vpnInterfaces.size(), 1);
+    QVERIFY(snapshot.vpnInterfaces.first().insideContainer);
 
     opened->reset();
     options.expandedDemo = false;
