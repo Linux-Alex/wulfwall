@@ -160,8 +160,7 @@ PolicyTableView::PolicyTableView(QWidget *parent) : QTableView(parent)
     setDropIndicatorShown(false); // custom indicator
     setDragDropMode(QAbstractItemView::DragDrop);
     setDefaultDropAction(Qt::MoveAction);
-    setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed
-                    | QAbstractItemView::SelectedClicked);
+    setEditTriggers(QAbstractItemView::NoEditTriggers);
     setWordWrap(false);
     setShowGrid(false);
     setAlternatingRowColors(false);
@@ -246,6 +245,11 @@ void PolicyTableView::paintEvent(QPaintEvent *event)
 
 void PolicyTableView::keyPressEvent(QKeyEvent *event)
 {
+    if (event->key() == Qt::Key_F2 && currentIndex().isValid()
+        && !indexIsSectionRow(currentIndex().row())) {
+        emit ruleActivated(currentIndex().row());
+        return;
+    }
     if (event->matches(QKeySequence::Copy) || (event->modifiers() & Qt::ControlModifier
                                                && event->key() == Qt::Key_C)) {
         // Copy the selected rules as portable JSON, so they can be pasted into
@@ -597,6 +601,17 @@ void PolicyEditorPage::buildToolBar()
             m_policyActions.append(action);
         }
     }
+
+    auto *const anchor = m_toolBar->actions().first();
+    for (const auto &[action, icon] : {
+             std::pair{m_undo.stack()->createUndoAction(this, tr("Undo")), QStringLiteral("action-undo")},
+             std::pair{m_undo.stack()->createRedoAction(this, tr("Redo")), QStringLiteral("action-redo")}}) {
+        action->setIcon(m_icons.icon(icon, tokens.text, 16));
+        action->setIconText(icon == QStringLiteral("action-undo") ? tr("Undo") : tr("Redo"));
+        m_iconBindings.append({action, icon});
+        m_toolBar->insertAction(anchor, action);
+    }
+    m_toolBar->insertSeparator(anchor);
 
     auto *spacer = new QWidget;
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);

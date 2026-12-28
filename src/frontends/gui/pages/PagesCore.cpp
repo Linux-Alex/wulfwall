@@ -434,6 +434,13 @@ ObjectLibraryPage::ObjectLibraryPage(application::Workspace &workspace, ThemeMan
         QMenu contextMenu(this);
         QAction *newEntry = contextMenu.addAction(QStringLiteral("New object..."));
         connect(newEntry, &QAction::triggered, this, [this] { createObject(); });
+        if (!index.parent().isValid()) {
+            contextMenu.addSeparator();
+            contextMenu.addAction(tr("Expand all"), m_tree, &QTreeView::expandAll);
+            contextMenu.addAction(tr("Collapse all"), m_tree, &QTreeView::collapseAll);
+            contextMenu.exec(m_tree->viewport()->mapToGlobal(position));
+            return;
+        }
         QAction *duplicateEntry = contextMenu.addAction(QStringLiteral("Duplicate"));
         connect(duplicateEntry, &QAction::triggered, this, [this] {
             const auto indexes = m_tree->selectionModel()->selectedIndexes();
