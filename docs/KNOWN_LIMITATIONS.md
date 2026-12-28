@@ -1,6 +1,6 @@
 # Known limitations
 
-This document describes the limits of Wulfwall 0.2.0.
+This document describes the limits of the current Wulfwall development build.
 
 ## Deployment and enforcement
 
@@ -8,7 +8,7 @@ This document describes the limits of Wulfwall 0.2.0.
 | --- | --- |
 | The default backend is `MockNftablesBackend` | Development never modifies a real firewall. The full staged workflow (lock, drift check, backup, armed rollback, verification) runs against a JSON state file. See `docs/FIREWALL_BACKENDS.md`. |
 | Remote nftables requires the privileged helper | Bootstrap installs the helper and pins the target's SSH host key. Existing targets need the helper from 0.1.1 to get deployment-specific rollback tokens. |
-| Desktop remote deployments are rehearsals | Use the CLI for live remote nftables deployment. |
+| Live remote desktop deployments use nftables | A pinned agent, installed persistence hook and a reviewed, node-specific revision are required. |
 | Local host access has to be granted explicitly | The live local backend requires a verified isolated namespace or explicit host access through `--allow-host-namespace` or the Deploy dialog. See `docs/FIREWALL_BACKENDS.md`. |
 | The live rollback watchdog is a detached process, not a systemd unit | It survives the death of Wulfwall but not a reboot, cannot be listed by `systemctl`, and leaves one `sleep` behind per armed deployment until its timeout expires. See `docs/ROLLBACK.md`. |
 | Persistence needs the boot hook | `persist()` writes the ruleset to the file the operator names (`--persist`). Loading it at boot is done by `wulfwall-firewall.service`, which **bootstrap installs and enables**; a node bootstrapped before that existed has the file and no loader, which `deploy --persist` now warns about. |
@@ -41,7 +41,7 @@ This document describes the limits of Wulfwall 0.2.0.
 | --- | --- |
 | Read-only scans | Apache changes use a separate management flow that requires administrator opt-in. |
 | Privilege dependent | `nft list ruleset`, `iptables-save`, `ufw status` and `wg show` usually need root. Without privileges the run records explicit warnings instead of guessing. |
-| Proxy discovery reads configuration files | Apache reports individual virtual hosts from enabled files. Includes and templates are not expanded, and nginx and Caddy use summary collectors. Scoped write operations are available for Apache. |
+| Proxy discovery reads configuration files | Apache reports individual virtual hosts from enabled files. Apache includes and templates are outside the collector. nginx uses a summary collector. Caddy adapts host or container files, including supported file imports. Scoped write operations are available for Apache. |
 | Docker addresses are collected for at most 64 containers | Remaining containers are listed without addresses. |
 | No packet-path proof | Topology is drawn from discovered evidence only and never invents a link. |
 

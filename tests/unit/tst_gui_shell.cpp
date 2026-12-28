@@ -234,6 +234,18 @@ void TestGuiShell::restoresLastPageAndKeepsSettingsFreeOfPolicyActions()
     auto *table = page->findChild<QTableWidget *>(QStringLiteral("DiscoveryTable"));
     QVERIFY(table);
     QCOMPARE(table->horizontalHeader()->sectionResizeMode(0), QHeaderView::Interactive);
+    table->setColumnWidth(0, 237);
+    table->setColumnHidden(2, true);
+    auto *discovery = qobject_cast<DiscoveryPage *>(page);
+    QVERIFY(discovery);
+    auto *activity = page->findChild<QWidget *>(QStringLiteral("DiscoveryActivity"));
+    QVERIFY(activity);
+    const auto nodeId = m_fixture->workspace()->policy().nodeId;
+    discovery->setNode(nodeId);
+    discovery->setDiscoveryActivity(nodeId, QStringLiteral("Reading listening services…"));
+    QVERIFY(activity->isVisible());
+    discovery->setDiscoveryActivity(nodeId, {});
+    QVERIFY(activity->isHidden());
 
     m_navigation->setCurrentRow(settings);
     auto *nodeBar = m_window->findChild<QToolBar *>(QStringLiteral("NodeToolBar"));
@@ -243,8 +255,14 @@ void TestGuiShell::restoresLastPageAndKeepsSettingsFreeOfPolicyActions()
     m_window->close();
 
     MainWindow reopened(*m_fixture->workspace());
-    const auto *navigation = reopened.findChild<QListWidget *>(QStringLiteral("NavigationList"));
+    auto *navigation = reopened.findChild<QListWidget *>(QStringLiteral("NavigationList"));
     QCOMPARE(navigation->currentItem()->text(), QStringLiteral("Settings"));
+    navigation->setCurrentRow(monitoring);
+    auto *restored = reopened.findChild<QStackedWidget *>()->currentWidget()
+        ->findChild<QTableWidget *>(QStringLiteral("DiscoveryTable"));
+    QVERIFY(restored);
+    QCOMPARE(restored->columnWidth(0), 237);
+    QVERIFY(restored->isColumnHidden(2));
 
     m_window->show();
     m_navigation->setCurrentRow(original);

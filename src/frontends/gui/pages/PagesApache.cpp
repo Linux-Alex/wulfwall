@@ -1,6 +1,7 @@
 // Wulfwall — Apache virtual host and module management dialogs.
 // SPDX-License-Identifier: MIT
 #include "pages/Pages.h"
+#include "GuiTask.h"
 
 #include "discovery/ApacheConfig.h"
 #include "transport/ApacheManagementHelper.h"
@@ -8,10 +9,8 @@
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDialogButtonBox>
-#include <QEventLoop>
 #include <QFormLayout>
 #include <QFontDatabase>
-#include <QFutureWatcher>
 #include <QHeaderView>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -19,11 +18,9 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPlainTextEdit>
-#include <QProgressDialog>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QTextBlock>
-#include <QtConcurrentRun>
 #include <QFileInfo>
 #include <QLabel>
 #include <QPushButton>
@@ -31,30 +28,9 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
-#include <type_traits>
 
 namespace ww::gui {
 namespace {
-
-template <typename Work>
-auto apacheTask(QWidget *parent, const QString &label, Work work)
-{
-    using Result = std::invoke_result_t<Work>;
-    QProgressDialog progress(label, QString(), 0, 0, parent);
-    progress.setCancelButton(nullptr);
-    progress.setWindowFlag(Qt::WindowCloseButtonHint, false);
-    progress.setWindowModality(Qt::WindowModal);
-    progress.setMinimumDuration(0);
-    QEventLoop loop;
-    QFutureWatcher<Result> watcher;
-    QObject::connect(&watcher, &QFutureWatcher<Result>::finished, &loop, &QEventLoop::quit);
-    watcher.setFuture(QtConcurrent::run(std::move(work)));
-    if (!watcher.isFinished()) {
-        progress.show();
-        loop.exec();
-    }
-    return watcher.result();
-}
 
 core::Result<QJsonObject> apacheRequest(const transport::Channel &channel, const QJsonObject &request)
 {
@@ -102,7 +78,7 @@ void DiscoveryPage::openApacheSite(int row)
         QMessageBox::warning(this, tr("Open Apache site"), channel.error().toString());
         return;
     }
-    const auto source = apacheTask(this, tr("Reading Apache configuration…"), [target = *channel, path] {
+    const auto source = runGuiTask(this, tr("Reading Apache configuration…"), [target = *channel, path] {
         return target->readTextFile(path, 256 * 1024, true);
     });
     if (!source) {
@@ -196,7 +172,7 @@ void DiscoveryPage::openApacheSite(int row)
                  QCryptographicHash::hash(source->toUtf8(), QCryptographicHash::Sha256).toHex())},
             {QStringLiteral("edits"), edits},
         };
-        const auto result = apacheTask(&editor, tr("Applying Apache configuration…"), [target, request] {
+        const auto result = runGuiTask(&editor, tr("Applying Apache configuration…"), [target, request] {
             return apacheRequest(*target, request);
         });
         if (!result) {
@@ -291,7 +267,7 @@ void DiscoveryPage::manageApacheSites()
         updateToggle();
     };
     const auto refreshSites = [&, target = *channel] {
-        const auto response = apacheTask(&dialog, tr("Reading Apache instances and sites…"), [target] {
+        const auto response = runGuiTask(&dialog, tr("Reading Apache instances and sites…"), [target] {
             return apacheRequest(*target, {{QStringLiteral("action"), QStringLiteral("sites")}});
         });
         if (!response) {
@@ -320,7 +296,7 @@ void DiscoveryPage::manageApacheSites()
     bool changed = false;
     const auto submit = [&, target = *channel](QJsonObject request) {
         request.insert(QStringLiteral("instance"), instancePicker->currentData().toString());
-        const auto response = apacheTask(&dialog, tr("Updating Apache site…"), [target, request] {
+        const auto response = runGuiTask(&dialog, tr("Updating Apache site…"), [target, request] {
             return apacheRequest(*target, request);
         });
         if (response) {
@@ -408,7 +384,7 @@ void DiscoveryPage::manageApacheModules()
         QMessageBox::warning(this, tr("Apache modules"), channel.error().toString());
         return;
     }
-    const auto status = apacheTask(this, tr("Reading Apache modules…"), [target = *channel] {
+    const auto status = runGuiTask(this, tr("Reading Apache modules…"), [target = *channel] {
         return apacheRequest(*target, {{QStringLiteral("action"), QStringLiteral("modules")}});
     });
     if (!status) {
@@ -453,7 +429,7 @@ void DiscoveryPage::manageApacheModules()
                     .arg(nodeName), QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel)
                 != QMessageBox::Yes)
             return;
-        const auto result = apacheTask(&editor, tr("Enabling Apache modules…"), [target, names] {
+        const auto result = runGuiTask(&editor, tr("Enabling Apache modules…"), [target, names] {
             return apacheRequest(*target, {{QStringLiteral("action"), QStringLiteral("enable-modules")},
                                           {QStringLiteral("modules"), names}});
         });

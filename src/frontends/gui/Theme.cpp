@@ -374,11 +374,23 @@ QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QComboBox {
     selection-background-color: %%accent%%;
     selection-color: %%accentText%%;
 }
-QLineEdit#ObjectLibrarySearch {
-    border-left: none;
-    border-right: none;
+QFrame#ObjectLibraryFilters {
+    background: %%base%%;
+    border: 1px solid %%border%%;
+}
+QLineEdit#ObjectLibrarySearch, QComboBox#ObjectScopeFilter {
+    background: transparent;
+    border: none;
     border-radius: 0;
-    padding: 6px 10px;
+    min-height: 20px;
+    padding: 4px 8px;
+}
+QComboBox#ObjectScopeFilter {
+    border-right: 1px solid %%border%%;
+    padding-right: 20px;
+}
+QLineEdit#ObjectLibrarySearch:focus, QComboBox#ObjectScopeFilter:hover {
+    background: %%surfaceAlt%%;
 }
 QLabel#DashboardHeroTitle {
     color: #f3f7ff;
@@ -502,6 +514,15 @@ QStatusBar::item {
 /* -------------------------------------------------------------- splitter - */
 QSplitter::handle {
     background: %%border%%;
+}
+QSplitter#DashboardActivitySplit::handle {
+    background: transparent;
+    width: 10px;
+}
+QFrame#DiscoveryActivity {
+    background: %%surfaceAlt%%;
+    border: 1px solid %%border%%;
+    border-radius: 6px;
 }
 QSplitter::handle:horizontal {
     width: 1px;

@@ -1,6 +1,10 @@
 // Wulfwall — main application window.
 // SPDX-License-Identifier: MIT
 #include "MainWindow.h"
+#include "ActivityIndicator.h"
+#include "DiscoverySources.h"
+#include <QHeaderView>
+#include <QTableView>
 
 #include "GuiSettings.h"
 #include "core/Logging.h"
@@ -879,6 +883,9 @@ void MainWindow::buildStatusBar()
     m_statusDatabase->setProperty("role", "dim");
     m_statusValidation = new QLabel;
     statusBar()->addWidget(m_statusMessage, 1);
+    m_discoveryIndicator = new ActivityIndicator;
+    m_discoveryIndicator->hide();
+    statusBar()->addPermanentWidget(m_discoveryIndicator);
     statusBar()->addPermanentWidget(m_statusValidation);
     statusBar()->addPermanentWidget(m_statusDatabase);
 }
@@ -900,11 +907,69 @@ void MainWindow::restoreLayout()
         addDockWidget(Qt::RightDockWidgetArea, m_objectDock);
         m_objectDock->setHidden(hidden);
     }
+    for (auto *table : m_pages->findChildren<QTableView *>()) {
+        const auto key = table->property("layoutKey").toString().isEmpty()
+            ? table->objectName() : table->property("layoutKey").toString();
+        if (key.isEmpty())
+            continue;
+        auto *header = table->horizontalHeader();
+        const auto saved = settings.value(QStringLiteral("tables/") + key).toByteArray();
+        if (!saved.isEmpty() && header->restoreState(saved))
+            table->setProperty("savedHeader", true);
+        header->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(header, &QHeaderView::customContextMenuRequested, table, [table, header](const QPoint &at) {
+            QMenu menu(table);
+            for (int column = 0; column < header->count(); ++column) {
+                auto *action = menu.addAction(table->model()->headerData(column, Qt::Horizontal).toString());
+                action->setCheckable(true);
+                action->setChecked(!header->isSectionHidden(column));
+                action->setEnabled(header->isSectionHidden(column) || header->hiddenSectionCount() < header->count() - 1);
+                QObject::connect(action, &QAction::toggled, header, [header, column](bool shown) {
+                    header->setSectionHidden(column, !shown);
+                });
+            }
+            menu.exec(header->mapToGlobal(at));
+        });
+    }
+    for (const auto &name : {QStringLiteral("AccessRuleFilter"), QStringLiteral("ObjectLibrarySearch")}) {
+        if (auto *field = m_pages->findChild<QLineEdit *>(name))
+            field->setText(settings.value(QStringLiteral("filters/") + name).toString());
+    }
+    for (const auto &name : {QStringLiteral("DeploymentModeFilter"), QStringLiteral("ObjectScopeFilter")}) {
+        if (auto *field = m_pages->findChild<QComboBox *>(name))
+            field->setCurrentIndex(qBound(0, settings.value(QStringLiteral("filters/") + name).toInt(),
+                                         field->count() - 1));
+    }
+    const auto *dock = m_objectLibraryDock;
+    if (auto *search = dock->findChild<QLineEdit *>(QStringLiteral("ObjectLibrarySearch")))
+        search->setText(settings.value(QStringLiteral("filters/dock/ObjectLibrarySearch")).toString());
+    if (auto *scope = dock->findChild<QComboBox *>(QStringLiteral("ObjectScopeFilter")))
+        scope->setCurrentIndex(qBound(0, settings.value(QStringLiteral("filters/dock/ObjectScopeFilter")).toInt(),
+                                      scope->count() - 1));
 }
 
 void MainWindow::saveLayout() const
 {
     QSettings settings = guiSettings();
+    for (auto *table : m_pages->findChildren<QTableView *>()) {
+        const auto key = table->property("layoutKey").toString().isEmpty()
+            ? table->objectName() : table->property("layoutKey").toString();
+        if (!key.isEmpty())
+            settings.setValue(QStringLiteral("tables/") + key, table->horizontalHeader()->saveState());
+    }
+    for (const auto &name : {QStringLiteral("AccessRuleFilter"), QStringLiteral("ObjectLibrarySearch")}) {
+        if (auto *field = m_pages->findChild<QLineEdit *>(name))
+            settings.setValue(QStringLiteral("filters/") + name, field->text());
+    }
+    for (const auto &name : {QStringLiteral("DeploymentModeFilter"), QStringLiteral("ObjectScopeFilter")}) {
+        if (auto *field = m_pages->findChild<QComboBox *>(name))
+            settings.setValue(QStringLiteral("filters/") + name, field->currentIndex());
+    }
+    const auto *dock = m_objectLibraryDock;
+    if (auto *search = dock->findChild<QLineEdit *>(QStringLiteral("ObjectLibrarySearch")))
+        settings.setValue(QStringLiteral("filters/dock/ObjectLibrarySearch"), search->text());
+    if (auto *scope = dock->findChild<QComboBox *>(QStringLiteral("ObjectScopeFilter")))
+        settings.setValue(QStringLiteral("filters/dock/ObjectScopeFilter"), scope->currentIndex());
     settings.setValue(QStringLiteral("ui/geometry"), saveGeometry());
     settings.setValue(QStringLiteral("ui/windowState"), saveState());
     settings.setValue(QStringLiteral("ui/rightObjectDockDefault"), true);
@@ -1207,27 +1272,30 @@ void MainWindow::runDiscovery(const core::Uuid &nodeId)
         return;
     if (m_busy)
         return;
-    // The channel decides local versus remote; a remote node that has not been
-    // bootstrapped fails here, with the reason, instead of pretending.
     auto channel = m_workspace.channelForNode(nodeId);
     if (!channel) {
         handleFailure(channel.error());
         return;
     }
     m_busy = true;
-    statusBar()->showMessage(
-        QStringLiteral("Running read-only discovery over %1...").arg((*channel)->describe()));
+    const auto updateActivity = [this, nodeId, name = node->displayName](const QString &stage) {
+        const auto message = stage.isEmpty() ? QString() : tr("%1 · %2").arg(name, stage);
+        for (auto *page : m_discoveryPages)
+            page->setDiscoveryActivity(nodeId, message);
+        m_discoveryIndicator->setVisible(!stage.isEmpty());
+        m_discoveryIndicator->setToolTip(message);
+        statusBar()->showMessage(message);
+    };
+    updateActivity(tr("Starting discovery…"));
 
-    // Runs on a worker thread; the GUI thread stays responsive.
     auto *runner = new discovery::DiscoveryRunner(this);
-    discovery::DiscoveryOptions options;
-    connect(runner, &discovery::DiscoveryRunner::progress, this, [this](const QString &stage) {
-        statusBar()->showMessage(stage);
-    });
+    const auto options = discoverySources(nodeId);
+    connect(runner, &discovery::DiscoveryRunner::progress, this, updateActivity);
     connect(runner, &discovery::DiscoveryRunner::finished, this,
-            [this, runner, nodeId](const domain::DiscoverySnapshot &snapshot) {
+            [this, runner, nodeId, updateActivity](const domain::DiscoverySnapshot &snapshot) {
                 runner->deleteLater();
                 m_busy = false;
+                updateActivity({});
                 db::Transaction transaction(m_workspace.database());
                 if (!transaction.startedSuccessfully()) {
                     handleFailure(transaction.startError());
@@ -1297,19 +1365,22 @@ void MainWindow::runDiscovery(const core::Uuid &nodeId)
                                         QStringLiteral("%1 interface(s), %2 container(s)")
                                             .arg(snapshot.interfaces.size())
                                             .arg(snapshot.containers.size()));
+                const QString currentName = current != nullptr ? current->displayName : tr("node");
                 if (const auto status = m_workspace.reloadAll(); !status)
                     handleFailure(status.error());
                 refreshAllPages();
                 statusBar()->showMessage(
-                    QStringLiteral("Discovery finished: %1 interface(s), %2 container(s)")
-                        .arg(snapshot.interfaces.size())
+                    tr("Discovery complete for %1 · %2 proxy entries · %3 containers")
+                        .arg(currentName)
+                        .arg(snapshot.proxies.size())
                         .arg(snapshot.containers.size()),
                     6000);
             });
     connect(runner, &discovery::DiscoveryRunner::failed, this,
-            [this, runner](const core::Error &error) {
+            [this, runner, updateActivity](const core::Error &error) {
                 runner->deleteLater();
                 m_busy = false;
+                updateActivity({});
                 handleFailure(error);
             });
     runner->start(nodeId, *channel, options);

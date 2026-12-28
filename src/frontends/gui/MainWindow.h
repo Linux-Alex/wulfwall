@@ -127,6 +127,7 @@ private:
     QLabel *m_validationSummary{nullptr};
     QLabel *m_statusDatabase{nullptr};
     QLabel *m_statusValidation{nullptr};
+    QWidget *m_discoveryIndicator{nullptr};
     QLabel *m_statusMessage{nullptr};
     QLabel *m_inspectorLabel{nullptr};
 

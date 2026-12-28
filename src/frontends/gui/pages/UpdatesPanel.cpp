@@ -4,6 +4,7 @@
 
 #include "application/NodeBootstrap.h"
 #include "core/Paths.h"
+#include "gui/ActivityIndicator.h"
 #include "transport/PrivilegedHelper.h"
 #include "transport/ProcessRunner.h"
 
@@ -162,6 +163,10 @@ UpdatesPanel::UpdatesPanel(application::Workspace &workspace, QWidget *parent)
     m_updateAgent = new QPushButton(tr("Update selected agent via SSH…"));
     auto *exportAgent = new QPushButton(tr("Save agent installer…"));
     agentRow->addWidget(m_checkAgents);
+    m_agentActivity = new ActivityIndicator;
+    m_agentActivity->setToolTip(tr("Checking installed agent versions"));
+    m_agentActivity->hide();
+    agentRow->addWidget(m_agentActivity);
     agentRow->addWidget(m_updateAgent);
     agentRow->addWidget(exportAgent);
     agentRow->addStretch();
@@ -353,6 +358,7 @@ void UpdatesPanel::checkAgents()
     using Versions = QHash<core::Uuid, QString>;
     auto *watcher = new QFutureWatcher<Versions>(this);
     m_checkAgents->setEnabled(false);
+    m_agentActivity->show();
     connect(watcher, &QFutureWatcher<Versions>::finished, this, [this, watcher] {
         const auto versions = watcher->result();
         for (int row = 0; row < m_agents->rowCount(); ++row) {
@@ -364,6 +370,7 @@ void UpdatesPanel::checkAgents()
             }
         }
         m_checkAgents->setEnabled(true);
+        m_agentActivity->hide();
         watcher->deleteLater();
     });
     watcher->setFuture(QtConcurrent::run([targets] {

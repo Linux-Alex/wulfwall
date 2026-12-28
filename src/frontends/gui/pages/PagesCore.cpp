@@ -227,6 +227,8 @@ DashboardPage::DashboardPage(application::Workspace &workspace, ThemeManager &th
     layout->addWidget(m_validation);
 
     auto *splitter = new QSplitter(Qt::Horizontal);
+    splitter->setObjectName(QStringLiteral("DashboardActivitySplit"));
+    splitter->setHandleWidth(10);
 
     auto *nodesGroup = new QGroupBox(QStringLiteral("Nodes"));
     auto *nodesLayout = new QVBoxLayout(nodesGroup);
@@ -384,10 +386,11 @@ ObjectLibraryPage::ObjectLibraryPage(application::Workspace &workspace, ThemeMan
     m_tree->expandToDepth(1);
     layout->addWidget(m_tree, 1);
 
-    auto *searchRow = new QWidget;
+    auto *searchRow = new QFrame;
+    searchRow->setObjectName(QStringLiteral("ObjectLibraryFilters"));
     auto *searchLayout = new QHBoxLayout(searchRow);
     searchLayout->setContentsMargins(0, 0, 0, 0);
-    searchLayout->setSpacing(6);
+    searchLayout->setSpacing(0);
     using Scope = ObjectLibraryModel::ScopeFilter;
     m_scopeSelector = new QComboBox;
     m_scopeSelector->setObjectName(QStringLiteral("ObjectScopeFilter"));
@@ -402,7 +405,7 @@ ObjectLibraryPage::ObjectLibraryPage(application::Workspace &workspace, ThemeMan
     m_search->setObjectName(QStringLiteral("ObjectLibrarySearch"));
     m_search->setPlaceholderText(QStringLiteral("Search objects by name, value or tag"));
     m_search->setClearButtonEnabled(true);
-    searchLayout->addWidget(m_search);
+    searchLayout->addWidget(m_search, 1);
     layout->insertWidget(layout->indexOf(m_tree), searchRow);
     connect(m_search, &QLineEdit::textChanged, this, [this](const QString &text) {
         m_model->setFilterText(text);

@@ -1,6 +1,7 @@
 // Wulfwall — GUI dialogs.
 // SPDX-License-Identifier: MIT
 #include "dialogs/Dialogs.h"
+#include "RemoteDeploy.h"
 
 #include "compiler/ConfigDiff.h"
 #include "core/Paths.h"
@@ -944,6 +945,16 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
     deployButton->setObjectName(QStringLiteral("DeployButton"));
     deployButton->setVisible(localTarget);
     auto *closeButton = buttons->addButton(QDialogButtonBox::Close);
+    if (node && !localTarget && !node->hostKeyFingerprint.isEmpty()) {
+        auto *remote = buttons->addButton(tr("Review live remote deploy…"), QDialogButtonBox::ActionRole);
+        connect(remote, &QPushButton::clicked, this, [this, target = *node] {
+            if (reviewRemoteDeployment(m_workspace, target, this)) {
+                (void)m_workspace.reloadAll();
+                m_succeeded = true;
+                accept();
+            }
+        });
+    }
     layout->addWidget(buttons);
 
     const bool production = localTarget && node->isProduction();

@@ -12,6 +12,8 @@
 
 #include <QWidget>
 
+class QFrame;
+class QPushButton;
 class QGraphicsScene;
 class QGraphicsView;
 class QLabel;
@@ -118,6 +120,8 @@ signals:
 
 private:
     void updateDetails();
+    void addNode();
+    void connectAgent();
 
     application::Workspace &m_workspace;
     ThemeManager &m_theme;
@@ -274,12 +278,15 @@ public:
                   const IconProvider &icons, PageId section, QWidget *parent = nullptr);
     void refresh();
     void setNode(const core::Uuid &nodeId);
+    void setDiscoveryActivity(const core::Uuid &nodeId, const QString &stage);
 
 signals:
     void discoverRequested(const core::Uuid &nodeId);
 
 private:
     void openApacheSite(int row);
+    void showProxySource(int row);
+    void manageDiscoverySources();
     void manageApacheSites();
     void manageApacheModules();
 
@@ -290,6 +297,11 @@ private:
     PageId m_section;
     QTableWidget *m_table{nullptr};
     QLabel *m_hint{nullptr};
+    QPushButton *m_scan{nullptr};
+    QFrame *m_activityBar{nullptr};
+    QLabel *m_activityLabel{nullptr};
+    core::Uuid m_activityNode;
+    QString m_activityStage;
 };
 
 class UpdatesPanel;

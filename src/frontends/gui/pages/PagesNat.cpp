@@ -82,6 +82,7 @@ NatPage::NatPage(application::Workspace &workspace, ThemeManager &theme, const I
     layout->addWidget(toolBar);
 
     m_table = new QTableWidget(0, 8);
+    m_table->setObjectName(QStringLiteral("NatPolicyTable"));
     m_table->setHorizontalHeaderLabels(
         {QStringLiteral("#"), QStringLiteral("Rule name"), QStringLiteral("Translation"),
          QStringLiteral("Source"), QStringLiteral("Destination"), QStringLiteral("Service"),

@@ -1,6 +1,8 @@
 // Wulfwall — topology, nodes, discovery and monitoring pages.
 // SPDX-License-Identifier: MIT
 #include "pages/Pages.h"
+#include "FirewallReview.h"
+#include "ActivityIndicator.h"
 
 #include "database/DiscoveryRepository.h"
 
@@ -466,6 +468,7 @@ NodesPage::NodesPage(application::Workspace &workspace, ThemeManager &theme,
     layout->addWidget(subtitle);
 
     m_table = new QTableWidget(0, 7);
+    m_table->setObjectName(QStringLiteral("FirewallNodesTable"));
     m_table->setHorizontalHeaderLabels(
         {QStringLiteral("Node"), QStringLiteral("Environment"), QStringLiteral("Connection"),
          QStringLiteral("Address"), QStringLiteral("Backend"), QStringLiteral("Kernel"),
@@ -481,6 +484,19 @@ NodesPage::NodesPage(application::Workspace &workspace, ThemeManager &theme,
     layout->addWidget(m_table, 2);
 
     auto *buttonRow = new QHBoxLayout;
+    auto *add = new QPushButton(tr("Add firewall…"));
+    auto *connectAgent = new QPushButton(tr("Connect agent…"));
+    auto *review = new QPushButton(tr("Firewall review…"));
+    buttonRow->addWidget(add);
+    buttonRow->addWidget(connectAgent);
+    buttonRow->addWidget(review);
+    connect(add, &QPushButton::clicked, this, &NodesPage::addNode);
+    connect(connectAgent, &QPushButton::clicked, this, &NodesPage::connectAgent);
+    connect(review, &QPushButton::clicked, this, [this] {
+        const auto *selected = m_table->item(m_table->currentRow(), 0);
+        if (selected)
+            showFirewallReview(m_workspace, core::uuidFromStringOrNil(selected->data(Qt::UserRole).toString()), this);
+    });
     auto *discover = new QPushButton(QStringLiteral("Discover selected node"));
     discover->setToolTip(QStringLiteral("Run read-only discovery on the selected node"));
     buttonRow->addWidget(discover);
@@ -604,6 +620,7 @@ DiscoveryPage::DiscoveryPage(application::Workspace &workspace, ThemeManager &th
 
     m_table = new QTableWidget(0, 4);
     m_table->setObjectName(QStringLiteral("DiscoveryTable"));
+    m_table->setProperty("layoutKey", QStringLiteral("discovery-%1").arg(static_cast<int>(m_section)));
     QStringList headers;
     switch (m_section) {
     case PageId::Interfaces:
@@ -642,26 +659,50 @@ DiscoveryPage::DiscoveryPage(application::Workspace &workspace, ThemeManager &th
         m_table->setColumnWidth(3, 295);
         m_table->setColumnWidth(4, 310);
         auto *actions = new QHBoxLayout;
-        auto *scan = new QPushButton(tr("Scan selected node"));
+        m_scan = new QPushButton(tr("Scan selected node"));
         auto *sites = new QPushButton(tr("Apache sites…"));
         auto *modules = new QPushButton(tr("Apache modules…"));
-        actions->addWidget(scan);
+        auto *sources = new QPushButton(tr("Proxy sources…"));
+        actions->addWidget(m_scan);
         actions->addWidget(sites);
         actions->addWidget(modules);
+        actions->addWidget(sources);
         actions->addStretch();
         layout->addLayout(actions);
-        connect(scan, &QPushButton::clicked, this, [this] {
+        connect(modules, &QPushButton::clicked, this, &DiscoveryPage::manageApacheModules);
+        connect(sites, &QPushButton::clicked, this, &DiscoveryPage::manageApacheSites);
+        connect(sources, &QPushButton::clicked, this, &DiscoveryPage::manageDiscoverySources);
+        connect(m_table, &QTableWidget::cellDoubleClicked, this, &DiscoveryPage::showProxySource);
+    } else if (m_section == PageId::Vpn) {
+        auto *sources = new QPushButton(tr("WireGuard containers…"));
+        m_scan = new QPushButton(tr("Scan selected node"));
+        auto *actions = new QHBoxLayout;
+        actions->addWidget(m_scan);
+        actions->addWidget(sources);
+        actions->addStretch();
+        layout->addLayout(actions);
+        connect(sources, &QPushButton::clicked, this, &DiscoveryPage::manageDiscoverySources);
+    }
+    if (m_scan) {
+        connect(m_scan, &QPushButton::clicked, this, [this] {
             if (!m_nodeId.isNull())
                 emit discoverRequested(m_nodeId);
         });
-        connect(modules, &QPushButton::clicked, this, &DiscoveryPage::manageApacheModules);
-        connect(sites, &QPushButton::clicked, this, &DiscoveryPage::manageApacheSites);
-        connect(m_table, &QTableWidget::cellDoubleClicked, this, &DiscoveryPage::openApacheSite);
     }
     m_table->verticalHeader()->hide();
     m_table->setShowGrid(false);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_activityBar = new QFrame;
+    m_activityBar->setObjectName(QStringLiteral("DiscoveryActivity"));
+    auto *activityLayout = new QHBoxLayout(m_activityBar);
+    activityLayout->setContentsMargins(9, 4, 9, 4);
+    activityLayout->addWidget(new ActivityIndicator);
+    m_activityLabel = new QLabel;
+    m_activityLabel->setTextFormat(Qt::PlainText);
+    activityLayout->addWidget(m_activityLabel, 1);
+    m_activityBar->hide();
+    layout->addWidget(m_activityBar);
     layout->addWidget(m_table, 1);
 
     m_hint = new QLabel;
@@ -675,7 +716,19 @@ DiscoveryPage::DiscoveryPage(application::Workspace &workspace, ThemeManager &th
 void DiscoveryPage::setNode(const core::Uuid &nodeId)
 {
     m_nodeId = nodeId;
+    setDiscoveryActivity(m_activityNode, m_activityStage);
     refresh();
+}
+
+void DiscoveryPage::setDiscoveryActivity(const core::Uuid &nodeId, const QString &stage)
+{
+    m_activityNode = nodeId;
+    m_activityStage = stage;
+    m_activityLabel->setText(stage);
+    const bool scanning = !stage.isEmpty();
+    m_activityBar->setVisible(scanning && nodeId == m_nodeId);
+    if (m_scan)
+        m_scan->setEnabled(!scanning && !m_nodeId.isNull());
 }
 
 void DiscoveryPage::refresh()
@@ -758,12 +811,15 @@ void DiscoveryPage::refresh()
             if (payload) {
                 const domain::DiscoverySnapshot snapshot = domain::DiscoverySnapshot::fromJson(*payload);
                 for (const domain::DiscoveredVpnInterface &vpn : snapshot.vpnInterfaces) {
-                    addRow({vpn.name, vpn.publicKey, vpn.listenPort,
+                    const auto name = vpn.insideContainer
+                        ? tr("%1 · %2").arg(vpn.containerName, vpn.name) : vpn.name;
+                    addRow({name, vpn.publicKey, vpn.listenPort,
                             QString::number(vpn.peers.size())});
                 }
                 for (const domain::DiscoveredVpnInterface &vpn : snapshot.vpnInterfaces) {
                     for (const domain::DiscoveredVpnPeer &peer : vpn.peers) {
-                        addRow({QStringLiteral("%1 / peer").arg(vpn.name), peer.publicKey,
+                        addRow({QStringLiteral("%1 / peer").arg(vpn.insideContainer
+                                    ? tr("%1 · %2").arg(vpn.containerName, vpn.name) : vpn.name), peer.publicKey,
                                 peer.endpoint,
                                 QStringLiteral("handshake epoch %1").arg(peer.latestHandshakeEpoch)});
                     }
@@ -783,7 +839,10 @@ void DiscoveryPage::refresh()
             const auto payload = m_workspace.discovery().loadRunPayload(runs->first().id);
             if (payload) {
                 const domain::DiscoverySnapshot snapshot = domain::DiscoverySnapshot::fromJson(*payload);
+                qsizetype issues = 0;
                 for (const domain::DiscoveredProxy &proxy : snapshot.proxies) {
+                    if (!proxy.warnings.isEmpty())
+                        ++issues;
                     const QString label = proxy.serverNames.isEmpty()
                         ? QFileInfo(proxy.configRoot).fileName() : proxy.serverNames.join(QStringLiteral(", "));
                     addRow({label, proxy.software, proxy.listen.join(QStringLiteral(", ")),
@@ -792,10 +851,17 @@ void DiscoveryPage::refresh()
                     const int row = m_table->rowCount() - 1;
                     auto *site = m_table->item(row, 0);
                     site->setData(Qt::UserRole, proxy.sourceLine);
-                    site->setToolTip(QStringList{label, proxy.warnings.join(QLatin1Char('\n'))}
+                    site->setData(Qt::UserRole + 1, proxy.containerName);
+                    site->setToolTip(QStringList{label, proxy.instance, proxy.matchPaths.join(QStringLiteral(", ")),
+                                                 proxy.warnings.join(QLatin1Char('\n'))}
                                          .join(QLatin1Char('\n')).trimmed());
                     m_table->item(row, 3)->setToolTip(proxy.configRoot);
                     m_table->item(row, 4)->setToolTip(proxy.destinations.join(QLatin1Char('\n')));
+                }
+                if (issues > 0) {
+                    m_hint->setText(m_hint->text()
+                        + tr(" %n proxy entries have discovery notes. Hover over the site name for details.",
+                             nullptr, static_cast<int>(issues)));
                 }
                 if (m_table->rowCount() == 0) {
                     m_hint->setText(m_hint->text()

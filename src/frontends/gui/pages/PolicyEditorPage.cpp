@@ -378,6 +378,7 @@ void PolicyEditorPage::buildUi()
 
     m_model = new PolicyTableModel(m_workspace, m_undo, this);
     m_view = new PolicyTableView;
+    m_view->setObjectName(QStringLiteral("AccessPolicyTable"));
     m_view->setModel(m_model);
     m_view->setItemDelegate(new ObjectChipsDelegate(m_theme, m_icons, m_view));
 
@@ -448,7 +449,8 @@ void PolicyEditorPage::buildUi()
     // Size the columns to the real content once, so object names are visible
     // without the operator having to drag every separator.
     QTimer::singleShot(0, this, [this] {
-        fitColumnsToContent();
+        if (!m_view->property("savedHeader").toBool())
+            fitColumnsToContent();
     });
 }
 
@@ -601,6 +603,7 @@ void PolicyEditorPage::buildToolBar()
     m_toolBar->addWidget(spacer);
 
     m_filter = new QLineEdit;
+    m_filter->setObjectName(QStringLiteral("AccessRuleFilter"));
     m_filter->setPlaceholderText(QStringLiteral("Filter rules"));
     m_filter->setClearButtonEnabled(true);
     m_filter->setMaximumWidth(240);

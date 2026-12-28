@@ -37,6 +37,7 @@ private:
     QPushButton *m_download;
     QTableWidget *m_agents;
     QPushButton *m_checkAgents;
+    QWidget *m_agentActivity;
     QPushButton *m_updateAgent;
     QString m_installedVersion;
     QString m_assetName;
