@@ -63,6 +63,7 @@ private:
     void restoreLayout();
     void saveLayout() const;
     void showPage(PageId page);
+    void showRulesUsingObject(const core::Uuid &objectId);
     void refreshAllPages();
     void updateWindowTitle();
     void handleFailure(const ww::core::Error &error);
@@ -96,6 +97,7 @@ private:
     bool m_nodeSelectionReady{false};
     QComboBox *m_nodeSelector{nullptr};
     QToolBar *m_nodeBar{nullptr};
+    QAction *m_policyContext{nullptr};
     QHash<core::Uuid, core::Uuid> m_accessByNode;
     QListWidget *m_navigation{nullptr};
     QLabel *m_brandLogo{nullptr};

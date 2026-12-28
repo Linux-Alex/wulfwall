@@ -105,7 +105,7 @@ signals:
 
 private:
     void buildUi();
-    void buildToolBar(QToolBar *policyBar);
+    void buildToolBar();
     void toggleSection(int row);
     /// Re-apply section spans and row heights after the model changed shape.
     void relayoutRows();
@@ -126,6 +126,7 @@ public:
     void filterByObject(const core::Uuid &objectId);
     void clearObjectFilter();
     void exportPreview();
+    [[nodiscard]] QWidget *policyControls() const { return m_policyControls; }
 
 private:
     void applyObjectDropFromLibrary();
@@ -141,6 +142,7 @@ private:
     PolicyTableView *m_view{nullptr};
     QLineEdit *m_filter{nullptr};
     QComboBox *m_policySelector{nullptr};
+    QWidget *m_policyControls{nullptr};
     QWidget *m_objectFilterChip{nullptr};
     QLabel *m_objectFilterLabel{nullptr};
     QLabel *m_summary{nullptr};

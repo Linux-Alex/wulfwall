@@ -6,6 +6,7 @@
 
 #include <QPainter>
 #include <QToolTip>
+#include <QtMath>
 
 namespace ww::gui {
 namespace {
@@ -23,6 +24,11 @@ constexpr int kChipTrailingPadding = 3;
 constexpr int kMaxColumnWidth = 340;
 constexpr int kChipTextInset = kChipPadding + kIconSize + kChipTextGap;
 constexpr int kChipExtraWidth = kChipTextInset + kChipPadding + kChipTrailingPadding;
+
+int fullChipWidth(const QString &label, const QFontMetricsF &metrics)
+{
+    return qCeil(metrics.horizontalAdvance(label)) + kChipExtraWidth;
+}
 
 int chipHeight(const QFont &font)
 {
@@ -52,7 +58,7 @@ QList<ChipRect> ObjectChipsDelegate::layoutChips(const QList<domain::ObjectRef> 
                                                  PolicyTableModel::Column column)
 {
     QList<ChipRect> chips;
-    const QFontMetrics metrics(font);
+    const QFontMetricsF metrics(font);
     const int height = chipHeight(font);
     int x = origin.left() + kCellPadding;
     int y = origin.top() + kCellPadding;
@@ -63,7 +69,8 @@ QList<ChipRect> ObjectChipsDelegate::layoutChips(const QList<domain::ObjectRef> 
 
     for (const domain::ObjectRef &ref : refs) {
         const QString label = chipLabel(ref, column);
-        const int width = std::min(lineWidth, metrics.horizontalAdvance(label) + kChipExtraWidth);
+        const int fullWidth = fullChipWidth(label, metrics);
+        const int width = std::min(lineWidth, fullWidth);
         if (x + width > right && x > origin.left() + kCellPadding) {
             x = origin.left() + kCellPadding;
             y += height + kLineSpacing;
@@ -71,7 +78,8 @@ QList<ChipRect> ObjectChipsDelegate::layoutChips(const QList<domain::ObjectRef> 
         ChipRect chip;
         chip.rect = QRect(x, y, width, height);
         chip.objectId = ref.id;
-        chip.label = metrics.elidedText(label, Qt::ElideRight, std::max(0, width - kChipExtraWidth));
+        chip.label = fullWidth <= width ? label
+            : metrics.elidedText(label, Qt::ElideRight, std::max(0, width - kChipExtraWidth));
         chips.append(chip);
         x += width + kChipSpacing;
     }
@@ -88,18 +96,18 @@ QSize ObjectChipsDelegate::sizeHint(const QStyleOptionViewItem &option,
     const QVariant refsValue = index.data(PolicyTableModel::ObjectRefsRole);
     if (refsValue.isValid()) {
         const auto refs = refsValue.value<QList<domain::ObjectRef>>();
-        const QFontMetrics metrics(option.font);
+        const QFontMetricsF metrics(option.font);
         const int height = chipHeight(option.font);
-        // Prefer a single chip's width and let additional chips wrap.
-        int widest = 0;
+        // Prefer a complete row of chips up to the column cap. Longer rows wrap.
+        int preferred = kCellPadding * 2 - kChipSpacing;
         for (const domain::ObjectRef &ref : refs) {
             const QString label = chipLabel(ref, static_cast<PolicyTableModel::Column>(index.column()));
-            widest = std::max(widest, metrics.horizontalAdvance(label) + kIconSize
-                                          + kChipPadding * 2 + kChipTextGap
-                                          + kChipTrailingPadding + kCellPadding * 2);
+            preferred += fullChipWidth(label, metrics) + kChipSpacing;
+            if (preferred >= kMaxColumnWidth)
+                break;
         }
-        if (widest > 0)
-            base.setWidth(std::max(base.width(), std::min(widest, kMaxColumnWidth)));
+        if (!refs.isEmpty())
+            base.setWidth(std::min(preferred, kMaxColumnWidth));
 
         // Height: as many lines as the chips need at that width.
         const int width = option.rect.width() > 0 ? option.rect.width() : base.width();

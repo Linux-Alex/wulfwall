@@ -199,6 +199,26 @@ QToolBar::separator {
     background: %%border%%;
     margin: 4px 6px;
 }
+QToolBar#NodeToolBar {
+    padding: 4px 8px;
+    spacing: 8px;
+}
+QComboBox#FirewallNodeSelector {
+    background: %%surfaceAlt%%;
+    border-color: %%border%%;
+    font-weight: 600;
+}
+QComboBox#FirewallNodeSelector:hover {
+    border-color: %%accent%%;
+}
+QToolButton#PolicyActionsMenu {
+    padding-right: 22px;
+}
+QToolButton#PolicyActionsMenu::menu-indicator {
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    right: 7px;
+}
 QToolButton {
     background: transparent;
     border: 1px solid transparent;

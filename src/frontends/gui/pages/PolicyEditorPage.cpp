@@ -350,11 +350,6 @@ void PolicyEditorPage::buildUi()
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
 
-    auto *policyBar = new QToolBar;
-    policyBar->setObjectName(QStringLiteral("PolicyReviewToolBar"));
-    policyBar->setMovable(false);
-    layout->addWidget(policyBar);
-
     m_toolBar = new QToolBar;
     m_toolBar->setObjectName(QStringLiteral("PolicyToolBar"));
     m_toolBar->setMovable(false);
@@ -392,7 +387,7 @@ void PolicyEditorPage::buildUi()
     m_view->setColumnWidth(PolicyTableModel::Name, 260);
     m_view->setColumnWidth(PolicyTableModel::Source, 210);
     m_view->setColumnWidth(PolicyTableModel::Destination, 210);
-    m_view->setColumnWidth(PolicyTableModel::Service, 170);
+    m_view->setColumnWidth(PolicyTableModel::Service, 215);
     m_view->setColumnWidth(PolicyTableModel::Action, 88);
     m_view->setColumnWidth(PolicyTableModel::Logging, 130);
     m_view->setColumnWidth(PolicyTableModel::Schedule, 130);
@@ -448,7 +443,7 @@ void PolicyEditorPage::buildUi()
     m_view->setToolTip(QStringLiteral("Double-click an object to edit it or a rule cell to change it. "
                                       "Drag objects from the library to add them."));
 
-    buildToolBar(policyBar);
+    buildToolBar();
     refresh();
     // Size the columns to the real content once, so object names are visible
     // without the operator having to drag every separator.
@@ -457,13 +452,24 @@ void PolicyEditorPage::buildUi()
     });
 }
 
-void PolicyEditorPage::buildToolBar(QToolBar *policyBar)
+void PolicyEditorPage::buildToolBar()
 {
     const ThemeTokens &tokens = m_theme.tokens();
-    policyBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    const auto add = [this, tokens](const QString &icon, const QString &text, const QString &tip,
-                                    QToolBar *bar = nullptr) {
-        QAction *action = (bar ? bar : m_toolBar)->addAction(m_icons.icon(icon, tokens.text, 16), text);
+    m_policyControls = new QWidget(this);
+    auto *controls = new QHBoxLayout(m_policyControls);
+    controls->setContentsMargins(0, 0, 0, 0);
+    controls->setSpacing(6);
+    auto *policyMenu = new QMenu(m_policyControls);
+    auto *policyActions = new QToolButton;
+    policyActions->setObjectName(QStringLiteral("PolicyActionsMenu"));
+    policyActions->setText(tr("Policy actions"));
+    policyActions->setPopupMode(QToolButton::InstantPopup);
+    policyActions->setMenu(policyMenu);
+    const auto add = [this, tokens, policyMenu](const QString &icon, const QString &text,
+                                               const QString &tip, bool policyAction = false) {
+        QAction *action = policyAction
+            ? policyMenu->addAction(m_icons.icon(icon, tokens.text, 16), text)
+            : m_toolBar->addAction(m_icons.icon(icon, tokens.text, 16), text);
         action->setToolTip(tip);
         m_iconBindings.append({action, icon});
         return action;
@@ -471,18 +477,20 @@ void PolicyEditorPage::buildToolBar(QToolBar *policyBar)
 
     m_policySelector = new QComboBox;
     m_policySelector->setObjectName(QStringLiteral("AccessPolicySelector"));
-    m_policySelector->setMinimumWidth(220);
+    m_policySelector->setMinimumContentsLength(18);
+    m_policySelector->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_policySelector->setAccessibleName(tr("Access policy"));
     m_policySelector->setToolTip(QStringLiteral("Active policy"));
-    policyBar->addWidget(m_policySelector);
+    controls->addWidget(m_policySelector);
+    controls->addWidget(policyActions);
     connect(m_policySelector, &QComboBox::activated, this, [this](int index) {
         const core::Uuid id = core::uuidFromStringOrNil(m_policySelector->itemData(index).toString());
         if (!id.isNull())
             emit policyActivated(id);
     });
-    QAction *newPolicy = add(QStringLiteral("action-add"), QStringLiteral("New"),
-                             QStringLiteral("Create a new policy"), policyBar);
+    QAction *newPolicy = add(QStringLiteral("action-add"), tr("New policy…"),
+                             tr("Create a new policy"), true);
     connect(newPolicy, &QAction::triggered, this, [this] { emit newPolicyRequested(); });
-    policyBar->addSeparator();
 
     QAction *insert = add(QStringLiteral("action-add"), QStringLiteral("Insert rule"),
                           QStringLiteral("Insert a rule above the selection (Ctrl+Shift+N)"));
@@ -568,17 +576,17 @@ void PolicyEditorPage::buildToolBar(QToolBar *policyBar)
     });
 
     QAction *preview = add(QStringLiteral("action-compare"), QStringLiteral("Preview"),
-                           QStringLiteral("Show the generated configuration"), policyBar);
+                           QStringLiteral("Show the generated configuration"), true);
     connect(preview, &QAction::triggered, this, [this] { exportPreview(); });
 
     QAction *assign = add(QStringLiteral("action-edit"), QStringLiteral("Assign node"),
-                          QStringLiteral("Choose the firewall node for this policy"), policyBar);
+                          QStringLiteral("Choose the firewall node for this policy"), true);
     connect(assign, &QAction::triggered, this, &PolicyEditorPage::assignPolicyRequested);
     QAction *validate = add(QStringLiteral("action-validate"), QStringLiteral("Validate"),
-                            QStringLiteral("Validate the active policy"), policyBar);
+                            QStringLiteral("Validate the active policy"), true);
     connect(validate, &QAction::triggered, this, &PolicyEditorPage::validateRequested);
     QAction *deploy = add(QStringLiteral("action-deploy"), QStringLiteral("Deploy"),
-                          QStringLiteral("Review deployment to the assigned node"), policyBar);
+                          QStringLiteral("Review deployment to the assigned node"), true);
     connect(deploy, &QAction::triggered, this, &PolicyEditorPage::deployRequested);
 
     m_policyActions = {assign, preview, validate, deploy};

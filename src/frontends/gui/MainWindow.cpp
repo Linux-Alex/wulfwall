@@ -360,10 +360,7 @@ void MainWindow::buildPages()
 
     m_objectLibrary = new ObjectLibraryPage(m_workspace, m_theme, m_icons, m_undo);
     connect(m_objectLibrary, &ObjectLibraryPage::showRulesUsing, this,
-            [this](const core::Uuid &objectId) {
-                showPage(PageId::AccessPolicies);
-                m_policyEditor->filterByObject(objectId);
-            });
+            &MainWindow::showRulesUsingObject);
     m_pageIndices.insert(static_cast<int>(PageId::Objects), m_pages->addWidget(m_objectLibrary));
 
     m_topology = new TopologyPage(m_workspace, m_theme, m_icons);
@@ -403,10 +400,7 @@ void MainWindow::buildDocks()
     // parent, so the page and the dock cannot share one object.
     m_objectLibraryDock = new ObjectLibraryPage(m_workspace, m_theme, m_icons, m_undo);
     connect(m_objectLibraryDock, &ObjectLibraryPage::showRulesUsing, this,
-            [this](const core::Uuid &objectId) {
-                showPage(PageId::AccessPolicies);
-                m_policyEditor->filterByObject(objectId);
-            });
+            &MainWindow::showRulesUsingObject);
     m_objectDock->setWidget(m_objectLibraryDock);
     m_objectDock->setMinimumWidth(290);
     // The library lives on the right: a left dock would push the navigation strip
@@ -679,18 +673,25 @@ void MainWindow::buildNodeBar(QVBoxLayout &layout)
     m_nodeBar->setObjectName(QStringLiteral("NodeToolBar"));
     m_nodeBar->setMovable(false);
     m_nodeBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    auto *caption = new QLabel(QStringLiteral("Firewall node"));
-    caption->setContentsMargins(8, 0, 8, 0);
+    auto *caption = new QLabel(tr("Node"));
+    caption->setProperty("role", "dim");
+    caption->setContentsMargins(6, 0, 2, 0);
     m_nodeBar->addWidget(caption);
     m_nodeSelector = new QComboBox;
     m_nodeSelector->setObjectName(QStringLiteral("FirewallNodeSelector"));
-    m_nodeSelector->setMinimumWidth(210);
+    m_nodeSelector->setMinimumContentsLength(15);
+    m_nodeSelector->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     m_nodeSelector->setAccessibleName(QStringLiteral("Firewall node"));
     m_nodeBar->addWidget(m_nodeSelector);
     connect(m_nodeSelector, &QComboBox::activated, this, [this](int index) {
         selectNode(core::uuidFromStringOrNil(m_nodeSelector->itemData(index).toString()));
     });
-    QAction *refresh = m_nodeBar->addAction(QStringLiteral("Refresh"));
+    m_policyContext = m_nodeBar->addWidget(m_policyEditor->policyControls());
+    auto *spacer = new QWidget;
+    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    m_nodeBar->addWidget(spacer);
+    QAction *refresh = m_nodeBar->addAction(tr("Reload"));
+    refresh->setToolTip(tr("Reload the workspace from disk"));
     bindIcon(refresh, QStringLiteral("action-refresh"));
     connect(refresh, &QAction::triggered, this, [this] {
         if (const auto status = m_workspace.reloadAll(); !status)
@@ -706,9 +707,14 @@ void MainWindow::refreshNodeSelector()
     for (const domain::Node &node : m_workspace.nodeList()) {
         if (node.isLocal)
             localIndex = m_nodeSelector->count();
-        m_nodeSelector->addItem(node.displayName, core::uuidToString(node.id));
+        m_nodeSelector->addItem(m_icons.icon(node.isLocal ? QStringLiteral("action-terminal")
+                                                          : QStringLiteral("nav-nodes"),
+                                            m_theme.tokens().text, 16),
+                                node.displayName, core::uuidToString(node.id));
+        m_nodeSelector->setItemData(m_nodeSelector->count() - 1, node.connectionSummary(),
+                                    Qt::ToolTipRole);
     }
-    m_nodeSelector->addItem(QStringLiteral("Unassigned policies / shared objects"), QString());
+    m_nodeSelector->addItem(tr("Unassigned"), QString());
 
     QString desired = core::uuidToString(m_nodeId);
     if (!m_nodeSelectionReady) {
@@ -913,6 +919,15 @@ void MainWindow::closeEvent(QCloseEvent *event)
     QMainWindow::closeEvent(event);
 }
 
+void MainWindow::showRulesUsingObject(const core::Uuid &objectId)
+{
+    const auto *object = m_workspace.findObject(objectId);
+    if (object && object->isNodeSpecific() && object->nodeId != m_nodeId)
+        selectNode(object->nodeId);
+    showPage(PageId::AccessPolicies);
+    m_policyEditor->filterByObject(objectId);
+}
+
 void MainWindow::showPage(PageId page)
 {
     if (!m_pageIndices.contains(static_cast<int>(page)))
@@ -926,6 +941,7 @@ void MainWindow::showPage(PageId page)
         || page == PageId::Interfaces || page == PageId::Routing || page == PageId::Docker
         || page == PageId::Vpn || page == PageId::Proxies || page == PageId::Monitoring;
     m_nodeBar->setVisible(contextual);
+    m_policyContext->setVisible(access);
     m_validateAction->setEnabled(access);
     m_previewAction->setEnabled(access);
     m_deployAction->setEnabled(access && !m_busy);
@@ -1068,6 +1084,7 @@ void MainWindow::onUndoStackChanged()
 
 void MainWindow::onThemeChanged()
 {
+    refreshNodeSelector();
     refreshNavigation();
     refreshIcons();
     m_policyEditor->refresh();
