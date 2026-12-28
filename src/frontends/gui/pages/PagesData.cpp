@@ -657,8 +657,8 @@ DiscoveryPage::DiscoveryPage(application::Workspace &workspace, ThemeManager &th
         m_table->setColumnWidth(0, 190);
         m_table->setColumnWidth(1, 128);
         m_table->setColumnWidth(2, 88);
-        m_table->setColumnWidth(3, 238);
-        m_table->setColumnWidth(4, 245);
+        m_table->setColumnWidth(3, 288);
+        m_table->setColumnWidth(4, 195);
         auto *instances = new QHBoxLayout;
         auto *label = new QLabel(tr("Proxy instance"));
         label->setProperty("role", "dim");
