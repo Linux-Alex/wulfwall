@@ -19,6 +19,7 @@
 #include <QHeaderView>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QLocale>
 #include <QAction>
 #include <QInputDialog>
 #include <QMessageBox>
@@ -34,7 +35,36 @@
 #include <QTabWidget>
 #include <QVBoxLayout>
 
+#include <algorithm>
+
 namespace ww::gui {
+namespace {
+
+QString historyTime(const QDateTime &time)
+{
+    return time.isValid() ? QLocale().toString(time.toLocalTime(), QLocale::ShortFormat)
+                          : QObject::tr("—");
+}
+
+QTableWidgetItem *historyCell(const QString &label)
+{
+    auto *item = new QTableWidgetItem(label);
+    item->setToolTip(label);
+    return item;
+}
+
+QPlainTextEdit *historyText(bool fixedWidth = false)
+{
+    auto *view = new QPlainTextEdit;
+    view->setReadOnly(true);
+    if (fixedWidth) {
+        view->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        view->setLineWrapMode(QPlainTextEdit::NoWrap);
+    }
+    return view;
+}
+
+} // namespace
 
 // ------------------------------------------------------------------- logs ---
 
@@ -153,14 +183,11 @@ RevisionsPage::RevisionsPage(application::Workspace &workspace, ThemeManager &th
     auto *header = new QLabel(pageTitle(PageId::Revisions));
     header->setProperty("role", "pageTitle");
     layout->addWidget(header);
-    auto *subtitle = new QLabel(pageSubtitle(PageId::Revisions));
-    subtitle->setProperty("role", "pageSubtitle");
-    layout->addWidget(subtitle);
-
     m_policySelector = new QComboBox;
     m_policySelector->setObjectName(QStringLiteral("RevisionPolicySelector"));
     m_policySelector->setAccessibleName(QStringLiteral("Policy to review"));
-    layout->addWidget(m_policySelector);
+    m_policySelector->setMinimumContentsLength(18);
+    m_policySelector->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     connect(m_policySelector, &QComboBox::activated, this, [this] { refresh(); });
 
     auto *toolBar = new QToolBar;
@@ -195,7 +222,11 @@ RevisionsPage::RevisionsPage(application::Workspace &workspace, ThemeManager &th
     restore->setToolTip(QStringLiteral("Replace the editable draft with the selected revision"));
     m_restoreAction = restore;
     toolBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    layout->addWidget(toolBar);
+    auto *controls = new QHBoxLayout;
+    controls->setSpacing(8);
+    controls->addWidget(m_policySelector);
+    controls->addWidget(toolBar, 1);
+    layout->addLayout(controls);
     connect(capture, &QAction::triggered, this, [this] { captureRevision(); });
     connect(compare, &QAction::triggered, this, [this] { compareSelected(); });
     connect(restore, &QAction::triggered, this, [this] { restoreSelected(); });
@@ -208,47 +239,96 @@ RevisionsPage::RevisionsPage(application::Workspace &workspace, ThemeManager &th
 
     auto *splitter = new QSplitter(Qt::Vertical);
     m_table = new QTableWidget(0, 5);
+    m_table->setObjectName(QStringLiteral("RevisionHistoryTable"));
     m_table->setHorizontalHeaderLabels({QStringLiteral("Revision"), QStringLiteral("State"),
-                                        QStringLiteral("Summary"), QStringLiteral("Created"),
+                                        QStringLiteral("Created"), QStringLiteral("Summary"),
                                         QStringLiteral("By")});
     m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-    m_table->setColumnWidth(2, 285);
-    m_table->setColumnWidth(3, 172);
+    m_table->setColumnWidth(0, 85);
+    m_table->setColumnWidth(1, 110);
+    m_table->setColumnWidth(2, 159);
+    m_table->setColumnWidth(3, 280);
     m_table->verticalHeader()->hide();
     m_table->setShowGrid(false);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_table->setSelectionMode(QAbstractItemView::ExtendedSelection);
     splitter->addWidget(m_table);
-    m_detail = new QPlainTextEdit;
-    m_detail->setReadOnly(true);
-    m_detail->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    splitter->addWidget(m_detail);
-    splitter->setStretchFactor(0, 2);
-    splitter->setStretchFactor(1, 3);
+    auto *details = new QWidget;
+    auto *detailsLayout = new QVBoxLayout(details);
+    detailsLayout->setContentsMargins(0, 8, 0, 0);
+    m_revisionHeading = new QLabel;
+    m_revisionHeading->setTextFormat(Qt::PlainText);
+    m_revisionHeading->setProperty("role", "pageSubtitle");
+    detailsLayout->addWidget(m_revisionHeading);
+    m_tabs = new QTabWidget;
+    m_detail = historyText();
+    m_source = historyText(true);
+    m_comparison = historyText(true);
+    m_tabs->addTab(m_detail, tr("Policy overview"));
+    m_tabs->addTab(m_source, tr("Snapshot JSON"));
+    m_tabs->addTab(m_comparison, tr("Comparison"));
+    m_tabs->setTabVisible(m_tabs->indexOf(m_comparison), false);
+    detailsLayout->addWidget(m_tabs, 1);
+    splitter->addWidget(details);
+    splitter->setStretchFactor(0, 3);
+    splitter->setStretchFactor(1, 2);
     layout->addWidget(splitter, 1);
 
-    connect(m_table, &QTableWidget::itemSelectionChanged, this, [this] {
-        updateActionState();
-        const int row = m_table->currentRow();
-        if (row < 0)
-            return;
-        const auto revisionId =
-            core::uuidFromString(m_table->item(row, 0)->data(Qt::UserRole).toString());
-        if (!revisionId)
-            return;
-        const auto revision = m_workspace.policies().loadRevision(*revisionId);
-        if (!revision) {
-            m_detail->setPlainText(revision.error().toString());
-            return;
-        }
-        const auto policy = revision->policy();
-        m_detail->setPlainText(policy ? QString::fromUtf8(
-                                            QJsonDocument(policy->toJson()).toJson(
-                                                QJsonDocument::Indented))
-                                      : revision->content);
-    });
+    connect(m_table, &QTableWidget::itemSelectionChanged, this, &RevisionsPage::showRevision);
     refresh();
+}
+
+void RevisionsPage::showRevision()
+{
+    updateActionState();
+    m_tabs->setTabVisible(m_tabs->indexOf(m_comparison), false);
+    m_comparison->clear();
+    m_detail->clear();
+    m_source->clear();
+    const auto selected = m_table->selectionModel()->selectedRows();
+    if (selected.size() != 1) {
+        m_revisionHeading->setText(selected.isEmpty() ? tr("Select a revision to see its policy")
+                                                      : tr("%1 revisions selected").arg(selected.size()));
+        return;
+    }
+    const int row = selected.first().row();
+    const auto revision = m_workspace.policies().loadRevision(
+        core::uuidFromStringOrNil(m_table->item(row, 0)->data(Qt::UserRole).toString()));
+    m_revisionHeading->setText(tr("Revision %1 · %2").arg(m_table->item(row, 0)->text(),
+                                                         m_table->item(row, 1)->text()));
+    if (!revision) {
+        m_detail->setPlainText(revision.error().toString());
+        return;
+    }
+    const auto policy = revision->policy();
+    m_source->setPlainText(policy ? QString::fromUtf8(QJsonDocument(policy->toJson()).toJson())
+                                  : revision->content);
+    QStringList overview{tr("Captured %1 by %2").arg(historyTime(revision->createdAt),
+                                                     revision->createdBy), revision->summary};
+    if (!revision->note.isEmpty())
+        overview.append(tr("Note: %1").arg(revision->note));
+    if (policy) {
+        const auto names = [this](const QList<core::Uuid> &ids) {
+            return ids.isEmpty() ? tr("Any") : m_workspace.objectNames(ids).join(QStringLiteral(", "));
+        };
+        for (const auto &section : policy->sections) {
+            overview.append(QString());
+            overview.append(section.name);
+            for (const auto &rule : section.rules) {
+                const auto action = policy->kind == domain::PolicyKind::Nat
+                    ? domain::natKindTable.labelOf(static_cast<int>(rule.nat.kind))
+                    : domain::ruleActionTable.labelOf(static_cast<int>(rule.action));
+                overview.append(tr("%1 · %2%3").arg(rule.displayName(), action,
+                                                    rule.enabled ? QString() : tr(" · Disabled")));
+                overview.append(tr("  %1 → %2 · %3").arg(names(rule.sources),
+                                                          names(rule.destinations), names(rule.services)));
+            }
+        }
+    } else {
+        overview.append(policy.error().toString());
+    }
+    m_detail->setPlainText(overview.join(QLatin1Char('\n')));
 }
 
 void RevisionsPage::setNode(const core::Uuid &nodeId)
@@ -313,15 +393,10 @@ void RevisionsPage::updateActionState()
     bool canReject = rows.size() == 1;
     if (rows.size() == 1) {
         const int column = 1;
-        const QString state = m_table->item(rows.first().row(), column) != nullptr
-            ? m_table->item(rows.first().row(), column)->text()
-            : QString();
-        const QString validated = domain::revisionStateTable.labelOf(
-            static_cast<int>(domain::RevisionState::Validated));
-        const QString deployed = domain::revisionStateTable.labelOf(
-            static_cast<int>(domain::RevisionState::Deployed));
-        canApprove = state == validated;
-        canReject = state != deployed;
+        const auto state = static_cast<domain::RevisionState>(
+            m_table->item(rows.first().row(), column)->data(Qt::UserRole).toInt());
+        canApprove = state == domain::RevisionState::Validated;
+        canReject = state != domain::RevisionState::Deployed && state != domain::RevisionState::Rejected;
     }
     m_approveAction->setEnabled(canApprove);
     m_rejectAction->setEnabled(canReject);
@@ -333,6 +408,7 @@ void RevisionsPage::approveSelected()
     if (rows.isEmpty())
         return;
     const int row = rows.first().row();
+    const auto number = m_table->item(row, 0)->text();
     const auto revisionId =
         core::uuidFromString(m_table->item(row, 0)->data(Qt::UserRole).toString());
     if (!revisionId)
@@ -343,7 +419,7 @@ void RevisionsPage::approveSelected()
     }
     refresh();
     emit statusMessage(QStringLiteral("Revision %1 approved by %2")
-                           .arg(m_table->item(row, 0)->text(), m_workspace.actor()));
+                           .arg(number, m_workspace.actor()));
 }
 
 void RevisionsPage::rejectSelected()
@@ -352,6 +428,7 @@ void RevisionsPage::rejectSelected()
     if (rows.isEmpty())
         return;
     const int row = rows.first().row();
+    const auto number = m_table->item(row, 0)->text();
     const auto revisionId =
         core::uuidFromString(m_table->item(row, 0)->data(Qt::UserRole).toString());
     if (!revisionId)
@@ -368,17 +445,21 @@ void RevisionsPage::rejectSelected()
         return;
     }
     refresh();
-    emit statusMessage(QStringLiteral("Revision %1 rejected").arg(m_table->item(row, 0)->text()));
+    emit statusMessage(QStringLiteral("Revision %1 rejected").arg(number));
 }
 
 void RevisionsPage::compareSelected()
 {
-    const auto rows = m_table->selectionModel()->selectedRows();
+    auto rows = m_table->selectionModel()->selectedRows();
     if (rows.size() != 2) {
         QMessageBox::information(this, QStringLiteral("Compare revisions"),
-                                 QStringLiteral("Select exactly two revisions (oldest first)."));
+                                 tr("Select two revisions to compare."));
         return;
     }
+    std::sort(rows.begin(), rows.end(), [this](const auto &left, const auto &right) {
+        return m_table->item(left.row(), 0)->text().toInt()
+            < m_table->item(right.row(), 0)->text().toInt();
+    });
     const auto older = core::uuidFromString(m_table->item(rows.at(0).row(), 0)
                                                 ->data(Qt::UserRole).toString());
     const auto newer = core::uuidFromString(m_table->item(rows.at(1).row(), 0)
@@ -390,12 +471,14 @@ void RevisionsPage::compareSelected()
         QMessageBox::warning(this, QStringLiteral("Compare failed"), diff.error().toString());
         return;
     }
-    m_detail->setPlainText(QStringLiteral("Compiled difference: %1\n\n%2")
+    m_comparison->setPlainText(QStringLiteral("Compiled difference: %1\n\n%2")
                                .arg(diff->summary(),
                                     diff->text.isEmpty()
                                         ? QStringLiteral("(the two revisions compile to the same "
                                                          "configuration)")
                                         : diff->text));
+    m_tabs->setTabVisible(m_tabs->indexOf(m_comparison), true);
+    m_tabs->setCurrentWidget(m_comparison);
 }
 
 void RevisionsPage::restoreSelected()
@@ -441,35 +524,45 @@ void RevisionsPage::refresh()
         selected = m_policySelector->findData(core::uuidToString(m_workspace.policyId()));
     m_policySelector->setCurrentIndex(selected >= 0 ? selected : 0);
 
-    m_table->setRowCount(0);
-    m_detail->clear();
-    const core::Uuid id = selectedPolicyId();
-    m_captureAction->setEnabled(!id.isNull());
-    if (id.isNull()) {
-        m_summary->setText(QStringLiteral("No policies for this node."));
-        updateActionState();
-        return;
+    QSet<QString> selectedRevisions;
+    for (const auto &index : m_table->selectionModel()->selectedRows())
+        selectedRevisions.insert(index.data(Qt::UserRole).toString());
+    {
+        const QSignalBlocker tableBlocker(m_table);
+        m_table->setRowCount(0);
+        const core::Uuid id = selectedPolicyId();
+        m_captureAction->setEnabled(!id.isNull());
+        if (id.isNull()) {
+            m_summary->setText(tr("No policies for this node."));
+        } else if (const auto revisions = m_workspace.policies().listRevisions(id); revisions) {
+            m_summary->setText(revisions->isEmpty() ? tr("Capture a revision to start the history.")
+                               : revisions->size() == 1 ? tr("1 revision")
+                                                        : tr("%1 revisions").arg(revisions->size()));
+            for (const auto &revision : *revisions) {
+                const int row = m_table->rowCount();
+                m_table->insertRow(row);
+                auto *number = historyCell(QString::number(revision.number));
+                const auto revisionId = core::uuidToString(revision.id);
+                number->setData(Qt::UserRole, revisionId);
+                m_table->setItem(row, 0, number);
+                auto *state = historyCell(domain::revisionStateTable.labelOf(static_cast<int>(revision.state)));
+                state->setData(Qt::UserRole, static_cast<int>(revision.state));
+                m_table->setItem(row, 1, state);
+                m_table->setItem(row, 2, historyCell(historyTime(revision.createdAt)));
+                m_table->setItem(row, 3, historyCell(revision.summary));
+                m_table->setItem(row, 4, historyCell(revision.createdBy));
+                if (selectedRevisions.contains(revisionId)) {
+                    m_table->selectionModel()->select(m_table->model()->index(row, 0),
+                                                      QItemSelectionModel::Select | QItemSelectionModel::Rows);
+                }
+            }
+            if (m_table->rowCount() > 0 && !m_table->selectionModel()->hasSelection())
+                m_table->selectRow(0);
+        } else {
+            m_summary->setText(revisions.error().toString());
+        }
     }
-    m_summary->setText(m_policySelector->currentText());
-    const auto revisions = m_workspace.policies().listRevisions(id);
-    if (!revisions)
-        return;
-    for (const domain::RevisionSummary &revision : *revisions) {
-        const int row = m_table->rowCount();
-        m_table->insertRow(row);
-        auto *number = new QTableWidgetItem(QString::number(revision.number));
-        number->setData(Qt::UserRole, core::uuidToString(revision.id));
-        m_table->setItem(row, 0, number);
-        m_table->setItem(row, 1,
-                         new QTableWidgetItem(domain::revisionStateTable.labelOf(
-                             static_cast<int>(revision.state))));
-        m_table->setItem(row, 2, new QTableWidgetItem(revision.summary));
-        m_table->setItem(row, 3,
-                         new QTableWidgetItem(revision.createdAt.toLocalTime().toString(
-                             QStringLiteral("yyyy-MM-dd HH:mm"))));
-        m_table->setItem(row, 4, new QTableWidgetItem(revision.createdBy));
-    }
-    updateActionState();
+    showRevision();
 }
 
 // ------------------------------------------------------------ deployments ---
@@ -485,42 +578,85 @@ DeploymentsPage::DeploymentsPage(application::Workspace &workspace, ThemeManager
     layout->setSpacing(10);
     auto *header = new QLabel(pageTitle(PageId::Deployments));
     header->setProperty("role", "pageTitle");
-    layout->addWidget(header);
-    auto *subtitle = new QLabel(pageSubtitle(PageId::Deployments));
-    subtitle->setProperty("role", "pageSubtitle");
-    layout->addWidget(subtitle);
+    auto *heading = new QHBoxLayout;
+    heading->addWidget(header, 1);
+    m_modeFilter = new QComboBox;
+    m_modeFilter->setObjectName(QStringLiteral("DeploymentModeFilter"));
+    m_modeFilter->setAccessibleName(tr("Deployment type"));
+    m_modeFilter->addItem(tr("All runs"));
+    m_modeFilter->addItem(tr("Live deploys"));
+    m_modeFilter->addItem(tr("Rehearsals"));
+    heading->addWidget(m_modeFilter);
+    layout->addLayout(heading);
+    m_summary = new QLabel;
+    m_summary->setProperty("role", "dim");
+    layout->addWidget(m_summary);
 
     auto *splitter = new QSplitter(Qt::Vertical);
-    m_table = new QTableWidget(0, 6);
-    m_table->setHorizontalHeaderLabels({QStringLiteral("Started"), QStringLiteral("Node"),
-                                        QStringLiteral("Outcome"), QStringLiteral("Stage"),
-                                        QStringLiteral("Rehearsal"), QStringLiteral("Message")});
+    m_table = new QTableWidget(0, 5);
+    m_table->setObjectName(QStringLiteral("DeploymentHistoryTable"));
+    m_table->setHorizontalHeaderLabels({tr("Started"), tr("Result"), tr("Type"),
+                                        tr("Revision"), tr("Message")});
     m_table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     m_table->setColumnWidth(0, 172);
-    m_table->setColumnWidth(1, 156);
-    m_table->setColumnWidth(5, 245);
+    m_table->setColumnWidth(1, 120);
+    m_table->setColumnWidth(2, 100);
+    m_table->setColumnWidth(3, 83);
+    m_table->setColumnWidth(4, 288);
     m_table->verticalHeader()->hide();
     m_table->setShowGrid(false);
     m_table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_table->setSelectionMode(QAbstractItemView::SingleSelection);
     splitter->addWidget(m_table);
-    m_detail = new QPlainTextEdit;
-    m_detail->setReadOnly(true);
-    m_detail->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    splitter->addWidget(m_detail);
-    splitter->setStretchFactor(0, 2);
-    splitter->setStretchFactor(1, 3);
+
+    auto *details = new QWidget;
+    auto *detailsLayout = new QVBoxLayout(details);
+    detailsLayout->setContentsMargins(0, 8, 0, 0);
+    m_deploymentHeading = new QLabel;
+    m_deploymentHeading->setProperty("role", "pageSubtitle");
+    m_deploymentHeading->setTextFormat(Qt::PlainText);
+    detailsLayout->addWidget(m_deploymentHeading);
+    auto *tabs = new QTabWidget;
+    auto *overview = new QScrollArea;
+    overview->setWidgetResizable(true);
+    overview->setFrameShape(QFrame::NoFrame);
+    m_deploymentOverview = new QLabel;
+    m_deploymentOverview->setContentsMargins(12, 8, 12, 8);
+    m_deploymentOverview->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    m_deploymentOverview->setTextFormat(Qt::PlainText);
+    m_deploymentOverview->setWordWrap(true);
+    m_deploymentOverview->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    overview->setWidget(m_deploymentOverview);
+    tabs->addTab(overview, tr("Run overview"));
+    m_detail = historyText(true);
+    tabs->addTab(m_detail, tr("Configuration diff"));
+    detailsLayout->addWidget(tabs, 1);
+    splitter->addWidget(details);
+    splitter->setStretchFactor(0, 3);
+    splitter->setStretchFactor(1, 2);
     layout->addWidget(splitter, 1);
 
-    connect(m_table, &QTableWidget::itemSelectionChanged, this, [this] {
-        const int row = m_table->currentRow();
-        if (row < 0)
-            return;
-        const QString diff = m_table->item(row, 0)->data(Qt::UserRole + 1).toString();
-        m_detail->setPlainText(diff.isEmpty() ? QStringLiteral("No diff recorded.")
-                                              : diff);
-    });
+    connect(m_table, &QTableWidget::itemSelectionChanged, this, &DeploymentsPage::showDeployment);
+    connect(m_modeFilter, &QComboBox::currentIndexChanged, this, &DeploymentsPage::refresh);
     refresh();
+}
+
+void DeploymentsPage::showDeployment()
+{
+    const auto *selected = m_table->item(m_table->currentRow(), 0);
+    if (!selected || !selected->isSelected()) {
+        m_deploymentHeading->setText(tr("Select a run to see its details"));
+        m_deploymentOverview->clear();
+        m_detail->clear();
+        return;
+    }
+    const int row = selected->row();
+    m_deploymentHeading->setText(tr("%1 · %2").arg(m_table->item(row, 2)->text(),
+                                                   m_table->item(row, 1)->text()));
+    m_deploymentOverview->setText(selected->data(Qt::UserRole + 2).toString());
+    const auto diff = selected->data(Qt::UserRole + 1).toString();
+    m_detail->setPlainText(diff.isEmpty() ? tr("No configuration diff was recorded.") : diff);
 }
 
 void DeploymentsPage::setNode(const core::Uuid &nodeId)
@@ -531,31 +667,61 @@ void DeploymentsPage::setNode(const core::Uuid &nodeId)
 
 void DeploymentsPage::refresh()
 {
-    m_table->setRowCount(0);
-    m_detail->clear();
-    if (m_nodeId.isNull())
-        return;
-    db::DeploymentRepository repository(m_workspace.database());
-    const auto records = repository.recent(m_nodeId, 200);
-    if (!records)
-        return;
-    for (const db::DeploymentRecord &record : *records) {
-        const int row = m_table->rowCount();
-        m_table->insertRow(row);
-        auto *started = new QTableWidgetItem(record.startedAt.toLocalTime().toString(
-            QStringLiteral("yyyy-MM-dd HH:mm:ss")));
-        started->setData(Qt::UserRole + 1, record.diff);
-        m_table->setItem(row, 0, started);
-        m_table->setItem(row, 1, new QTableWidgetItem(record.nodeName));
-        m_table->setItem(row, 2,
-                         new QTableWidgetItem(domain::deploymentOutcomeTable.labelOf(
-                             static_cast<int>(record.outcome))));
-        m_table->setItem(row, 3, new QTableWidgetItem(record.stage));
-        m_table->setItem(row, 4,
-                         new QTableWidgetItem(record.dryRun ? QStringLiteral("dry run")
-                                                            : QStringLiteral("real")));
-        m_table->setItem(row, 5, new QTableWidgetItem(record.message));
+    const auto *selected = m_table->item(m_table->currentRow(), 0);
+    const auto selectedId = selected ? selected->data(Qt::UserRole).toString() : QString();
+    {
+        const QSignalBlocker blocker(m_table);
+        m_table->setRowCount(0);
+        if (m_nodeId.isNull()) {
+            m_summary->setText(tr("Choose a firewall node to see its deployment history."));
+        } else {
+            db::DeploymentRepository repository(m_workspace.database());
+            const auto records = repository.recent(m_nodeId, 200);
+            if (!records) {
+                m_summary->setText(records.error().toString());
+            } else {
+                for (const auto &record : *records) {
+                    if ((m_modeFilter->currentIndex() == 1 && record.dryRun)
+                        || (m_modeFilter->currentIndex() == 2 && !record.dryRun))
+                        continue;
+                    const int row = m_table->rowCount();
+                    m_table->insertRow(row);
+                    auto *started = historyCell(historyTime(record.startedAt));
+                    const auto id = core::uuidToString(record.id);
+                    started->setData(Qt::UserRole, id);
+                    started->setData(Qt::UserRole + 1, record.diff);
+                    QStringList details{tr("Node: %1").arg(record.nodeName),
+                                        tr("Started: %1").arg(started->text()),
+                                        tr("Finished: %1").arg(historyTime(record.finishedAt))};
+                    if (!record.actor.isEmpty())
+                        details.append(tr("Operator: %1").arg(record.actor));
+                    if (!record.stage.isEmpty())
+                        details.append(tr("Last stage: %1").arg(record.stage));
+                    if (record.rollbackArmed)
+                        details.append(tr("Rollback armed (%1 seconds)").arg(record.rollbackTimeoutSeconds));
+                    if (!record.message.isEmpty())
+                        details.append(QStringLiteral("\n") + record.message);
+                    started->setData(Qt::UserRole + 2, details.join(QLatin1Char('\n')));
+                    m_table->setItem(row, 0, started);
+                    m_table->setItem(row, 1, historyCell(domain::deploymentOutcomeTable.labelOf(
+                        static_cast<int>(record.outcome))));
+                    m_table->setItem(row, 2, historyCell(record.dryRun ? tr("Rehearsal") : tr("Live")));
+                    m_table->setItem(row, 3, historyCell(record.revisionNumber > 0
+                        ? QString::number(record.revisionNumber) : tr("—")));
+                    m_table->setItem(row, 4, historyCell(record.message));
+                    if (id == selectedId)
+                        m_table->selectRow(row);
+                }
+                if (m_table->rowCount() > 0 && !m_table->selectionModel()->hasSelection())
+                    m_table->selectRow(0);
+                m_summary->setText(m_table->rowCount() > 0
+                    ? tr("Showing %1 of %2 runs").arg(m_table->rowCount()).arg(records->size())
+                    : records->isEmpty() ? tr("No deployments recorded for this node.")
+                                         : tr("No runs match this filter."));
+            }
+        }
     }
+    showDeployment();
 }
 
 // --------------------------------------------------------------- settings ---

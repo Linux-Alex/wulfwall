@@ -9,6 +9,7 @@
 #include "MainWindow.h"
 #include "GuiSettings.h"
 #include "domain/BuiltinObjects.h"
+#include "database/DeploymentRepository.h"
 #include "gui/IconProvider.h"
 #include "gui/Theme.h"
 #include "gui/UndoBridge.h"
@@ -33,6 +34,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMimeData>
+#include <QPlainTextEdit>
 #include <QScrollBar>
 #include <QStackedWidget>
 #include <QTest>
@@ -92,6 +94,7 @@ private slots:
     void objectFilterBannerRestoresRules();
     void doubleClickOpensRuleProperties();
     void chipLabelsAreFullyLaidOut();
+    void historyPagesShowSelectedRecords();
     void deployDialogGatesTheLiveBackend();
     void collapsingASectionKeepsHeadersReadable();
     void actionCombosKeepTheirLabel();
@@ -175,6 +178,12 @@ void TestGuiShell::navigationStartsOnDashboard()
         }
     }
     QCOMPARE(stack->currentWidget(), static_cast<QWidget *>(m_editor));
+    auto *nodeBar = m_window->findChild<QToolBar *>(QStringLiteral("NodeToolBar"));
+    QVERIFY(nodeBar);
+    auto *policySelector = nodeBar->findChild<QComboBox *>(QStringLiteral("AccessPolicySelector"));
+    QVERIFY(policySelector);
+    QTRY_VERIFY(policySelector->isVisible());
+    QCOMPARE(m_editor->findChildren<QToolBar *>().size(), 1);
 }
 
 void TestGuiShell::firewallScopeFollowsNodeSelection()
@@ -770,6 +779,59 @@ void TestGuiShell::chipLabelsAreFullyLaidOut()
     QCOMPARE(narrow.size(), 1);
     QVERIFY(narrowCell.contains(narrow.first().rect));
     QVERIFY(narrow.first().label.endsWith(QChar(0x2026)));
+
+    https.name = QStringLiteral("HTTPS");
+    auto http = https;
+    http.name = QStringLiteral("HTTP");
+    http.value = QStringLiteral("80");
+    const auto full = ObjectChipsDelegate::layoutChips({http, https}, 215, font,
+        QRect(0, 0, 215, 40), PolicyTableModel::Service);
+    QCOMPARE(full.size(), 2);
+    QCOMPARE(full.at(0).label, QStringLiteral("HTTP 80"));
+    QCOMPARE(full.at(1).label, QStringLiteral("HTTPS 443"));
+    QCOMPARE(full.at(0).rect.top(), full.at(1).rect.top());
+}
+
+void TestGuiShell::historyPagesShowSelectedRecords()
+{
+    auto *workspace = m_fixture->workspace();
+    const auto nodeId = workspace->policy().nodeId;
+    QVERIFY(!nodeId.isNull());
+    ThemeManager theme;
+    IconProvider icons;
+    const auto revision = workspace->captureRevision(QStringLiteral("Reviewed before test run"));
+    QVERIFY(revision.has_value());
+    RevisionsPage revisions(*workspace, theme, icons);
+    revisions.setNode(nodeId);
+    auto *revisionTable = revisions.findChild<QTableWidget *>(QStringLiteral("RevisionHistoryTable"));
+    QVERIFY(revisionTable && revisionTable->currentRow() >= 0);
+    QCOMPARE(revisionTable->item(revisionTable->currentRow(), 0)->text(), QString::number(revision->number));
+    const auto previews = revisions.findChildren<QPlainTextEdit *>();
+    QVERIFY(std::any_of(previews.cbegin(), previews.cend(), [](const auto *preview) {
+        return preview->toPlainText().contains(QStringLiteral("Reviewed before test run"));
+    }));
+
+    db::DeploymentRepository repository(workspace->database());
+    db::DeploymentRecord run;
+    run.id = core::newUuid();
+    run.nodeId = nodeId;
+    run.revisionId = revision->id;
+    run.revisionNumber = revision->number;
+    run.startedAt = QDateTime::currentDateTimeUtc();
+    run.dryRun = true;
+    run.diff = QStringLiteral("+ rehearsed rules");
+    QVERIFY(repository.insert(run).has_value());
+    DeploymentsPage deployments(*workspace, theme, icons);
+    deployments.setNode(nodeId);
+    auto *deployTable = deployments.findChild<QTableWidget *>(QStringLiteral("DeploymentHistoryTable"));
+    auto *mode = deployments.findChild<QComboBox *>(QStringLiteral("DeploymentModeFilter"));
+    QVERIFY(deployTable && mode);
+    QCOMPARE(deployTable->rowCount(), 1);
+    QCOMPARE(deployments.findChild<QPlainTextEdit *>()->toPlainText(), run.diff);
+    mode->setCurrentIndex(1);
+    QCOMPARE(deployTable->rowCount(), 0);
+    mode->setCurrentIndex(2);
+    QCOMPARE(deployTable->rowCount(), 1);
 }
 
 void TestGuiShell::deployDialogGatesTheLiveBackend()

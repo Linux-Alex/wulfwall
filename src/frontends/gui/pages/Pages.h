@@ -20,6 +20,7 @@ class QPlainTextEdit;
 class QComboBox;
 class QLineEdit;
 class QTableWidget;
+class QTabWidget;
 class QToolBar;
 class QTreeView;
 
@@ -181,6 +182,7 @@ private:
     void approveSelected();
     void rejectSelected();
     void updateActionState();
+    void showRevision();
     [[nodiscard]] core::Uuid selectedPolicyId() const;
     [[nodiscard]] bool activateSelectedPolicy();
 
@@ -192,6 +194,10 @@ private:
     QAction *m_captureAction{nullptr};
     QTableWidget *m_table{nullptr};
     QPlainTextEdit *m_detail{nullptr};
+    QPlainTextEdit *m_source{nullptr};
+    QPlainTextEdit *m_comparison{nullptr};
+    QTabWidget *m_tabs{nullptr};
+    QLabel *m_revisionHeading{nullptr};
     QLabel *m_summary{nullptr};
     QAction *m_approveAction{nullptr};
     QAction *m_rejectAction{nullptr};
@@ -208,10 +214,16 @@ public:
     void setNode(const core::Uuid &nodeId);
 
 private:
+    void showDeployment();
+
     application::Workspace &m_workspace;
     core::Uuid m_nodeId;
     QTableWidget *m_table{nullptr};
     QPlainTextEdit *m_detail{nullptr};
+    QLabel *m_deploymentHeading{nullptr};
+    QLabel *m_summary{nullptr};
+    QComboBox *m_modeFilter{nullptr};
+    QLabel *m_deploymentOverview{nullptr};
 };
 
 /// NAT policy editor: a table of translation rules with its own policy selector, so
