@@ -8,6 +8,7 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QFileInfo>
 #include <QTimer>
 #include <QMessageBox>
 #include <QSettings>
@@ -43,6 +44,10 @@ int main(int argc, char *argv[])
         QStringLiteral("no-seed"),
         QStringLiteral("Open the database without creating the demonstration environment."));
     parser.addOption(noSeedOption);
+    const QCommandLineOption expandedDemoOption(
+        QStringLiteral("expanded-demo"),
+        QStringLiteral("Fill a new --db with extended sample policies and rehearsal history."));
+    parser.addOption(expandedDemoOption);
     QCommandLineOption captureOption(
         QStringLiteral("capture-pages"),
         QStringLiteral("Render every navigation page into a directory and exit."),
@@ -52,6 +57,13 @@ int main(int argc, char *argv[])
 
     ww::application::Workspace::Options options;
     options.databasePath = parser.value(dbOption);
+    options.expandedDemo = parser.isSet(expandedDemoOption);
+    if (options.expandedDemo
+        && (options.databasePath.isEmpty() || QFileInfo::exists(options.databasePath)
+            || parser.isSet(noSeedOption))) {
+        qCritical("--expanded-demo requires --db pointing to a new file and cannot be used with --no-seed.");
+        return 2;
+    }
     if (options.databasePath.isEmpty())
         options.databasePath = ww::core::Paths::defaultDatabasePath();
     options.seedDemoData = !parser.isSet(noSeedOption);

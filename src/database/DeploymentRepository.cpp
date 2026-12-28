@@ -120,7 +120,7 @@ core::Result<DeploymentRecord> DeploymentRepository::lastSuccessful(const core::
     if (!records)
         return std::unexpected(records.error());
     for (const DeploymentRecord &record : *records) {
-        if (record.outcome == domain::DeploymentOutcome::Succeeded)
+        if (record.outcome == domain::DeploymentOutcome::Succeeded && !record.dryRun)
             return record;
     }
     return core::fail(core::ErrorCode::NotFound,

@@ -16,7 +16,7 @@ namespace seed {
 
 /// Ensure the Any object exists and, on a brand-new database, insert the demo
 /// environment. Idempotent: safe to call on every start.
-[[nodiscard]] core::Status ensureBaseline(Workspace &workspace);
+[[nodiscard]] core::Status ensureBaseline(Workspace &workspace, bool expandedDemo = false);
 
 /// Remove the demonstration environment (objects, policies, demo nodes) while
 /// keeping operator-created data. Returns an error if demo data is absent.

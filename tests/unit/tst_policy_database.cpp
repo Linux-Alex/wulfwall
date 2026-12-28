@@ -10,6 +10,7 @@
 
 #include <QSqlQuery>
 #include <QTest>
+#include <algorithm>
 
 using namespace ww;
 
@@ -22,6 +23,7 @@ private slots:
     void schemaVersionIsRecorded();
     void foreignKeysAreEnforced();
     void seededEnvironmentIsComplete();
+    void expandedDemoIncludesScopedHistoryAndDiscovery();
     void rulesSurviveRoundTrip();
     void ruleOrderIsDense();
     void deleteClosesGap();
@@ -41,6 +43,70 @@ void TestPolicyDatabase::initTestCase()
 {
     m_fixture = std::make_unique<ww::test::TempWorkspace>(true);
     QVERIFY2(m_fixture->isValid(), qPrintable(m_fixture->error().toString()));
+}
+
+void TestPolicyDatabase::expandedDemoIncludesScopedHistoryAndDiscovery()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    application::Workspace::Options options;
+    options.databasePath = directory.filePath(QStringLiteral("expanded.wwdb"));
+    options.expandedDemo = true;
+    auto opened = application::Workspace::open(options);
+    QVERIFY2(opened, qPrintable(opened ? QString() : opened.error().toString()));
+    auto &workspace = **opened;
+    const auto &policy = workspace.policy();
+    QCOMPARE(policy.ruleCount(), 20);
+    QVERIFY(!workspace.validation().blocksDeployment());
+    QVERIFY(workspace.compileDeploymentArtifact().has_value());
+    const auto accessHistory = workspace.policies().listRevisions(policy.id);
+    QVERIFY(accessHistory);
+    QCOMPARE(accessHistory->size(), 7);
+    const auto latest = workspace.policies().loadRevision(accessHistory->first().id);
+    const auto oldest = workspace.policies().loadRevision(accessHistory->last().id);
+    QVERIFY(latest && oldest);
+    const auto latestPolicy = latest->policy();
+    const auto oldestPolicy = oldest->policy();
+    QVERIFY(latestPolicy && oldestPolicy);
+    QVERIFY(latestPolicy->ruleCount() > oldestPolicy->ruleCount());
+
+    const auto nodes = workspace.nodeList().size();
+    const auto &summaries = workspace.policySummaries();
+    const auto natSummary = std::find_if(summaries.cbegin(), summaries.cend(), [](const auto &summary) {
+        return summary.kind == domain::PolicyKind::Nat;
+    });
+    QVERIFY(natSummary != summaries.cend());
+    const auto nat = workspace.policies().load(natSummary->id);
+    QVERIFY(nat);
+    QCOMPARE(nat->ruleCount(), 10);
+    const auto natHistory = workspace.policies().listRevisions(nat->id);
+    QVERIFY(natHistory);
+    QCOMPARE(natHistory->size(), 4);
+
+    db::DeploymentRepository deployments(workspace.database());
+    const auto records = deployments.recent(policy.nodeId);
+    QVERIFY(records);
+    QCOMPARE(records->size(), 7);
+    for (const auto &record : *records) {
+        QVERIFY(record.dryRun);
+        QVERIFY(!record.diff.isEmpty());
+    }
+    QVERIFY(!deployments.lastSuccessful(policy.nodeId));
+    const auto containers = workspace.discovery().containers(policy.nodeId);
+    QVERIFY(containers);
+    QCOMPARE(containers->size(), 6);
+    const auto discovery = workspace.discovery().recentRuns(policy.nodeId, 1);
+    QVERIFY(discovery && discovery->size() == 1);
+    const auto payload = workspace.discovery().loadRunPayload(discovery->first().id);
+    QVERIFY(payload);
+    QCOMPARE(domain::DiscoverySnapshot::fromJson(*payload).proxies.size(), 6);
+
+    opened->reset();
+    options.expandedDemo = false;
+    const auto reopened = application::Workspace::open(options);
+    QVERIFY(reopened);
+    QCOMPARE((*reopened)->nodeList().size(), nodes);
+    QCOMPARE((*reopened)->policy().ruleCount(), 20);
 }
 
 void TestPolicyDatabase::migrationsAreIdempotent()

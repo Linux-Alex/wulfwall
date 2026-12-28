@@ -4,7 +4,10 @@
 
 #include "application/StarterLibrary.h"
 #include "application/Workspace.h"
+#include "compiler/ConfigDiff.h"
+#include "compiler/NftablesCompiler.h"
 #include "core/Logging.h"
+#include "database/DeploymentRepository.h"
 #include "database/RowMapping.h"
 #include "domain/BuiltinObjects.h"
 
@@ -51,9 +54,152 @@ domain::NetworkObject makeGroup(domain::ObjectType type, const QString &name,
 
 core::Status fail(const core::Error &error) { return std::unexpected(error); }
 
+core::Status insertDemoDiscovery(Workspace &workspace, domain::Node node, const QDateTime &now)
+{
+    domain::DiscoverySnapshot snapshot;
+    snapshot.runId = core::newUuid();
+    snapshot.nodeId = node.id;
+    snapshot.capturedAt = now.addSecs(-600);
+    snapshot.hostname = node.hostname;
+    snapshot.warnings.append(QStringLiteral("Sample inventory created with the expanded demo."));
+    const auto addInterface = [&](const QString &name, const QString &kind, const QString &address) {
+        domain::DiscoveredInterface iface;
+        iface.name = name;
+        iface.kind = kind;
+        iface.up = true;
+        iface.mtu = 1500;
+        iface.addresses.append({address, 24, QStringLiteral("ipv4"), QStringLiteral("global")});
+        iface.vpn = kind == QStringLiteral("wireguard");
+        snapshot.interfaces.append(iface);
+    };
+    addInterface(QStringLiteral("wan0"), QStringLiteral("ether"), QStringLiteral("192.0.2.10"));
+    addInterface(QStringLiteral("dmz0"), QStringLiteral("bridge"), QStringLiteral("198.51.100.1"));
+    addInterface(QStringLiteral("wg0"), QStringLiteral("wireguard"), QStringLiteral("10.90.0.1"));
+    const struct { const char *name; const char *image; const char *address; } containers[] = {
+        {"web-frontend", "nginx:1.28", "10.20.40.10"},
+        {"documentation", "nginx:1.28-alpine", "10.20.40.11"},
+        {"status-api", "traefik/whoami", "10.20.40.12"},
+        {"database", "postgres:17", "10.20.40.22"},
+        {"cache", "redis:7-alpine", "10.20.40.23"},
+        {"metrics", "prom/prometheus", "10.20.40.31"},
+    };
+    for (const auto &sample : containers) {
+        domain::DiscoveredContainer container;
+        container.name = QString::fromLatin1(sample.name);
+        container.containerId = QStringLiteral("demo-") + container.name;
+        container.image = QString::fromLatin1(sample.image);
+        container.addresses.append(QString::fromLatin1(sample.address));
+        container.state = QStringLiteral("running");
+        if (container.name == QStringLiteral("web-frontend"))
+            container.publishedPorts.append(QStringLiteral("127.0.0.1:8080->80/tcp"));
+        snapshot.containers.append(container);
+    }
+    const QStringList hosts{QStringLiteral("www"), QStringLiteral("docs"), QStringLiteral("status")};
+    const QStringList upstreams{QStringLiteral("127.0.0.1:8080"), QStringLiteral("10.20.40.11:80"),
+                               QStringLiteral("10.20.40.12:80")};
+    for (qsizetype i = 0; i < hosts.size(); ++i) {
+        for (const int port : {80, 443}) {
+            domain::DiscoveredProxy site;
+            site.software = QStringLiteral("apache2");
+            site.configRoot = QStringLiteral("/etc/apache2/sites-enabled/%1.conf").arg(hosts.at(i));
+            site.serverNames = {hosts.at(i) + QStringLiteral(".example.net")};
+            site.listen = {QStringLiteral("*:%1").arg(port)};
+            site.destinations = {QStringLiteral("/ → http://%1/").arg(upstreams.at(i))};
+            site.sourceLine = port == 80 ? 1 : 12;
+            site.tlsTermination = port == 443;
+            snapshot.proxies.append(site);
+        }
+    }
+    if (const auto status = workspace.discovery().saveRun(snapshot, true, {}); !status)
+        return status;
+    if (const auto status = workspace.discovery().replaceInterfaces(node.id, snapshot.interfaces); !status)
+        return status;
+    if (const auto status = workspace.discovery().replaceContainers(node.id, snapshot.containers); !status)
+        return status;
+    node.lastDiscoveryAt = snapshot.capturedAt;
+    return workspace.nodes().updateDiscoveryResult(node);
+}
+
+core::Status insertDemoHistory(Workspace &workspace, const domain::Policy &access,
+                               const domain::Policy &nat, const domain::Node &node,
+                               const QDateTime &now)
+{
+    using State = domain::RevisionState;
+    using Outcome = domain::DeploymentOutcome;
+    const auto objects = workspace.objects().loadAll();
+    if (!objects)
+        return fail(objects.error());
+    const domain::ObjectIndex index(*objects);
+    compiler::CompileContext context;
+    context.nodeName = node.displayName;
+    const QString actor = QStringLiteral("demo-operator");
+    db::DeploymentRepository deployments(workspace.database());
+    QString previous;
+    for (int step = 0; step < 7; ++step) {
+        domain::Policy snapshot = access;
+        snapshot.revisionNumber = step + 1;
+        // Grow the public and internal sections over time while keeping management
+        // access and the final deny present in every example.
+        auto &publicRules = snapshot.sections[1].rules;
+        auto &internalRules = snapshot.sections[2].rules;
+        publicRules.resize(qMin(publicRules.size(), qsizetype{step + 2}));
+        internalRules.resize(qMin(internalRules.size(), qsizetype{step + 1}));
+        const QDateTime created = now.addDays(step - 7);
+        auto revision = domain::Revision::capture(snapshot, step + 1,
+            QStringLiteral("%1 rules across %2 sections").arg(snapshot.ruleCount())
+                                                        .arg(snapshot.sections.size()), actor);
+        revision.createdAt = created;
+        revision.note = QStringLiteral("Sample revision for the edge gateway.");
+        revision.state = step == 6 ? State::Approved : step == 3 ? State::Rejected : State::Superseded;
+        if (auto result = workspace.policies().insertRevision(revision); !result)
+            return result;
+
+        context.revisionNumber = revision.number;
+        const auto candidate = compiler::NftablesCompiler::compile(snapshot, index, context);
+        if (!candidate)
+            return fail(candidate.error());
+        db::DeploymentRecord run;
+        run.id = core::newUuid();
+        run.nodeId = node.id;
+        run.revisionId = revision.id;
+        run.revisionNumber = revision.number;
+        run.actor = actor;
+        run.dryRun = true;
+        run.startedAt = created.addSecs(120);
+        run.finishedAt = run.startedAt.addSecs(3);
+        run.outcome = step == 3 ? Outcome::Failed : step == 5 ? Outcome::Aborted
+                                                             : Outcome::Succeeded;
+        run.stage = step == 3 ? QStringLiteral("validate") : step == 5 ? QStringLiteral("build-diff")
+                                                                        : QStringLiteral("done");
+        run.message = step == 3 ? QStringLiteral("Sample rehearsal: peer review requested.")
+            : step == 5 ? QStringLiteral("Sample rehearsal: review paused by the operator.")
+                        : QStringLiteral("Sample rehearsal: candidate validated.");
+        run.diff = compiler::ConfigDiff::unified(previous, candidate->content).text;
+        if (auto result = deployments.insert(run); !result)
+            return result;
+        if (run.outcome == Outcome::Succeeded)
+            previous = candidate->content;
+    }
+
+    for (int step = 0; step < 4; ++step) {
+        domain::Policy snapshot = nat;
+        snapshot.revisionNumber = step + 1;
+        auto &translations = snapshot.sections.first().rules;
+        translations.resize(qMin(translations.size(), qsizetype{4 + step * 2}));
+        auto revision = domain::Revision::capture(snapshot, step + 1,
+            QStringLiteral("%1 translation rules").arg(snapshot.ruleCount()), actor);
+        revision.createdAt = now.addDays(step - 5);
+        revision.note = QStringLiteral("Sample revision for gateway address translation.");
+        revision.state = step == 3 ? State::Validated : State::Superseded;
+        if (auto result = workspace.policies().insertRevision(revision); !result)
+            return result;
+    }
+    return core::okStatus();
+}
+
 } // namespace
 
-core::Status ensureBaseline(Workspace &workspace)
+core::Status ensureBaseline(Workspace &workspace, bool expandedDemo)
 {
     const QDateTime now = QDateTime::currentDateTimeUtc();
 
@@ -316,6 +462,36 @@ core::Status ensureBaseline(Workspace &workspace)
         !wgStatus)
         return fail(wgStatus.error());
 
+    if (expandedDemo) {
+        using Type = domain::ObjectType;
+        const struct { Type type; const char *name; const char *value; } samples[] = {
+            {Type::Ipv4Host, "Monitoring host", "192.0.2.30"},
+            {Type::Ipv4Host, "Mail relay", "198.51.100.25"},
+            {Type::Ipv4Host, "Public service address", "203.0.113.20"},
+            {Type::Ipv4Host, "Package mirror", "10.20.30.11"},
+            {Type::Ipv4Host, "Internal resolver", "10.20.30.53"},
+            {Type::Ipv4Host, "Database host", "10.20.30.22"},
+            {Type::Ipv4Host, "Telemetry collector", "10.20.30.31"},
+            {Type::Ipv4Host, "Status API host", "10.20.40.12"},
+            {Type::Ipv4Host, "NTP server", "192.0.2.123"},
+            {Type::Ipv4Subnet, "Service containers", "10.20.40.0/24"},
+            {Type::TcpService, "SMTP submission", "587"},
+            {Type::TcpService, "Mail relay service", "25"},
+            {Type::TcpService, "IMAPS", "993"},
+            {Type::TcpService, "Metrics scrape", "9090"},
+            {Type::TcpService, "Database TCP", "5432"},
+            {Type::TcpService, "Mirror frontend", "8443"},
+            {Type::TcpService, "Status frontend", "8080"},
+            {Type::UdpService, "NTP", "123"},
+        };
+        for (const auto &sample : samples) {
+            const auto result = addObject(makeObject(sample.type, QString::fromLatin1(sample.name),
+                QString::fromLatin1(sample.value), QStringLiteral("Example object for the expanded demo"), now));
+            if (!result)
+                return result;
+        }
+    }
+
     // ------------------------------------------------------------- policy --
     domain::Policy policy;
     policy.id = core::newUuid();
@@ -391,6 +567,56 @@ core::Status ensureBaseline(Workspace &workspace)
             QStringLiteral("Catch-all deny. Every deployment relies on this rule existing."));
 
     policy.sections = {management, publicServices, defaults};
+    if (expandedDemo) {
+        using Action = domain::RuleAction;
+        using Log = domain::LogMode;
+        const auto exampleRule = [&](domain::PolicySection &section, const char *name, Action action,
+                                     const char *source, const char *destination, const char *service,
+                                     const char *note) {
+            const auto ref = [&](const char *key) {
+                return key ? objectId.value(QString::fromLatin1(key)) : anyId;
+            };
+            addRule(section, QString::fromLatin1(name), action, {ref(source)}, {ref(destination)},
+                    {ref(service)}, Log::Connections, QString::fromLatin1(note));
+        };
+        exampleRule(management, "Allow gateway monitoring", Action::Allow,
+                    "Monitoring host", nullptr, "Metrics scrape", "The monitoring host can scrape the gateway.");
+        exampleRule(management, "Reject external monitoring", Action::Reject,
+                    nullptr, nullptr, "Metrics scrape", "Only the monitoring host may query the exporter.");
+        exampleRule(publicServices, "Accept inbound mail", Action::Allow,
+                    nullptr, "Mail relay", "Mail relay service", "SMTP delivery terminates on the DMZ relay.");
+        exampleRule(publicServices, "Allow authenticated submission", Action::Allow,
+                    nullptr, "Mail relay", "SMTP submission", "Submit mail on the relay's client port.");
+        exampleRule(publicServices, "Allow secure mailbox access", Action::Allow,
+                    nullptr, "Mail relay", "IMAPS", "Mailbox traffic stays on the DMZ relay.");
+        exampleRule(publicServices, "Allow package mirror via TLS", Action::Allow,
+                    "Office LAN", "Package mirror", "Mirror frontend", "The office can use the internal mirror.");
+        exampleRule(publicServices, "Allow the public status endpoint", Action::Allow,
+                    nullptr, "Status API host", "Status frontend", "Publish the example status service.");
+
+        domain::PolicySection internal;
+        internal.id = core::newUuid();
+        internal.order = 3;
+        internal.name = QStringLiteral("Internal services");
+        exampleRule(internal, "Office DNS to the resolver", Action::Allow,
+                    "Office LAN", "Internal resolver", "DNS", "Office lookups use the internal resolver.");
+        exampleRule(internal, "VPN DNS to the resolver", Action::Allow,
+                    "VPN client pool", "Internal resolver", "DNS", "VPN clients use the same resolver.");
+        exampleRule(internal, "App tier to database", Action::Allow,
+                    "Internal application network", "Database host", "Database TCP", "Permit the application tier only.");
+        exampleRule(internal, "Block other database access", Action::Deny,
+                    nullptr, "Database host", "Database TCP", "Keep this database private.");
+        exampleRule(internal, "Synchronize application hosts", Action::Allow,
+                    "Internal application network", "NTP server", "NTP", "Use the designated time source.");
+        exampleRule(internal, "Synchronize container hosts", Action::Allow,
+                    "Service containers", "NTP server", "NTP", "Permit the same time source for containers.");
+        exampleRule(internal, "Reserved telemetry access", Action::Allow,
+                    "Office LAN", "Telemetry collector", "Metrics scrape", "Example change pending review.");
+        internal.rules.last().enabled = false;
+        defaults.order = 4;
+        policy.sections = {management, publicServices, internal, defaults};
+        policy.revisionNumber = 7;
+    }
 
     if (auto s = workspace.policies().insertPolicy(policy); !s)
         return fail(s.error());
@@ -419,7 +645,6 @@ core::Status ensureBaseline(Workspace &workspace)
     natSection.id = core::newUuid();
     natSection.name = QStringLiteral("Translation");
     natSection.order = 1;
-    natPolicy.sections = {natSection};
 
     const auto addNatRule = [&natSection](const QString &name, domain::NatKind kind,
                                           const QList<core::Uuid> &sources,
@@ -460,6 +685,29 @@ core::Status ensureBaseline(Workspace &workspace)
                {objectId.value(QStringLiteral("Public egress address"))},
                QStringLiteral("Application hosts appear as one public address."));
 
+    if (expandedDemo) {
+        using Kind = domain::NatKind;
+        const auto ref = [&objectId](const char *name) { return objectId.value(QString::fromLatin1(name)); };
+        const auto publish = [&](const char *name, const char *service, const char *host) {
+            addNatRule(QString::fromLatin1(name), Kind::DestinationNat,
+                       {anyId}, {ref("Public service address")}, {ref(service)}, {ref(host)},
+                       QStringLiteral("Publish this service on the dedicated example ingress address."));
+        };
+        publish("Publish HTTP redirects", "HTTP", "Reverse proxy host");
+        publish("Publish SMTP delivery", "Mail relay service", "Mail relay");
+        publish("Publish mail submission", "SMTP submission", "Mail relay");
+        publish("Publish secure mailbox access", "IMAPS", "Mail relay");
+        publish("Publish the status frontend", "Status frontend", "Status API host");
+        addNatRule(QStringLiteral("Forward mirror requests"), Kind::DestinationNat,
+                   {ref("Office LAN")}, {ref("Public service address")}, {ref("Mirror frontend")},
+                   {ref("Package mirror")}, QStringLiteral("Office-only access to the package mirror."));
+        addNatRule(QStringLiteral("Translate container egress"), Kind::SourceNat,
+                   {ref("Service containers")}, {anyId}, {anyId},
+                   {ref("Public egress address")}, QStringLiteral("Use the designated address for container egress."));
+        natPolicy.revisionNumber = 4;
+    }
+    natPolicy.sections = {natSection};
+
     if (auto s = workspace.policies().insertPolicy(natPolicy); !s)
         return fail(s.error());
     if (auto s = workspace.policies().insertSection(natPolicy.id, natSection); !s)
@@ -467,6 +715,13 @@ core::Status ensureBaseline(Workspace &workspace)
     for (const domain::Rule &rule : natSection.rules) {
         if (auto s = workspace.policies().insertRule(natSection.id, rule, rule.order); !s)
             return fail(s.error());
+    }
+
+    if (expandedDemo) {
+        if (const auto seeded = insertDemoHistory(workspace, policy, natPolicy, edge, now); !seeded)
+            return seeded;
+        if (const auto seeded = insertDemoDiscovery(workspace, edge, now); !seeded)
+            return seeded;
     }
 
     // A second, empty policy so the policy list is not a single row.

@@ -61,6 +61,8 @@ public:
         /// Insert the demonstration environment on first start.
         bool seedDemoData{true};
         bool readOnly{false};
+        /// Include more sample rules and rehearsal history in a fresh demo database.
+        bool expandedDemo{false};
     };
 
     ~Workspace() override;

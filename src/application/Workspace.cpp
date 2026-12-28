@@ -60,7 +60,7 @@ core::Result<std::unique_ptr<Workspace>> Workspace::open(const Options &options)
         new Workspace(std::move(*database), options));
 
     if (!options.readOnly && options.seedDemoData) {
-        const auto seedStatus = seed::ensureBaseline(*workspace);
+        const auto seedStatus = seed::ensureBaseline(*workspace, options.expandedDemo);
         if (!seedStatus) {
             return core::fail(seedStatus.error().code(), seedStatus.error().toString(),
                               QStringLiteral("preparing workspace"));

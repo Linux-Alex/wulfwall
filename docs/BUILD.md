@@ -172,21 +172,24 @@ it also includes the desktop entry, icons and AppStream metadata. Use
 
 ## Developer flags
 
-`wulfwall-gui` accepts two flags that exist for build verification and
-documentation capture:
+`wulfwall-gui` has developer flags for build verification and documentation capture.
 
 | Flag | Effect |
 | --- | --- |
 | `--screenshot <path>` | Grab the main window to a PNG after 700 ms and quit |
-| `--capture-pages <directory>` | Visit all 16 navigation pages at 1640x1000, write `NN-<icon-name>.png` for each, then quit |
+| `--capture-pages <directory>` | Visit all 16 navigation pages at 1461 × 938, write `NN-<icon-name>.png` for each, then quit |
+| `--expanded-demo` | Seed a new database with longer Access and NAT policies, sample revision and rehearsal history, and example Docker and Apache discovery results |
 
 ```bash
-QT_QPA_PLATFORM=offscreen ./build/debug/src/frontends/gui/wulfwall-gui \
-    --db /tmp/doc.wwdb --capture-pages /tmp/shots
+demo_dir=$(mktemp -d)
+QT_QPA_PLATFORM=offscreen WULFWALL_CONFIG_DIR="$demo_dir/config" \
+    WULFWALL_DATA_DIR="$demo_dir/data" ./build/debug/src/frontends/gui/wulfwall-gui \
+    --expanded-demo --db "$demo_dir/demo.wwdb" --capture-pages "$demo_dir/shots"
 ```
 
-Verified to write `00-nav-dashboard.png` through `15-nav-settings.png` with no
-display server attached.
+The capture writes `00-nav-dashboard.png` through `15-nav-settings.png` without a display server.
+The expanded demo requires a new database path. To reopen it, pass `--db` with the same
+path and omit `--expanded-demo`. The rehearsal and discovery records are sample data.
 
 Both frontends accept `--db <path>`; see `CLI_REFERENCE.md` for the rest of the
 command line interface.

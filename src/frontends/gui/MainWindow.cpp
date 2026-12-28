@@ -1341,7 +1341,7 @@ void MainWindow::capturePages(const QString &directory)
     QDir().mkpath(directory);
     // Capture at a representative desktop size, independent of the screen the
     // offscreen platform reports.
-    resize(1640, 1000);
+    resize(1461, 938);
     QCoreApplication::processEvents();
     int indicesCapture = 0;
     for (int index = 0; index < kNavigationCount; ++index) {
