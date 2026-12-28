@@ -1,36 +1,44 @@
-# Apache and Caddy integration plan
+# Reverse proxy workspace
 
-Wulfwall discovers configured Apache and Caddy reverse proxies by node.
+Open **Reverse Proxies** and select a firewall node. **All proxies** shows the
+discovered sites together. Choose a proxy instance to focus its inventory and
+show its available actions.
 
+## Connect and scan
 
-For system Apache site edits and module management, see [Apache reverse proxies](APACHE_MANAGEMENT.md).
+Choose **Connect proxies…** and add a name, software type and configuration
+path. **Browse…** reads directories on the selected node or inside the selected
+container. Existing registrations remain available after updating Wulfwall.
 
-## Using configured sources
+For a Caddy instance in Docker, you can select the container and its
+configuration path, such as `/etc/caddy/Caddyfile`. If you entered a host
+path such as `/srv/proxy/Caddyfile`, Wulfwall can resolve a unique Caddy Docker
+bind mount and display the effective container path. Choose the specific
+container when several mount the file.
 
-Open **Reverse Proxies**, select the firewall node and choose **Proxy sources…**.
-Add a descriptive instance name, choose Caddy or Apache and enter the absolute
-configuration file path. **Browse…** lists directories on the selected node or
-inside the selected Docker container. If the file is mounted into a container,
-enter the path that Caddy sees inside that container. For example, a host file
-at `/srv/proxy/Caddyfile` might be mounted as `/etc/caddy/Caddyfile` in the
-container. Select the host path when Caddy is installed directly on the host.
-
-Saving a source starts a read-only scan. The table shows aliases, listeners,
-configuration paths and upstreams. Rows retain the source instance and route
-paths in their details. Double-click to read a Caddy config or open the existing
-managed Apache editor for an enabled system site. Wulfwall runs
-`caddy adapt` in the selected environment to read file-backed routes.
+The scan adapts the Caddyfile using Caddy itself, combines routes for the same
+host, and shows each hostname separately. A configuration that cannot be read
+has a visible explanation in its row.
 [Caddy command line](https://caddyserver.com/docs/command-line)
 
-**VPN → WireGuard containers…** uses the same node selector. Choose a discovered
-container or enter its name. The scan reads interfaces, peers and handshake
-status without saving private keys.
+## Manage sites
 
-## Remaining work
+- **Caddy site draft…** opens the selected instance's source. Double-clicking a
+  discovered host selects its block when Wulfwall can locate it in that file.
+  You can add, edit and remove explicit blocks or edit the full source. Imported
+  site blocks are discovered by Caddy and edited in their own source files.
+  **Check draft** adapts the candidate in Caddy's environment. **Export draft…**
+  writes a private local file for review. The live configuration and its source
+  file on the node are outside this workflow.
+  [Caddyfile imports](https://caddyserver.com/docs/caddyfile/directives/import)
+- Select the discovered system Apache instance for **Manage sites…** and
+  **Modules…**. Existing enable, disable, edit and reload operations are available
+  with the Apache agent helper. [Apache reverse proxies](APACHE_MANAGEMENT.md)
 
-- Inspect explicitly configured Caddy admin sockets for API-managed routes and
-  distinguish running routes from the file-backed configuration.
-- Add a preview, native validation, backup, reload and rollback workflow for
-  Caddy changes.
-- Resolve advanced Apache includes and templates. Apache operations and their
-  requirements are covered in [Apache reverse proxies](APACHE_MANAGEMENT.md).
+## Additional providers
+
+The instance selector and site inventory can host dedicated providers for
+Traefik and Nginx Proxy Manager. Each needs its own discovery and management
+integration. Live Caddy management needs a separate apply workflow covering
+candidate checks, source and running-config drift, backup, reload and rollback.
+[Caddy API](https://caddyserver.com/docs/api)

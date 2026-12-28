@@ -287,6 +287,8 @@ private:
     void openApacheSite(int row);
     void showProxySource(int row);
     void manageDiscoverySources();
+    void manageSelectedProxy();
+    void refreshProxyInstances(const domain::DiscoverySnapshot &snapshot);
     void manageApacheSites();
     void manageApacheModules();
 
@@ -298,6 +300,9 @@ private:
     QTableWidget *m_table{nullptr};
     QLabel *m_hint{nullptr};
     QPushButton *m_scan{nullptr};
+    QComboBox *m_proxyInstance{nullptr};
+    QPushButton *m_manageProxy{nullptr};
+    QPushButton *m_proxyModules{nullptr};
     QFrame *m_activityBar{nullptr};
     QLabel *m_activityLabel{nullptr};
     core::Uuid m_activityNode;

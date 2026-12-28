@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "pages/Pages.h"
+#include "pages/CaddyDraft.h"
 #include "DiscoverySources.h"
 #include "GuiTask.h"
 
@@ -125,7 +126,7 @@ void DiscoveryPage::manageDiscoverySources()
     auto *remove = buttons->addButton(tr("Remove"), QDialogButtonBox::ActionRole);
     layout->addWidget(buttons);
     const bool vpn = m_section == PageId::Vpn;
-    dialog.setWindowTitle(vpn ? tr("WireGuard containers") : tr("Proxy sources"));
+    dialog.setWindowTitle(vpn ? tr("WireGuard containers") : tr("Connected proxies"));
     dialog.resize(640, 380);
     const auto update = [&] {
         entries->clear();
@@ -255,8 +256,8 @@ void DiscoveryPage::showProxySource(int row)
     const auto *site = m_table->item(row, 0);
     if (!site)
         return;
-    const auto kind = m_table->item(row, 1)->text();
-    const auto path = m_table->item(row, 3)->text();
+    const auto kind = site->data(Qt::UserRole + 2).toString();
+    const auto path = site->data(Qt::UserRole + 3).toString();
     if (kind == QStringLiteral("apache2") && path.startsWith(QStringLiteral("/etc/apache2/sites-enabled/"))) {
         openApacheSite(row);
         return;
@@ -272,16 +273,20 @@ void DiscoveryPage::showProxySource(int row)
     const auto content = runGuiTask(this, tr("Reading configuration…"), [channel, container, path]()
         -> core::Result<QString> {
         if (container.isEmpty())
-            return (*channel)->readTextFile(path, 256 * 1024, false);
+            return (*channel)->readTextFile(path, 2 * 1024 * 1024, false);
         const auto result = (*channel)->run(QStringLiteral("docker"),
             {QStringLiteral("exec"), container, QStringLiteral("cat"), QStringLiteral("--"), path},
-            {10000, 256 * 1024}, true);
+            {10000, 2 * 1024 * 1024}, true);
         if (!result || !result->succeeded() || result->truncated)
             return core::fail(core::ErrorCode::IoFailure, QStringLiteral("Could not read the file from the container."));
         return result->outputText();
     });
     if (!content) {
         QMessageBox::warning(this, tr("Proxy configuration"), content.error().toString());
+        return;
+    }
+    if (kind == QStringLiteral("caddy") && !path.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive)) {
+        editCaddyDraft(this, *channel, path, container, site->data(Qt::UserRole + 4).toStringList(), *content);
         return;
     }
     QDialog dialog(this);

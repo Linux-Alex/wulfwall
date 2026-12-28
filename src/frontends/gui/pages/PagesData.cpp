@@ -636,7 +636,7 @@ DiscoveryPage::DiscoveryPage(application::Workspace &workspace, ThemeManager &th
         headers = {tr("Interface"), tr("Public key"), tr("Listen port"), tr("Peers")};
         break;
     case PageId::Proxies:
-        headers = {tr("Site and aliases"), tr("Software"), tr("Listeners"), tr("Configuration path"),
+        headers = {tr("Site and aliases"), tr("Proxy instance"), tr("Listeners"), tr("Configuration path"),
                    tr("Upstreams")};
         break;
     case PageId::Monitoring:
@@ -654,23 +654,37 @@ DiscoveryPage::DiscoveryPage(application::Workspace &workspace, ThemeManager &th
     m_table->setColumnWidth(3, 300);
     if (m_section == PageId::Proxies) {
         m_table->setColumnWidth(0, 245);
-        m_table->setColumnWidth(1, 100);
+        m_table->setColumnWidth(1, 150);
         m_table->setColumnWidth(2, 100);
         m_table->setColumnWidth(3, 295);
         m_table->setColumnWidth(4, 310);
-        auto *actions = new QHBoxLayout;
+        auto *instances = new QHBoxLayout;
+        auto *label = new QLabel(tr("Proxy instance"));
+        label->setProperty("role", "dim");
+        m_proxyInstance = new QComboBox;
+        m_proxyInstance->setObjectName(QStringLiteral("ProxyInstanceSelector"));
+        m_proxyInstance->setMinimumContentsLength(20);
+        label->setBuddy(m_proxyInstance);
+        auto *sources = new QPushButton(tr("Connect proxies…"));
         m_scan = new QPushButton(tr("Scan selected node"));
-        auto *sites = new QPushButton(tr("Apache sites…"));
-        auto *modules = new QPushButton(tr("Apache modules…"));
-        auto *sources = new QPushButton(tr("Proxy sources…"));
-        actions->addWidget(m_scan);
-        actions->addWidget(sites);
-        actions->addWidget(modules);
-        actions->addWidget(sources);
+        instances->addWidget(label);
+        instances->addWidget(m_proxyInstance);
+        instances->addStretch();
+        instances->addWidget(sources);
+        instances->addWidget(m_scan);
+        layout->addLayout(instances);
+        auto *actions = new QHBoxLayout;
+        m_manageProxy = new QPushButton(tr("Manage sites…"));
+        m_proxyModules = new QPushButton(tr("Modules…"));
+        actions->addWidget(m_manageProxy);
+        actions->addWidget(m_proxyModules);
         actions->addStretch();
         layout->addLayout(actions);
-        connect(modules, &QPushButton::clicked, this, &DiscoveryPage::manageApacheModules);
-        connect(sites, &QPushButton::clicked, this, &DiscoveryPage::manageApacheSites);
+        m_manageProxy->hide();
+        m_proxyModules->hide();
+        connect(m_proxyInstance, &QComboBox::activated, this, [this] { refresh(); });
+        connect(m_proxyModules, &QPushButton::clicked, this, &DiscoveryPage::manageApacheModules);
+        connect(m_manageProxy, &QPushButton::clicked, this, &DiscoveryPage::manageSelectedProxy);
         connect(sources, &QPushButton::clicked, this, &DiscoveryPage::manageDiscoverySources);
         connect(m_table, &QTableWidget::cellDoubleClicked, this, &DiscoveryPage::showProxySource);
     } else if (m_section == PageId::Vpn) {
@@ -715,6 +729,8 @@ DiscoveryPage::DiscoveryPage(application::Workspace &workspace, ThemeManager &th
 
 void DiscoveryPage::setNode(const core::Uuid &nodeId)
 {
+    if (m_proxyInstance && m_nodeId != nodeId)
+        m_proxyInstance->clear();
     m_nodeId = nodeId;
     setDiscoveryActivity(m_activityNode, m_activityStage);
     refresh();
@@ -731,9 +747,61 @@ void DiscoveryPage::setDiscoveryActivity(const core::Uuid &nodeId, const QString
         m_scan->setEnabled(!scanning && !m_nodeId.isNull());
 }
 
+namespace {
+
+QStringList proxyInstanceKey(const domain::DiscoveredProxy &proxy)
+{
+    const auto source = proxy.instance.isEmpty() ? QString()
+        : (proxy.hostConfigPath.isEmpty() ? proxy.configRoot : proxy.hostConfigPath);
+    return {proxy.software, proxy.instance, proxy.containerName, source};
+}
+
+} // namespace
+
+void DiscoveryPage::refreshProxyInstances(const domain::DiscoverySnapshot &snapshot)
+{
+    const auto selected = m_proxyInstance->currentData();
+    const QSignalBlocker blocker(m_proxyInstance);
+    m_proxyInstance->clear();
+    m_proxyInstance->addItem(tr("All proxies"));
+    for (const auto &proxy : snapshot.proxies) {
+        const auto key = proxyInstanceKey(proxy);
+        if (m_proxyInstance->findData(QVariant(key)) >= 0)
+            continue;
+        const auto name = proxy.instance.isEmpty() ? proxy.software : proxy.instance;
+        m_proxyInstance->addItem(proxy.containerName.isEmpty() ? name
+            : tr("%1 · %2").arg(name, proxy.containerName), key);
+        m_proxyInstance->setItemData(m_proxyInstance->count() - 1, key.last(), Qt::ToolTipRole);
+    }
+    m_proxyInstance->setCurrentIndex(qMax(0, m_proxyInstance->findData(selected)));
+    const auto filter = m_proxyInstance->currentData().toStringList();
+    const bool systemApache = filter.size() == 4 && filter.first() == QStringLiteral("apache2")
+        && filter.at(1).isEmpty();
+    const bool caddy = filter.size() == 4 && filter.first() == QStringLiteral("caddy");
+    m_manageProxy->setVisible(systemApache || caddy);
+    m_manageProxy->setText(caddy ? tr("Caddy site draft…") : tr("Manage sites…"));
+    m_proxyModules->setVisible(systemApache);
+}
+
+void DiscoveryPage::manageSelectedProxy()
+{
+    const auto instance = m_proxyInstance->currentData().toStringList();
+    if (instance.isEmpty())
+        return;
+    if (instance.first() == QStringLiteral("apache2")) {
+        manageApacheSites();
+    } else if (instance.first() == QStringLiteral("caddy") && m_table->rowCount() > 0) {
+        showProxySource(qMax(0, m_table->currentRow()));
+    }
+}
+
 void DiscoveryPage::refresh()
 {
     m_table->setRowCount(0);
+    if (m_proxyInstance) {
+        m_manageProxy->hide();
+        m_proxyModules->hide();
+    }
     const domain::Node *local = m_workspace.findNode(m_nodeId);
     if (local != nullptr && !local->lastDiscoveryAt.isValid()) {
         m_hint->setText(QStringLiteral("Nothing discovered yet. Run discovery on \"%1\" from the "
@@ -842,23 +910,37 @@ void DiscoveryPage::refresh()
             const auto payload = m_workspace.discovery().loadRunPayload(runs->first().id);
             if (payload) {
                 const domain::DiscoverySnapshot snapshot = domain::DiscoverySnapshot::fromJson(*payload);
+                refreshProxyInstances(snapshot);
+                const auto filter = m_proxyInstance->currentData().toStringList();
                 qsizetype issues = 0;
                 for (const domain::DiscoveredProxy &proxy : snapshot.proxies) {
+                    const auto instance = proxyInstanceKey(proxy);
+                    if (!filter.isEmpty() && instance != filter)
+                        continue;
                     if (!proxy.warnings.isEmpty())
                         ++issues;
                     const QString label = proxy.serverNames.isEmpty()
-                        ? QFileInfo(proxy.configRoot).fileName() : proxy.serverNames.join(QStringLiteral(", "));
-                    addRow({label, proxy.software, proxy.listen.join(QStringLiteral(", ")),
-                            proxy.configRoot,
-                            proxy.destinations.join(QStringLiteral(", "))});
+                        ? (proxy.software == QStringLiteral("caddy") && proxy.warnings.isEmpty()
+                               ? tr("All hosts") : QFileInfo(proxy.configRoot).fileName())
+                        : proxy.serverNames.join(QStringLiteral(", "));
+                    const auto path = proxy.containerName.isEmpty() ? proxy.configRoot
+                        : tr("%1:%2").arg(proxy.containerName, proxy.configRoot);
+                    addRow({label, proxy.instance.isEmpty() ? proxy.software : proxy.instance,
+                            proxy.listen.join(QStringLiteral(", ")), path,
+                            proxy.warnings.isEmpty() || !proxy.destinations.isEmpty()
+                                ? proxy.destinations.join(QStringLiteral(", ")) : proxy.warnings.first()});
                     const int row = m_table->rowCount() - 1;
                     auto *site = m_table->item(row, 0);
                     site->setData(Qt::UserRole, proxy.sourceLine);
                     site->setData(Qt::UserRole + 1, proxy.containerName);
+                    site->setData(Qt::UserRole + 2, proxy.software);
+                    site->setData(Qt::UserRole + 3, proxy.configRoot);
+                    site->setData(Qt::UserRole + 4, proxy.serverNames);
                     site->setToolTip(QStringList{label, proxy.instance, proxy.matchPaths.join(QStringLiteral(", ")),
                                                  proxy.warnings.join(QLatin1Char('\n'))}
                                          .join(QLatin1Char('\n')).trimmed());
-                    m_table->item(row, 3)->setToolTip(proxy.configRoot);
+                    m_table->item(row, 3)->setToolTip(proxy.hostConfigPath.isEmpty()
+                        ? path : tr("%1\nHost path: %2").arg(path, proxy.hostConfigPath));
                     m_table->item(row, 4)->setToolTip(proxy.destinations.join(QLatin1Char('\n')));
                 }
                 if (issues > 0) {

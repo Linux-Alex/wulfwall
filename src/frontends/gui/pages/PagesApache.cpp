@@ -62,10 +62,10 @@ core::Result<QJsonObject> apacheRequest(const transport::Channel &channel, const
 void DiscoveryPage::openApacheSite(int row)
 {
     const auto *site = m_table->item(row, 0);
-    if (!site || !m_table->item(row, 1) || m_table->item(row, 1)->text() != QStringLiteral("apache2"))
+    if (!site || site->data(Qt::UserRole + 2).toString() != QStringLiteral("apache2"))
         return;
     const int line = site->data(Qt::UserRole).toInt();
-    const QString path = m_table->item(row, 3)->text();
+    const QString path = site->data(Qt::UserRole + 3).toString();
     const QString name = site->text();
     if (line < 1 || !path.startsWith(QStringLiteral("/etc/apache2/sites-enabled/"))) {
         QMessageBox::information(this, tr("Apache site"), tr("Scan the node to load individual Apache sites."));
