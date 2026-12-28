@@ -3,6 +3,7 @@
 #include "DiscoverySources.h"
 #include "GuiTask.h"
 
+#include <QTimer>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -35,7 +36,9 @@ QString browseConfig(QWidget *parent, const transport::Channel &target,
     picker.setWindowTitle(QObject::tr("Browse configuration files"));
     picker.resize(580, 490);
     auto *layout = new QVBoxLayout(&picker);
-    auto *location = new QLineEdit(path.isEmpty() ? QStringLiteral("/srv") : path);
+    const auto initialDirectory = container.isEmpty() ? QStringLiteral("/srv") : QStringLiteral("/");
+    auto *location = new QLineEdit(path.isEmpty() ? initialDirectory : path);
+    location->setAccessibleName(QObject::tr("Directory path"));
     layout->addWidget(location);
     auto *entries = new QListWidget;
     layout->addWidget(entries);
@@ -101,7 +104,7 @@ QString browseConfig(QWidget *parent, const transport::Channel &target,
     QObject::connect(entries, &QListWidget::itemDoubleClicked, &picker, open);
     QObject::connect(buttons, &QDialogButtonBox::accepted, &picker, [&] { open(entries->currentItem()); });
     QObject::connect(buttons, &QDialogButtonBox::rejected, &picker, &QDialog::reject);
-    list();
+    QTimer::singleShot(0, &picker, list);
     return picker.exec() == QDialog::Accepted ? chosen : QString();
 }
 
