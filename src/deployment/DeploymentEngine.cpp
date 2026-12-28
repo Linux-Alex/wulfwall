@@ -1,6 +1,7 @@
 // Wulfwall — staged, rollback-protected deployment.
 // SPDX-License-Identifier: MIT
 #include "deployment/DeploymentEngine.h"
+#include <QCryptographicHash>
 #include "deployment/NftablesBackend.h"
 
 #include "core/Logging.h"
@@ -312,10 +313,21 @@ DeploymentReport DeploymentEngine::run(const DeploymentRequest &request, const S
     // running ruleset differently from the file that produced it -- counters, one-element
     // sets without braces, its own indentation -- and diffing the two renderings showed a
     // total rewrite every time the configuration had not changed at all.
-    const compiler::DiffResult diff = compiler::ConfigDiff::unified(
-        NftablesBackend::normaliseRulesetText(backendState->runningConfig),
-        NftablesBackend::normaliseRulesetText(compiled->content));
+    const auto running = NftablesBackend::normaliseRulesetText(backendState->runningConfig);
+    const auto candidate = NftablesBackend::normaliseRulesetText(compiled->content);
+    QCryptographicHash reviewed(QCryptographicHash::Sha256);
+    reviewed.addData(running.toUtf8());
+    reviewed.addData(QByteArrayView("\0", 1));
+    reviewed.addData(candidate.toUtf8());
+    report.reviewConfiguration = reviewed.result();
+    const compiler::DiffResult diff = compiler::ConfigDiff::unified(running, candidate);
     report.diff = diff.text;
+    if (!request.reviewedConfiguration.isEmpty() && request.reviewedConfiguration != report.reviewConfiguration) {
+        return fail(report, DeploymentStage::BuildDiff,
+                    core::Error(core::ErrorCode::Conflict,
+                                QStringLiteral("The running rules or candidate changed after review. Preview again."),
+                                kCtx), callback);
+    }
     // Nothing to apply when the target already runs exactly this candidate. The workflow
     // below is idempotent either way, but re-applying is work, and reporting stages that
     // were skipped as "[ok]" would be a worse habit than doing it.

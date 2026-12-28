@@ -36,6 +36,7 @@ struct SshSettings {
     QString passwordFile;
     /// Command timeout applied to a whole remote invocation.
     int commandTimeoutMs{15000};
+    bool reuseConnection{true};
 
     [[nodiscard]] bool usesPassword() const { return !passwordFile.isEmpty(); }
     [[nodiscard]] QString destination() const;
@@ -66,6 +67,8 @@ public:
     [[nodiscard]] bool hasTool(const QString &name) const override;
     [[nodiscard]] bool isRemote() const override { return true; }
     [[nodiscard]] QString describe() const override;
+    /// Open a fresh authenticated SSH connection for each operation.
+    [[nodiscard]] SshChannel withoutConnectionReuse() const;
 
     /// The ssh argument vector for one remote command. Exposed for the tests: the
     /// exact options are part of the security contract, so they are asserted rather

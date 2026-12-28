@@ -41,6 +41,7 @@ private slots:
     void dryRunLeavesTargetUntouched();
     void dryRunWithIdenticalCandidateChangesNothing();
     void applyArmsAndDisarmsRollback();
+    void staleReviewStopsBeforeApply();
     void verificationFailureRollsBack();
     void applyRefusesWithoutArmedRollback();
     void productionRequiresConfirmation();
@@ -122,6 +123,29 @@ void TestDeployment::dryRunWithIdenticalCandidateChangesNothing()
     const QByteArray after = state.readAll();
     state.close();
     QCOMPARE(after, before);
+}
+
+void TestDeployment::staleReviewStopsBeforeApply()
+{
+    ww::test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+    const auto nodeId = localNodeId(*workspace);
+    deployment::MockNftablesBackend backend(core::Paths::artifactsDir()
+                                           + QStringLiteral("/deployments/")
+                                           + core::uuidToString(nodeId));
+    deployment::DeploymentEngine engine(*workspace, backend);
+    auto request = makeRequest(nodeId, workspace->policyId(), false);
+    request.reviewedConfiguration = QByteArrayLiteral("stale review");
+    const auto before = backend.probe();
+    QVERIFY(before);
+    const auto report = engine.run(request);
+    QCOMPARE(report.finalStage, deployment::DeploymentStage::BuildDiff);
+    QCOMPARE(report.error.code(), core::ErrorCode::Conflict);
+    QVERIFY(report.backupPath.isEmpty());
+    QVERIFY(!backend.rollbackArmed());
+    const auto after = backend.probe();
+    QVERIFY(after);
+    QCOMPARE(after->runningConfig, before->runningConfig);
 }
 
 void TestDeployment::verificationFailureRollsBack()

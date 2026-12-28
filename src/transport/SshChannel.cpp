@@ -45,7 +45,7 @@ QStringList baseOptions(const SshSettings &settings)
     // discovery run alone issues a dozen commands. A control socket lets them share one
     // connection; the socket is private to the user and to that node, and a stale socket
     // simply fails to connect and is replaced.
-    if (!settings.knownHostsFile.isEmpty() && !settings.usesPassword()) {
+    if (settings.reuseConnection && !settings.knownHostsFile.isEmpty() && !settings.usesPassword()) {
         // The control socket path is limited to about a hundred bytes by the kernel, and the
         // state directory can be deep, so the name is a short hash of the target instead.
         const QString runtime =
@@ -121,6 +121,13 @@ core::Status SshSettings::validate() const
 }
 
 SshChannel::SshChannel(SshSettings settings) : m_settings(std::move(settings)) {}
+
+SshChannel SshChannel::withoutConnectionReuse() const
+{
+    auto settings = m_settings;
+    settings.reuseConnection = false;
+    return SshChannel(std::move(settings));
+}
 
 QString SshChannel::describe() const
 {

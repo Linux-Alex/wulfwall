@@ -305,7 +305,7 @@ core::Result<BackendState> NftablesBackend::probe()
         state.notes.append(allowed.error().message());
         return state;
     }
-    if (!transport::ProcessRunner::executableExists(m_options.nftBinary)) {
+    if (!m_options.channel->hasTool(m_options.nftBinary)) {
         state.notes.append(QStringLiteral("%1 is not installed").arg(m_options.nftBinary));
         return state;
     }

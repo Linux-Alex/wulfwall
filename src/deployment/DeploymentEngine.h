@@ -64,6 +64,8 @@ struct DeploymentRequest {
     bool requireApproval{false};
     QString confirmationPhrase;
     bool skipConfirmation{false};
+    /// A desktop review can bind the execution to the exact preview it displayed.
+    QByteArray reviewedConfiguration;
 };
 
 struct DeploymentReport {
@@ -72,6 +74,7 @@ struct DeploymentReport {
     DeploymentStage finalStage{DeploymentStage::Idle};
     QStringList stages;
     QString diff;
+    QByteArray reviewConfiguration;
     QString candidatePath;
     QString backupPath;
     bool rollbackArmed{false};
