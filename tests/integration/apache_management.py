@@ -32,6 +32,7 @@ class ApacheManagement(unittest.TestCase):
         state = self.root / "history"
         state.mkdir(mode=0o700)
         settings = patch.dict(HELPER, ROOT=self.root, STATE=state,
+                              INSTANCES=self.root / "instances.json",
                               root_owned=lambda path: path.stat(follow_symlinks=False))
         settings.start()
         self.addCleanup(settings.stop)
@@ -96,6 +97,48 @@ class ApacheManagement(unittest.TestCase):
         with patch.dict(HELPER, command=command), self.assertRaisesRegex(RuntimeError, "restored"):
             HELPER["enable_modules"]({"modules": ["proxy_http"]})
         self.assertEqual({entry.name for entry in enabled.iterdir()}, {"headers.load"})
+
+    def test_create_available_then_enable_and_disable(self):
+        requests = []
+        def command(*args):
+            requests.append(args)
+
+        with patch.dict(HELPER, command=command):
+            site = {"instance": "host", "site": "new.conf", "enabled": False}
+            HELPER["manage_site"](dict(site, action="create-site", hostname="new.example.test",
+                                       upstream="http://127.0.0.1:8080/"))
+            created = self.root / "sites-available/new.conf"
+            link = self.root / "sites-enabled/new.conf"
+            self.assertIn(b"ServerName new.example.test", created.read_bytes())
+            self.assertFalse(link.exists())
+            self.assertEqual(requests, [])
+            HELPER["manage_site"](dict(site, action="site-state", enabled=True))
+            self.assertEqual(link.resolve(), created)
+            HELPER["manage_site"](dict(site, action="site-state"))
+            self.assertFalse(link.is_symlink())
+            self.assertTrue(created.is_file())
+            self.assertEqual(sum(call[1] == "reload" for call in requests), 2)
+
+    def test_failed_activation_leaves_available_file(self):
+        def command(*args):
+            if args[1] == "configtest" and (self.root / "sites-enabled/new.conf").is_symlink():
+                raise RuntimeError("configtest failed")
+
+        with patch.dict(HELPER, command=command), self.assertRaisesRegex(RuntimeError, "available"):
+            HELPER["manage_site"]({"instance": "host", "action": "create-site",
+                                   "site": "new.conf", "enabled": True,
+                                   "hostname": "new.example.test", "upstream": "http://localhost/"})
+        self.assertTrue((self.root / "sites-available/new.conf").is_file())
+        self.assertFalse((self.root / "sites-enabled/new.conf").is_symlink())
+
+    def test_container_preflight_checks_registered_bind_mount(self):
+        entry = {"root": self.root, "container": "apache-example"}
+        wrong = b'[{"Type":"bind","Source":"/tmp/another","Destination":"/etc/apache2"}]'
+        with patch.dict(HELPER, command=lambda *args: wrong), self.assertRaisesRegex(ValueError, "mounted"):
+            HELPER["managed_directories"](entry)
+        mounts = ('[{"Type":"bind","Source":"%s","Destination":"/etc/apache2"}]' % self.root).encode()
+        with patch.dict(HELPER, command=lambda *args: mounts):
+            self.assertEqual(HELPER["managed_directories"](entry)[0], self.root / "sites-available")
 
 
 if __name__ == "__main__":

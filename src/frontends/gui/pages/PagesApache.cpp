@@ -5,12 +5,15 @@
 #include "discovery/ApacheConfig.h"
 #include "transport/ApacheManagementHelper.h"
 #include <QCheckBox>
+#include <QComboBox>
 #include <QCryptographicHash>
 #include <QDialogButtonBox>
 #include <QEventLoop>
 #include <QFormLayout>
 #include <QFontDatabase>
 #include <QFutureWatcher>
+#include <QHeaderView>
+#include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLineEdit>
@@ -18,6 +21,7 @@
 #include <QPlainTextEdit>
 #include <QProgressDialog>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QTextBlock>
 #include <QtConcurrentRun>
 #include <QFileInfo>
@@ -207,6 +211,189 @@ void DiscoveryPage::openApacheSite(int row)
         emit discoverRequested(nodeId);
     });
     editor.exec();
+}
+
+void DiscoveryPage::manageApacheSites()
+{
+    const auto nodeId = m_nodeId;
+    const auto *node = m_workspace.findNode(nodeId);
+    if (!node)
+        return;
+    const auto nodeName = node->displayName;
+    const auto channel = m_workspace.channelForNode(nodeId);
+    if (!channel) {
+        QMessageBox::warning(this, tr("Apache sites"), channel.error().toString());
+        return;
+    }
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Apache sites on %1").arg(nodeName));
+    dialog.resize(780, 485);
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *instancePicker = new QComboBox;
+    instancePicker->setAccessibleName(tr("Apache instance"));
+    layout->addWidget(instancePicker);
+    auto *status = new QLabel;
+    status->setTextFormat(Qt::PlainText);
+    status->setWordWrap(true);
+    layout->addWidget(status);
+    auto *table = new QTableWidget(0, 3);
+    table->setHorizontalHeaderLabels({tr("Configuration"), tr("State"), tr("Full path")});
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setSelectionMode(QAbstractItemView::SingleSelection);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    table->setColumnWidth(0, 175);
+    table->setColumnWidth(1, 120);
+    table->setColumnWidth(2, 400);
+    table->verticalHeader()->hide();
+    layout->addWidget(table, 1);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    auto *create = buttons->addButton(tr("Add configuration…"), QDialogButtonBox::ActionRole);
+    auto *toggle = buttons->addButton(tr("Enable"), QDialogButtonBox::ActionRole);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+
+    QJsonArray instances;
+    const auto updateToggle = [table, toggle] {
+        const auto *site = table->item(table->currentRow(), 0);
+        toggle->setEnabled(site && site->data(Qt::UserRole).toBool());
+        toggle->setText(site && site->data(Qt::UserRole + 1).toBool()
+                            ? QObject::tr("Disable…") : QObject::tr("Enable…"));
+    };
+    const auto selectedInstance = [instancePicker, &instances] {
+        const auto index = instancePicker->currentIndex();
+        return index >= 0 ? instances.at(index).toObject() : QJsonObject{};
+    };
+    const auto populate = [=, &instances, this] {
+        table->setRowCount(0);
+        const auto entry = selectedInstance();
+        const auto error = entry.value(QStringLiteral("error")).toString();
+        create->setEnabled(!entry.isEmpty() && error.isEmpty());
+        status->setText(!error.isEmpty() ? error : instances.isEmpty()
+                            ? tr("No managed Apache instances were found on this node.") : QString());
+        for (const auto &value : entry.value(QStringLiteral("sites")).toArray()) {
+            const auto site = value.toObject();
+            const bool available = site.value(QStringLiteral("available")).toBool();
+            const bool enabled = site.value(QStringLiteral("enabled")).toBool();
+            const int row = table->rowCount();
+            table->insertRow(row);
+            auto *name = new QTableWidgetItem(site.value(QStringLiteral("name")).toString());
+            name->setData(Qt::UserRole, available);
+            name->setData(Qt::UserRole + 1, enabled);
+            table->setItem(row, 0, name);
+            table->setItem(row, 1, new QTableWidgetItem(enabled ? tr("Enabled") : tr("Available only")));
+            const auto path = site.value(QStringLiteral("path")).toString();
+            auto *pathItem = new QTableWidgetItem(path);
+            pathItem->setToolTip(path);
+            table->setItem(row, 2, pathItem);
+        }
+        updateToggle();
+    };
+    const auto refreshSites = [&, target = *channel] {
+        const auto response = apacheTask(&dialog, tr("Reading Apache instances and sites…"), [target] {
+            return apacheRequest(*target, {{QStringLiteral("action"), QStringLiteral("sites")}});
+        });
+        if (!response) {
+            QMessageBox::warning(&dialog, tr("Apache sites"), response.error().toString());
+            return false;
+        }
+        const auto previous = instancePicker->currentData();
+        const QSignalBlocker blocker(instancePicker);
+        instances = response->value(QStringLiteral("instances")).toArray();
+        instancePicker->clear();
+        for (const auto &value : instances) {
+            const auto entry = value.toObject();
+            instancePicker->addItem(tr("%1 · %2").arg(entry.value(QStringLiteral("name")).toString(),
+                                                       entry.value(QStringLiteral("root")).toString()),
+                                    entry.value(QStringLiteral("id")).toString());
+        }
+        instancePicker->setCurrentIndex(std::max(0, instancePicker->findData(previous)));
+        populate();
+        return true;
+    };
+    if (!refreshSites())
+        return;
+    connect(instancePicker, &QComboBox::currentIndexChanged, &dialog, populate);
+    connect(table, &QTableWidget::itemSelectionChanged, &dialog, updateToggle);
+
+    bool changed = false;
+    const auto submit = [&, target = *channel](QJsonObject request) {
+        request.insert(QStringLiteral("instance"), instancePicker->currentData().toString());
+        const auto response = apacheTask(&dialog, tr("Updating Apache site…"), [target, request] {
+            return apacheRequest(*target, request);
+        });
+        if (response) {
+            changed = true;
+            m_workspace.recordAudit(QStringLiteral("node"),
+                                    QStringLiteral("apache.") + request.value(QStringLiteral("action")).toString(),
+                                    nodeName, QStringLiteral("ok"),
+                                    response->value(QStringLiteral("path")).toString());
+        } else {
+            QMessageBox::warning(&dialog, tr("Apache site update"), response.error().toString());
+        }
+        // A failed activation can leave a new, disabled file in sites-available.
+        refreshSites();
+    };
+    connect(create, &QPushButton::clicked, &dialog, [&] {
+        QDialog form(&dialog);
+        form.setWindowTitle(tr("Add Apache configuration"));
+        auto *fields = new QFormLayout(&form);
+        auto *where = new QLabel(instancePicker->currentText());
+        where->setTextFormat(Qt::PlainText);
+        fields->addRow(tr("Instance"), where);
+        auto *file = new QLineEdit;
+        auto *host = new QLineEdit;
+        auto *upstream = new QLineEdit;
+        file->setPlaceholderText(QStringLiteral("example.conf"));
+        host->setPlaceholderText(QStringLiteral("example.org"));
+        upstream->setPlaceholderText(QStringLiteral("http://127.0.0.1:8080/"));
+        fields->addRow(tr("Configuration name"), file);
+        fields->addRow(tr("Public hostname"), host);
+        fields->addRow(tr("Upstream URL"), upstream);
+        auto *enabled = new QCheckBox(tr("Enable the site and reload Apache"));
+        fields->addRow(QString(), enabled);
+        auto *actions = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        auto *save = actions->button(QDialogButtonBox::Ok);
+        save->setText(tr("Create site"));
+        save->setEnabled(false);
+        for (auto *input : {file, host, upstream}) {
+            connect(input, &QLineEdit::textChanged, &form, [=] {
+                save->setEnabled(!file->text().trimmed().isEmpty() && !host->text().trimmed().isEmpty()
+                                 && !upstream->text().trimmed().isEmpty());
+            });
+        }
+        fields->addRow(actions);
+        connect(actions, &QDialogButtonBox::accepted, &form, &QDialog::accept);
+        connect(actions, &QDialogButtonBox::rejected, &form, &QDialog::reject);
+        if (form.exec() != QDialog::Accepted)
+            return;
+        auto name = file->text().trimmed();
+        if (!name.endsWith(QStringLiteral(".conf")))
+            name += QStringLiteral(".conf");
+        submit({{QStringLiteral("action"), QStringLiteral("create-site")},
+                {QStringLiteral("site"), name}, {QStringLiteral("enabled"), enabled->isChecked()},
+                {QStringLiteral("hostname"), host->text().trimmed()},
+                {QStringLiteral("upstream"), upstream->text().trimmed()}});
+    });
+    connect(toggle, &QPushButton::clicked, &dialog, [&] {
+        const auto *site = table->item(table->currentRow(), 0);
+        if (!site || !site->data(Qt::UserRole).toBool())
+            return;
+        const auto name = site->text();
+        const bool enable = !site->data(Qt::UserRole + 1).toBool();
+        const auto prompt = enable ? tr("Enable %1 and reload Apache on %2?")
+                                   : tr("Disable %1 and reload Apache on %2?");
+        if (QMessageBox::question(&dialog, tr("Change Apache site state"), prompt.arg(name, nodeName),
+                                  QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel)
+            != QMessageBox::Yes)
+            return;
+        submit({{QStringLiteral("action"), QStringLiteral("site-state")},
+                {QStringLiteral("site"), name}, {QStringLiteral("enabled"), enable}});
+    });
+    dialog.exec();
+    if (changed)
+        emit discoverRequested(nodeId);
 }
 
 void DiscoveryPage::manageApacheModules()

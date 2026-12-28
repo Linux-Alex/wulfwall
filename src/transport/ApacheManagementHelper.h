@@ -26,15 +26,19 @@ import tempfile
 
 ROOT = Path("/etc/apache2")
 OPT_IN = Path("/etc/wulfwall-apache-management")
+INSTANCES = Path("/etc/wulfwall-apache-instances.json")
 STATE = Path("/var/lib/wulfwall/apache-history")
 APACHECTL = "/usr/sbin/apache2ctl"
 SYSTEMCTL = "/usr/bin/systemctl"
 A2ENMOD = "/usr/sbin/a2enmod"
+DOCKER = "/usr/bin/docker"
 LIMIT = 256 * 1024
 MODULES = ("proxy", "proxy_http", "proxy_wstunnel", "proxy_balancer",
            "lbmethod_byrequests", "ssl", "headers", "rewrite", "http2")
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
 SITE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.conf\Z")
+IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}\Z")
+HOSTNAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z")
 TARGET = re.compile(
     rb"(?:https?|wss?)://(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:]+\])"
     rb"(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~%/+=,;:@-]*)?\Z"
@@ -49,6 +53,7 @@ def command(*args):
     if result.returncode:
         # Keep server-side diagnostics local. They can contain source data.
         raise RuntimeError(f"{Path(args[0]).name} {args[1]} failed (exit {result.returncode})")
+    return result.stdout
 
 
 def root_owned(path):
@@ -56,6 +61,161 @@ def root_owned(path):
     if info.st_uid != 0 or info.st_mode & 0o022 or stat.S_ISLNK(info.st_mode):
         raise ValueError(f"{path} must be root-owned and protected")
     return info
+
+
+def instances():
+    inventory = {}
+    if ROOT.is_dir():
+        inventory["host"] = {"name": "Apache on host", "root": ROOT}
+    if INSTANCES.exists():
+        if root_owned(INSTANCES).st_size > LIMIT:
+            raise ValueError("Apache instance registry is too large")
+        for item in json.loads(INSTANCES.read_bytes()):
+            key, container = item["id"], item["container"]
+            root = Path(item["root"])
+            if (not IDENTIFIER.fullmatch(key) or not IDENTIFIER.fullmatch(container)
+                    or key == "host" or key in inventory or not root.is_absolute()
+                    or root == ROOT or root.resolve() != root):
+                raise ValueError("Invalid or duplicate Apache instance registration")
+            for folder in (root, *root.parents):
+                root_owned(folder)
+            inventory[key] = {"name": f"Apache in {container}", "root": root,
+                              "container": container}
+    return inventory
+
+
+def managed_directories(entry):
+    root = entry["root"]
+    available, enabled = root / "sites-available", root / "sites-enabled"
+    for folder in (root, available, enabled):
+        root_owned(folder)
+    if entry.get("container"):
+        mounts = json.loads(command(DOCKER, "inspect", "--type", "container", "--format",
+                                    "{{json .Mounts}}", entry["container"]))
+        if not any(mount.get("Type") == "bind" and mount.get("Source") == str(root)
+                   and mount.get("Destination") == "/etc/apache2" for mount in mounts):
+            raise ValueError("The registered Apache root is not mounted at /etc/apache2 in the container")
+    return available, enabled
+
+
+def list_sites():
+    result = []
+    for key, entry in instances().items():
+        paths = {"id": key, "name": entry["name"], "root": str(entry["root"])}
+        try:
+            available, enabled = managed_directories(entry)
+            files = sorted({file.name for folder in (available, enabled) for file in folder.iterdir()
+                            if SITE.fullmatch(file.name) and file.is_file()})[:256]
+            paths["sites"] = [
+                {"name": name, "available": (available / name).is_file(),
+                 "enabled": (enabled / name).is_file(),
+                 "path": str((available if (available / name).is_file() else enabled) / name)}
+                for name in files
+            ]
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+            paths["error"] = str(error)
+        result.append(paths)
+    return {"instances": result}
+
+
+def check_instance(entry):
+    if entry.get("container"):
+        command(DOCKER, "exec", entry["container"], APACHECTL, "configtest")
+    else:
+        command(SYSTEMCTL, "is-active", "--quiet", "apache2")
+        command(APACHECTL, "configtest")
+
+
+def reload_instance(entry):
+    check_instance(entry)
+    if entry.get("container"):
+        command(DOCKER, "exec", entry["container"], APACHECTL, "graceful")
+        running = command(DOCKER, "inspect", "--type", "container", "--format",
+                          "{{.State.Running}}", entry["container"])
+        if running.strip() != b"true":
+            raise RuntimeError("Apache container stopped during reload")
+    else:
+        command(SYSTEMCTL, "reload", "apache2")
+        command(SYSTEMCTL, "is-active", "--quiet", "apache2")
+
+
+def set_site_state(entry, available, link, enabled):
+    relative = f"../sites-available/{available.name}"
+    if link.is_symlink() and link.resolve(strict=True) == available:
+        original_target = os.readlink(link)
+    elif os.path.lexists(link):
+        raise ValueError("An existing enabled entry points to a different configuration")
+    else:
+        original_target = None
+    if bool(original_target) == enabled:
+        return
+    check_instance(entry)
+    if enabled:
+        link.symlink_to(relative)
+    else:
+        link.unlink()
+    try:
+        reload_instance(entry)
+    except Exception as failure:
+        if enabled and link.is_symlink() and os.readlink(link) == relative:
+            link.unlink()
+        elif not enabled and not os.path.lexists(link):
+            link.symlink_to(original_target)
+        else:
+            raise RuntimeError(f"{failure}. Site link changed concurrently; inspect {link}.") from failure
+        try:
+            reload_instance(entry)
+        except Exception as restore:
+            raise RuntimeError(f"{failure}. Site link restored, reload failed.") from restore
+        raise RuntimeError(f"{failure}. Previous site state restored.") from failure
+
+
+def manage_site(request):
+    entry = instances()[request["instance"]]
+    available, enabled = managed_directories(entry)
+    name = request["site"]
+    if not isinstance(name, str) or not SITE.fullmatch(name):
+        raise ValueError("Use a site filename such as example.conf")
+    destination, link = available / name, enabled / name
+    changes_state = request["enabled"]
+    if type(changes_state) is not bool:
+        raise ValueError("Choose whether the site is enabled")
+    if request["action"] == "site-state":
+        if not stat.S_ISREG(root_owned(destination).st_mode):
+            raise ValueError("The available site must be a regular file")
+        set_site_state(entry, destination, link, changes_state)
+        return {"path": str(destination)}
+
+    host = request["hostname"]
+    upstream = request["upstream"]
+    if not HOSTNAME.fullmatch(host) or not TARGET.fullmatch(upstream.encode("ascii")):
+        raise ValueError("Enter a hostname and a literal upstream URL")
+    # This starter runs on HTTP. Existing TLS vhosts keep their own configuration.
+    if not upstream.startswith(("http://", "https://")):
+        raise ValueError("Use an HTTP or HTTPS upstream for a new site")
+    engine = "    SSLProxyEngine On\n" if upstream.startswith("https://") else ""
+    source = (f"<VirtualHost *:80>\n    ServerName {host}\n    ProxyRequests Off\n"
+              f'{engine}    ProxyPass "/" "{upstream}"\n'
+              f'    ProxyPassReverse "/" "{upstream}"\n</VirtualHost>\n')
+    if os.path.lexists(link):
+        raise ValueError("A site with that name already exists in sites-enabled")
+    fd, temp = tempfile.mkstemp(prefix=".wulfwall-new-", dir=available)
+    try:
+        with os.fdopen(fd, "w", encoding="ascii") as stream:
+            stream.write(source)
+            stream.flush()
+            os.fchmod(stream.fileno(), 0o644)
+            os.fsync(stream.fileno())
+        os.link(temp, destination, follow_symlinks=False)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+    if changes_state:
+        # A failed enable leaves the new file available so the operator can diagnose it.
+        try:
+            set_site_state(entry, destination, link, True)
+        except Exception as error:
+            raise RuntimeError(f"{error}. The new site file is available at {destination}.") from error
+    return {"path": str(destination)}
 
 
 def site_path(name):
@@ -210,6 +370,8 @@ def main():
     action = request["action"]
     if action == "modules":
         return module_status()
+    if action == "sites":
+        return list_sites()
     if not OPT_IN.is_file():
         raise ValueError(f"Apache writes require a root-owned {OPT_IN} on the node")
     root_owned(OPT_IN)
@@ -221,6 +383,8 @@ def main():
             return apply_site(request)
         if action == "enable-modules":
             return enable_modules(request)
+        if action in ("create-site", "site-state"):
+            return manage_site(request)
         raise ValueError("Unknown Apache action")
 
 

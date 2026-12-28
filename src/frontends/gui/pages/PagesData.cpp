@@ -643,8 +643,10 @@ DiscoveryPage::DiscoveryPage(application::Workspace &workspace, ThemeManager &th
         m_table->setColumnWidth(4, 310);
         auto *actions = new QHBoxLayout;
         auto *scan = new QPushButton(tr("Scan selected node"));
+        auto *sites = new QPushButton(tr("Apache sites…"));
         auto *modules = new QPushButton(tr("Apache modules…"));
         actions->addWidget(scan);
+        actions->addWidget(sites);
         actions->addWidget(modules);
         actions->addStretch();
         layout->addLayout(actions);
@@ -653,6 +655,7 @@ DiscoveryPage::DiscoveryPage(application::Workspace &workspace, ThemeManager &th
                 emit discoverRequested(m_nodeId);
         });
         connect(modules, &QPushButton::clicked, this, &DiscoveryPage::manageApacheModules);
+        connect(sites, &QPushButton::clicked, this, &DiscoveryPage::manageApacheSites);
         connect(m_table, &QTableWidget::cellDoubleClicked, this, &DiscoveryPage::openApacheSite);
     }
     m_table->verticalHeader()->hide();

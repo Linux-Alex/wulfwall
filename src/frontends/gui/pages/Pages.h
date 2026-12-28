@@ -267,6 +267,7 @@ signals:
 
 private:
     void openApacheSite(int row);
+    void manageApacheSites();
     void manageApacheModules();
 
     application::Workspace &m_workspace;
