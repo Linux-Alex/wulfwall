@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 #include "dialogs/Dialogs.h"
 #include "RemoteDeploy.h"
+#include "gui/ComboIndicator.h"
 
 #include "compiler/ConfigDiff.h"
 #include "core/Paths.h"
@@ -27,6 +28,7 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include <QSplitter>
+#include <QTabWidget>
 #include <QTableWidget>
 #include <QTextBrowser>
 #include <QVBoxLayout>
@@ -864,29 +866,43 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
     Q_UNUSED(icons);
     const domain::Node *node = m_workspace.findNode(m_nodeId);
     const bool localTarget = node && node->isLocal;
-    setWindowTitle((localTarget ? QStringLiteral("Deploy to %1")
-                                : QStringLiteral("Rehearse deployment for %1"))
-                       .arg(node != nullptr ? node->displayName : QStringLiteral("node")));
-    resize(880, 660);
+    const auto targetName = node ? node->displayName : tr("Firewall");
+    setWindowTitle(tr("Deployment review — %1").arg(targetName));
+    resize(850, 610);
 
     auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(22, 18, 22, 16);
+    layout->setSpacing(12);
+    auto *heading = new QLabel(tr("Deployment review"));
+    heading->setProperty("role", "pageTitle");
+    layout->addWidget(heading);
+
+    auto *targetLabel = new QLabel(tr("%1 · %2").arg(targetName, m_workspace.policy().name));
+    targetLabel->setTextFormat(Qt::PlainText);
+    targetLabel->setProperty("role", "pageSubtitle");
+    layout->addWidget(targetLabel);
 
     auto *summary = new QLabel;
-    summary->setProperty("role", "pageSubtitle");
+    summary->setTextFormat(Qt::PlainText);
+    summary->setProperty("role", "dim");
     summary->setWordWrap(true);
     layout->addWidget(summary);
 
-    auto *splitter = new QSplitter(Qt::Vertical);
-    auto *stages = new QListWidget;
+    auto *tabs = new QTabWidget;
+    auto *rules = new QPlainTextEdit;
     auto *diffView = new QPlainTextEdit;
-    diffView->setReadOnly(true);
-    diffView->setLineWrapMode(QPlainTextEdit::NoWrap);
-    diffView->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    splitter->addWidget(stages);
-    splitter->addWidget(diffView);
-    splitter->setStretchFactor(0, 1);
-    splitter->setStretchFactor(1, 3);
-    layout->addWidget(splitter, 1);
+    for (auto *pane : {rules, diffView}) {
+        pane->setReadOnly(true);
+        pane->setLineWrapMode(QPlainTextEdit::NoWrap);
+        pane->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    }
+    tabs->addTab(rules, tr("Generated rules"));
+    const int diffTab = tabs->addTab(diffView, tr("Diff"));
+    tabs->setTabVisible(diffTab, false);
+    auto *stages = new QListWidget;
+    const int logTab = tabs->addTab(stages, tr("Run log"));
+    tabs->setTabEnabled(logTab, false);
+    layout->addWidget(tabs, 1);
 
     auto *confirmGroup = new QGroupBox(QStringLiteral("Confirmation"));
     auto *confirmLayout = new QHBoxLayout(confirmGroup);
@@ -899,15 +915,24 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
     // Where the ruleset actually goes. The simulated backend is the default; the live
     // one also requires the operator to tick that this machine is the target, which is
     // the only way the backend's host-namespace guard is lifted.
-    auto *backendGroup = new QGroupBox(QStringLiteral("Backend"));
+    auto *backendGroup = new QWidget;
     auto *backendLayout = new QVBoxLayout(backendGroup);
+    backendLayout->setContentsMargins(0, 0, 0, 0);
+    auto *modeRow = new QHBoxLayout;
+    auto *modeLabel = new QLabel(tr("Backend"));
+    modeLabel->setProperty("role", "dim");
     auto *backendCombo = new QComboBox;
     backendCombo->addItem(QStringLiteral("Simulated — rehearse in a private sandbox"),
                           QStringLiteral("mock"));
     if (localTarget)
         backendCombo->addItem(QStringLiteral("Live nftables — this machine's kernel"),
                               QStringLiteral("nftables"));
-    backendLayout->addWidget(backendCombo);
+    addComboIndicator(backendCombo);
+    modeLabel->setBuddy(backendCombo);
+    modeRow->addWidget(modeLabel);
+    modeRow->addWidget(backendCombo, 1);
+    backendLayout->addLayout(modeRow);
+    backendGroup->setVisible(localTarget);
 
     auto *persistRow = new QWidget;
     auto *persistLayout = new QHBoxLayout(persistRow);
@@ -937,8 +962,11 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
     layout->addWidget(backendGroup);
 
     auto *buttons = new QDialogButtonBox;
-    auto *dryRunButton = buttons->addButton(QStringLiteral("Rehearse (dry run)"),
+    auto *dryRunButton = buttons->addButton(tr("Run rehearsal"),
                                            QDialogButtonBox::ActionRole);
+    dryRunButton->setDefault(true);
+    if (!localTarget)
+        dryRunButton->setProperty("accent", true);
     auto *deployButton = buttons->addButton(QStringLiteral("Deploy"),
                                            QDialogButtonBox::AcceptRole);
     deployButton->setProperty("accent", true);
@@ -958,6 +986,7 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
     layout->addWidget(buttons);
 
     const bool production = localTarget && node->isProduction();
+    QString approvalHint;
     // Approval gate: a production target only accepts an approved revision, so the
     // dialog states that up front instead of failing inside the engine.
     if (production) {
@@ -974,11 +1003,9 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
                     "before deploying.")
                             .arg(latest->number);
             }
-            summary->setText(summary->text() + QStringLiteral("\n") + hint);
+            approvalHint = hint.trimmed();
         } else {
-            summary->setText(summary->text()
-                             + QStringLiteral("\nNo revision exists yet: capture one on the "
-                                              "Revisions page, approve it, then deploy."));
+            approvalHint = tr("Capture and approve a revision on the Revisions page before deployment.");
         }
     }
     confirmGroup->setVisible(production);
@@ -1017,20 +1044,18 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
                 refreshDeployEnabled();
             });
 
-    // Show the plan before anything runs.
-    const compiler::CompileContext context = m_workspace.compileContext();
-    Q_UNUSED(context);
     const auto validation = validation::PolicyValidator::validate(
         m_workspace.policy(), m_workspace.objectIndex(), m_workspace.validatorOptions());
-    const compiler::DiffResult preview =
-        compiler::ConfigDiff::unified(QString(), m_workspace.compiled().content);
-    summary->setText(QStringLiteral("Policy \"%1\" → %2 rule(s). %3")
-                         .arg(m_workspace.policy().name,
-                              QString::number(m_workspace.compiled().emittedRuleCount),
-                              validation.summaryLine()));
-    diffView->setPlainText(preview.text.isEmpty()
-                               ? m_workspace.compiled().content
-                               : preview.text);
+    const auto policySummary = tr("%1 generated rules · %2")
+        .arg(m_workspace.compiled().emittedRuleCount).arg(validation.summaryLine());
+    const auto updateSummary = [summary, liveSelected, policySummary, approvalHint] {
+        const auto mode = liveSelected() ? QObject::tr("Local nftables") : QObject::tr("Local simulation");
+        const auto detail = approvalHint.isEmpty() ? QString() : QLatin1Char('\n') + approvalHint;
+        summary->setText(QObject::tr("%1 · %2").arg(mode, policySummary) + detail);
+    };
+    updateSummary();
+    connect(backendCombo, &QComboBox::currentIndexChanged, this, updateSummary);
+    rules->setPlainText(m_workspace.compiled().content);
 
     // A deployment always names an immutable revision, so what was reviewed is
     // exactly what runs. The checkbox lets an operator deploy the previous
@@ -1040,12 +1065,15 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
     captureBox->setVisible(localTarget);
     layout->insertWidget(layout->count() - 2, captureBox);
 
-    const auto runDeployment = [this, stages, diffView, buttons, deployButton, captureBox,
-                                backendCombo, persistEdit, consentBox,
+    const auto runDeployment = [this, stages, diffView, tabs, logTab, diffTab, buttons,
+                                deployButton, captureBox, backendCombo, persistEdit, consentBox,
                                 refreshDeployEnabled](bool dryRun) {
         deployButton->setEnabled(false);
         buttons->setEnabled(false);
         stages->clear();
+        tabs->setTabEnabled(logTab, true);
+        tabs->setCurrentIndex(logTab);
+        tabs->setTabVisible(diffTab, false);
         QString confirmPhrase;
         const domain::Node *target = m_workspace.findNode(m_nodeId);
         if (!dryRun && target != nullptr) {
@@ -1084,7 +1112,7 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
                 stages->addItem(QStringLiteral("Cannot capture a revision: ")
                                 + captured.error().toString());
                 buttons->setEnabled(true);
-                deployButton->setEnabled(true);
+                refreshDeployEnabled();
                 return;
             }
             request.revisionId = captured->id;
@@ -1104,8 +1132,8 @@ DeployPreviewDialog::DeployPreviewDialog(application::Workspace &workspace,
             stages->scrollToBottom();
         });
         m_succeeded = report.outcome == domain::DeploymentOutcome::Succeeded;
-        if (!report.diff.isEmpty())
-            diffView->setPlainText(report.diff);
+        diffView->setPlainText(report.diff);
+        tabs->setTabVisible(diffTab, !report.diff.isEmpty());
         auto *outcome = new QListWidgetItem(
             QStringLiteral("Outcome: %1 (stage %2)")
                 .arg(domain::deploymentOutcomeTable.labelOf(static_cast<int>(report.outcome)),
