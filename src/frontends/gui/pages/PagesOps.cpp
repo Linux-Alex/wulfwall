@@ -182,12 +182,20 @@ RevisionsPage::RevisionsPage(application::Workspace &workspace, ThemeManager &th
     layout->setSpacing(10);
     auto *header = new QLabel(pageTitle(PageId::Revisions));
     header->setProperty("role", "pageTitle");
-    layout->addWidget(header);
+    auto *heading = new QHBoxLayout;
+    heading->addWidget(header);
+    heading->addStretch();
+    auto *policyLabel = new QLabel(tr("Policy"));
+    policyLabel->setProperty("role", "dim");
+    heading->addWidget(policyLabel);
     m_policySelector = new QComboBox;
     m_policySelector->setObjectName(QStringLiteral("RevisionPolicySelector"));
     m_policySelector->setAccessibleName(QStringLiteral("Policy to review"));
     m_policySelector->setMinimumContentsLength(18);
     m_policySelector->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    policyLabel->setBuddy(m_policySelector);
+    heading->addWidget(m_policySelector);
+    layout->addLayout(heading);
     connect(m_policySelector, &QComboBox::activated, this, [this] { refresh(); });
 
     auto *toolBar = new QToolBar;
@@ -222,11 +230,7 @@ RevisionsPage::RevisionsPage(application::Workspace &workspace, ThemeManager &th
     restore->setToolTip(QStringLiteral("Replace the editable draft with the selected revision"));
     m_restoreAction = restore;
     toolBar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    auto *controls = new QHBoxLayout;
-    controls->setSpacing(8);
-    controls->addWidget(m_policySelector);
-    controls->addWidget(toolBar, 1);
-    layout->addLayout(controls);
+    layout->addWidget(toolBar);
     connect(capture, &QAction::triggered, this, [this] { captureRevision(); });
     connect(compare, &QAction::triggered, this, [this] { compareSelected(); });
     connect(restore, &QAction::triggered, this, [this] { restoreSelected(); });
