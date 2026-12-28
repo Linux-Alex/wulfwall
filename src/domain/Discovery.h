@@ -95,6 +95,7 @@ struct DiscoveredProxy {
     QString instance;
     QStringList matchPaths;
     QString containerName;
+    QString hostConfigPath;
 };
 
 struct DiscoveredService {

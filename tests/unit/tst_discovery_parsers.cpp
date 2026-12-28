@@ -6,6 +6,7 @@
 #include "discovery/DiscoveryParsers.h"
 #include "discovery/ApacheConfig.h"
 #include "discovery/CaddyConfig.h"
+#include "discovery/CaddyfileSites.h"
 #include <QJsonDocument>
 
 #include <QTest>
@@ -29,6 +30,8 @@ private slots:
     void parsesOsRelease();
     void parsesApacheVirtualHostsAndUpstreams();
     void parsesCaddyNestedRoutes();
+    void resolvesCaddyMounts();
+    void locatesCaddySiteBlocks();
     void summarisesUfw();
 };
 
@@ -40,7 +43,8 @@ void TestDiscoveryParsers::parsesCaddyNestedRoutes()
           {"match":[{"path":["/api/*"]}],"handle":[{"handler":"reverse_proxy",
             "upstreams":[{"dial":"backend:8080"}]}]},
           {"handle":[{"handler":"file_server"}]}
-        ]}]}
+        ]}]},
+        {"match":[{"host":["another.test"]}],"handle":[{"handler":"subroute","routes":[]}]}
       ]}}}}
     })JSON").object();
     const auto rows = discovery::parseCaddyConfig(config, QStringLiteral("/srv/proxy/Caddyfile"),
@@ -50,8 +54,55 @@ void TestDiscoveryParsers::parsesCaddyNestedRoutes()
     QCOMPARE(rows.first().matchPaths, QStringList{QStringLiteral("/api/*")});
     QCOMPARE(rows.first().destinations, QStringList{QStringLiteral("backend:8080")});
     QCOMPARE(rows.first().configRoot, QStringLiteral("/srv/proxy/Caddyfile"));
-    QCOMPARE(rows.last().serverNames, rows.first().serverNames);
+    QCOMPARE(rows.last().serverNames, QStringList{QStringLiteral("another.test")});
     QVERIFY(rows.last().destinations.isEmpty());
+}
+
+void TestDiscoveryParsers::resolvesCaddyMounts()
+{
+    const auto mounts = QJsonDocument::fromJson(R"JSON([
+        {"Type":"bind","Source":"/srv","Destination":"/config"},
+        {"Type":"bind","Source":"/srv/proxy/Caddyfile","Destination":"/etc/caddy/Caddyfile"},
+        {"Type":"volume","Source":"/srv/ignored","Destination":"/data"}
+    ])JSON").array();
+    QCOMPARE(discovery::caddyContainerPath(mounts, QStringLiteral("/srv/proxy/Caddyfile")),
+             QStringLiteral("/etc/caddy/Caddyfile"));
+    QCOMPARE(discovery::caddyContainerPath(mounts, QStringLiteral("/srv/proxy/sites/test")),
+             QStringLiteral("/config/proxy/sites/test"));
+    QVERIFY(discovery::caddyContainerPath(mounts, QStringLiteral("/srv-other/Caddyfile")).isEmpty());
+}
+
+void TestDiscoveryParsers::locatesCaddySiteBlocks()
+{
+    const auto source = QStringLiteral(R"CFG(# Global config
+{
+    debug
+}
+(common) {
+    header X-Sample "space and } in a quoted value"
+}
+import sites/*.caddy
+one.test,
+www.one.test {
+    reverse_proxy 127.0.0.1:8080
+}
+two.test {
+    handle {
+        respond "ok"
+    }
+}
+)CFG");
+    const auto sites = discovery::caddyfileSites(source);
+    QVERIFY(sites);
+    QCOMPARE(sites->size(), 2);
+    QCOMPARE(sites->first().addresses, (QStringList{QStringLiteral("one.test"), QStringLiteral("www.one.test")}));
+    const auto second = sites->last();
+    auto draft = source;
+    draft.remove(second.start, second.end - second.start);
+    QVERIFY(draft.contains(QStringLiteral("import sites/*.caddy")));
+    QVERIFY(draft.contains(QStringLiteral("(common) {")));
+    QVERIFY(!draft.contains(QStringLiteral("two.test")));
+    QVERIFY(!discovery::caddyfileSites(QStringLiteral("test {\nrespond <<END\n}")));
 }
 
 void TestDiscoveryParsers::parsesApacheVirtualHostsAndUpstreams()

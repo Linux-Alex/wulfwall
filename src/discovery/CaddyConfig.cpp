@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "discovery/CaddyConfig.h"
 
+#include <QDir>
 #include <QJsonArray>
+#include <QHash>
 
 namespace ww::discovery {
 namespace {
@@ -35,16 +37,12 @@ void routes(const QJsonArray &entries, const domain::DiscoveredProxy &server,
             const auto paths = strings(match.value(QStringLiteral("path")));
             if (!paths.isEmpty())
                 site.matchPaths = paths;
-            bool hadSubroute = false;
-            bool servesLocalContent = false;
+            const auto before = found.size();
             for (const auto &handlerValue : route.value(QStringLiteral("handle")).toArray()) {
                 const auto handler = handlerValue.toObject();
                 const auto kind = handler.value(QStringLiteral("handler")).toString();
                 if (kind == QStringLiteral("subroute")) {
-                    hadSubroute = true;
                     routes(handler.value(QStringLiteral("routes")).toArray(), site, found, depth + 1);
-                } else if (kind == QStringLiteral("file_server") || kind == QStringLiteral("static_response")) {
-                    servesLocalContent = true;
                 } else if (kind == QStringLiteral("reverse_proxy")) {
                     for (const auto &upstream : handler.value(QStringLiteral("upstreams")).toArray()) {
                         const auto address = upstream.toObject().value(QStringLiteral("dial")).toString();
@@ -56,8 +54,9 @@ void routes(const QJsonArray &entries, const domain::DiscoveredProxy &server,
                         site.warnings.append(QStringLiteral("This route resolves its upstreams dynamically."));
                 }
             }
-            if (!site.destinations.isEmpty() || !site.warnings.isEmpty() || servesLocalContent
-                || (!hadSubroute && !hosts.isEmpty()))
+            if (!site.destinations.isEmpty() || !site.warnings.isEmpty() || !hosts.isEmpty()
+                || (found.size() == before && site.serverNames.isEmpty()
+                    && !route.value(QStringLiteral("handle")).toArray().isEmpty()))
                 found.append(site);
         }
     }
@@ -80,7 +79,55 @@ QList<domain::DiscoveredProxy> parseCaddyConfig(const QJsonObject &config, const
         source.listen = strings(data.value(QStringLiteral("listen")));
         routes(data.value(QStringLiteral("routes")).toArray(), source, found, 0);
     }
-    return found;
+    QList<domain::DiscoveredProxy> sites;
+    QHash<QString, qsizetype> byHost;
+    for (const auto &route : found) {
+        const auto hosts = route.serverNames.isEmpty() ? QStringList{QString()} : route.serverNames;
+        for (const auto &host : hosts) {
+            const auto key = host.toLower();
+            auto it = byHost.constFind(key);
+            if (it == byHost.cend()) {
+                byHost.insert(key, sites.size());
+                auto site = route;
+                site.serverNames = host.isEmpty() ? QStringList{} : QStringList{host};
+                sites.append(site);
+                continue;
+            }
+            auto &site = sites[*it];
+            site.listen.append(route.listen);
+            site.destinations.append(route.destinations);
+            site.matchPaths.append(route.matchPaths);
+            site.warnings.append(route.warnings);
+            site.listen.removeDuplicates();
+            site.destinations.removeDuplicates();
+            site.matchPaths.removeDuplicates();
+            site.warnings.removeDuplicates();
+        }
+    }
+    return sites;
+}
+
+QString caddyContainerPath(const QJsonArray &mounts, const QString &hostPath)
+{
+    const auto path = QDir::cleanPath(hostPath);
+    QString result;
+    qsizetype longest = 0;
+    for (const auto &entry : mounts) {
+        const auto mount = entry.toObject();
+        if (mount.value(QStringLiteral("Type")).toString() != QStringLiteral("bind"))
+            continue;
+        const auto source = QDir::cleanPath(mount.value(QStringLiteral("Source")).toString());
+        const auto destination = QDir::cleanPath(mount.value(QStringLiteral("Destination")).toString());
+        if (!source.startsWith(QLatin1Char('/')) || !destination.startsWith(QLatin1Char('/')))
+            continue;
+        const auto prefix = source.endsWith(QLatin1Char('/')) ? source : source + QLatin1Char('/');
+        if (source.size() <= longest || (path != source && !path.startsWith(prefix)))
+            continue;
+        longest = source.size();
+        result = path == source ? destination
+                               : QDir::cleanPath(destination + QLatin1Char('/') + path.mid(prefix.size()));
+    }
+    return result;
 }
 
 } // namespace ww::discovery

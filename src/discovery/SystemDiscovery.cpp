@@ -518,25 +518,76 @@ void SystemDiscovery::collectProxies(domain::DiscoverySnapshot &snapshot)
                                       : QStringList{QStringLiteral("adapt"), QStringLiteral("--config"),
                                                     source.path, QStringLiteral("--adapter"),
                                                     QStringLiteral("caddyfile")};
-        auto read = source.container.isEmpty()
-            ? m_channel->run(program, args, {m_options.timeoutMs, 2 * 1024 * 1024}, false)
-            : m_channel->run(QStringLiteral("docker"), QStringList{QStringLiteral("exec"),
-                source.container, program} + args, {m_options.timeoutMs, 2 * 1024 * 1024}, true);
+        const auto readIn = [&](const QString &container, const QString &path) {
+            auto arguments = args;
+            arguments[json ? 1 : 2] = path;
+            return container.isEmpty()
+                ? m_channel->run(program, arguments, {m_options.timeoutMs, 2 * 1024 * 1024}, false)
+                : m_channel->run(QStringLiteral("docker"), QStringList{QStringLiteral("exec"),
+                    container, program} + arguments, {m_options.timeoutMs, 2 * 1024 * 1024}, true);
+        };
+        auto activePath = source.path;
+        auto activeContainer = source.container;
+        auto read = readIn(activeContainer, activePath);
+        QString failure;
+        if ((!read || !read->succeeded()) && !json) {
+            QStringList containers;
+            if (!source.container.isEmpty()) {
+                containers.append(source.container);
+            } else {
+                for (const auto &candidate : snapshot.containers) {
+                    if ((candidate.image.contains(QStringLiteral("caddy"), Qt::CaseInsensitive)
+                         || candidate.name.contains(QStringLiteral("caddy"), Qt::CaseInsensitive))
+                        && containerName.match(candidate.name).hasMatch())
+                        containers.append(candidate.name);
+                }
+            }
+            QList<QPair<QString, QString>> matches;
+            for (const auto &container : containers) {
+                if (cancelled())
+                    break;
+                const auto inspected = m_channel->run(QStringLiteral("docker"),
+                    {QStringLiteral("inspect"), QStringLiteral("--format"),
+                     QStringLiteral("{{json .Mounts}}"), container},
+                    {m_options.timeoutMs, 256 * 1024}, true);
+                if (inspected && inspected->succeeded() && !inspected->truncated) {
+                    const auto path = caddyContainerPath(
+                        QJsonDocument::fromJson(inspected->standardOutput).array(), source.path);
+                    if (!path.isEmpty() && (path != activePath || container != activeContainer))
+                        matches.append({container, path});
+                }
+            }
+            if (matches.size() == 1) {
+                activeContainer = matches.first().first;
+                activePath = matches.first().second;
+                read = readIn(activeContainer, activePath);
+            } else if (matches.size() > 1) {
+                failure = QStringLiteral("Several Caddy containers mount this file. Select the intended container and its path.");
+            } else if (source.container.isEmpty()) {
+                failure = QStringLiteral("Caddy could not adapt this host path and no matching Caddy bind mount was found. Check the path or select the container and its path.");
+            }
+        }
         auto sites = read && read->succeeded() && !read->truncated
-            ? parseCaddyConfig(QJsonDocument::fromJson(read->standardOutput).object(), source.path, source.name)
+            ? parseCaddyConfig(QJsonDocument::fromJson(read->standardOutput).object(), activePath, source.name)
             : QList<domain::DiscoveredProxy>{};
         if (sites.isEmpty()) {
             domain::DiscoveredProxy unresolved;
             unresolved.software = QStringLiteral("caddy");
-            unresolved.configRoot = source.path;
+            unresolved.configRoot = activePath;
             unresolved.instance = source.name;
-            unresolved.warnings.append(read && read->succeeded()
-                ? QStringLiteral("No HTTP routes could be imported.")
-                : QStringLiteral("Cannot adapt this file with Caddy. Check the path, read permissions and Caddy executable."));
+            if (failure.isEmpty()) {
+                failure = read && read->succeeded() && !read->truncated
+                    ? QStringLiteral("No HTTP sites were found in the adapted Caddy configuration.")
+                    : QStringLiteral("Caddy could not adapt this file. Check its path, permissions and imports in the selected environment.");
+            }
+            unresolved.warnings.append(failure);
             sites.append(unresolved);
         }
-        for (auto &site : sites)
-            site.containerName = source.container;
+        for (auto &site : sites) {
+            site.containerName = activeContainer;
+            if (activePath != source.path)
+                site.hostConfigPath = source.path;
+        }
         snapshot.proxies.append(sites);
     }
 }
