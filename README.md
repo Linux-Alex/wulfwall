@@ -128,12 +128,13 @@ wulfwall deploy --node edge-gw --backend nftables --persist /etc/wulfwall/wulfwa
 
 ## Screenshots
 
-Captured from the current desktop with `wulfwall-gui --capture-pages` using a demo workspace.
+Captured at 1461 × 938 using a demo workspace.
 
 | | |
 | --- | --- |
 | ![Dashboard with node status and recent activity](docs/screenshots/dashboard-dark.png)<br>**Dashboard** | ![Access policies with node and policy selectors](docs/screenshots/policy-editor-dark.png)<br>**Access policies** |
 | ![Network object library in light theme](docs/screenshots/object-library-light.png)<br>**Network objects** | ![NAT policy table](docs/screenshots/nat-policy-dark.png)<br>**NAT policies** |
+| ![Docker containers with their images, addresses, and published ports](docs/screenshots/docker-dark.png)<br>**Docker** | ![Apache virtual hosts with listeners, configuration paths, and upstreams](docs/screenshots/reverse-proxies-dark.png)<br>**Reverse proxies** |
 | ![Revision history with a policy overview](docs/screenshots/revisions-dark.png)<br>**Revisions** | ![Deployment history with a rehearsal selected](docs/screenshots/deployments-dark.png)<br>**Deployments** |
 | ![Topology canvas with discovered interfaces and a container](docs/screenshots/topology-dark.png)<br>**Topology** | ![Deployment preview with a configuration diff](docs/screenshots/deploy-dialog.png)<br>**Deployment preview** |
 
