@@ -128,14 +128,14 @@ wulfwall deploy --node edge-gw --backend nftables --persist /etc/wulfwall/wulfwa
 
 ## Screenshots
 
-Rendered from this build with `wulfwall-gui --capture-pages` (offscreen), so they show real
-widget output rather than a mock-up.
+Captured from the current desktop with `wulfwall-gui --capture-pages` using a demo workspace.
 
-| Policy editor | Object library |
+| | |
 | --- | --- |
-| ![Policy editor](docs/screenshots/policy-editor-dark.png) | ![Object library](docs/screenshots/object-library-light.png) |
-| ![Dashboard](docs/screenshots/dashboard-dark.png) | ![Revisions](docs/screenshots/revisions-dark.png) |
-| ![Deploy dialog](docs/screenshots/deploy-dialog.png) | ![NAT policy](docs/screenshots/nat-policy-dark.png) |
+| ![Dashboard with node status and recent activity](docs/screenshots/dashboard-dark.png)<br>**Dashboard** | ![Access policies with node and policy selectors](docs/screenshots/policy-editor-dark.png)<br>**Access policies** |
+| ![Network object library in light theme](docs/screenshots/object-library-light.png)<br>**Network objects** | ![NAT policy table](docs/screenshots/nat-policy-dark.png)<br>**NAT policies** |
+| ![Revision history with a policy overview](docs/screenshots/revisions-dark.png)<br>**Revisions** | ![Deployment history with a rehearsal selected](docs/screenshots/deployments-dark.png)<br>**Deployments** |
+| ![Topology canvas with discovered interfaces and a container](docs/screenshots/topology-dark.png)<br>**Topology** | ![Deployment preview with a configuration diff](docs/screenshots/deploy-dialog.png)<br>**Deployment preview** |
 
 ## Safety stance
 
