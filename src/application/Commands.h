@@ -29,6 +29,9 @@ public:
     [[nodiscard]] core::Status undo() override;
 
 private:
+    [[nodiscard]] core::Status update(const domain::NetworkObject &previous,
+                                      const domain::NetworkObject &next);
+
     Workspace &m_workspace;
     Mode m_mode;
     domain::NetworkObject m_before;

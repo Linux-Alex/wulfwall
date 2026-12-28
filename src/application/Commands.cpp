@@ -43,19 +43,42 @@ core::Status ObjectCommand::validate() const
         }
         return core::okStatus();
     }
-    return m_after.validate();
+    if (const auto status = m_after.validate(); !status)
+        return status;
+    if (m_after.isGroup()) {
+        for (const auto &id : m_after.members) {
+            const auto *member = m_workspace.findObject(id);
+            if (!member || !member->isAvailableOn(m_after.nodeId)) {
+                return core::fail(core::ErrorCode::ValidationFailure,
+                                  QStringLiteral("Remove unavailable member "%1" or change the group scope.")
+                                      .arg(m_workspace.objectName(id)));
+            }
+            if (m_workspace.objectIndex().wouldCreateCycle(m_after.id, id)) {
+                return core::fail(core::ErrorCode::ValidationFailure,
+                                  QStringLiteral("Adding "%1" would create a membership cycle.")
+                                      .arg(member->name));
+            }
+        }
+    }
+    return core::okStatus();
 }
 
 core::Status ObjectCommand::redo()
 {
     if (m_mode == Mode::Create) {
         return m_workspace.mutate(QStringLiteral("object.create"), m_after.name,
-                                  [this] { return m_workspace.objects().insert(m_after); },
+                                  [this] {
+                                      auto &objects = m_workspace.objects();
+                                      const auto inserted = objects.insert(m_after);
+                                      if (!inserted || !m_after.isGroup() || m_after.members.isEmpty())
+                                          return inserted;
+                                      return objects.setGroupMembers(m_after.id, m_after.members);
+                                  },
                                   WorkspaceChange::Objects);
     }
     if (m_mode == Mode::Update) {
         return m_workspace.mutate(QStringLiteral("object.update"), m_after.name,
-                                  [this] { return m_workspace.objects().update(m_after); },
+                                  [this] { return update(m_before, m_after); },
                                   WorkspaceChange::Objects);
     }
     return m_workspace.mutate(QStringLiteral("object.delete"), m_before.name,
@@ -72,7 +95,7 @@ core::Status ObjectCommand::undo()
     }
     if (m_mode == Mode::Update) {
         return m_workspace.mutate(QStringLiteral("object.update"), m_before.name,
-                                  [this] { return m_workspace.objects().update(m_before); },
+                                  [this] { return update(m_after, m_before); },
                                   WorkspaceChange::Objects);
     }
     return m_workspace.mutate(QStringLiteral("object.restore"), m_before.name,
@@ -84,6 +107,16 @@ core::Status ObjectCommand::undo()
                                                                               m_before.members);
                               },
                               WorkspaceChange::Objects);
+}
+
+core::Status ObjectCommand::update(const domain::NetworkObject &previous,
+                                   const domain::NetworkObject &next)
+{
+    auto &objects = m_workspace.objects();
+    const auto updated = objects.update(next);
+    if (!updated || previous.members == next.members)
+        return updated;
+    return objects.setGroupMembers(next.id, next.members);
 }
 
 // ------------------------------------------------------------------ groups ---

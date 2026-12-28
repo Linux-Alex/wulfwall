@@ -21,6 +21,7 @@ private slots:
     void objectCreateAndUndo();
     void objectUpdateIsReversible();
     void groupMembershipIsReversible();
+    void objectEditorSavesGroupMembers();
     void moveRuleIsReversible();
     void undoLimitIsRespected();
     void rejectedCommandDoesNotPolluteHistory();
@@ -181,6 +182,37 @@ void TestCommands::objectUpdateIsReversible()
     QCOMPARE(workspace->findObject(before.id)->value, after.value);
     QVERIFY(stack.undo().has_value());
     QCOMPARE(workspace->findObject(before.id)->value, before.value);
+}
+
+void TestCommands::objectEditorSavesGroupMembers()
+{
+    ww::test::TempWorkspace fixture(true);
+    auto *workspace = fixture.workspace();
+    application::CommandStack stack;
+    const auto local = workspace->objects().findByName(QStringLiteral("Admin public IP (home)"));
+    QVERIFY(local);
+
+    domain::NetworkObject group;
+    group.id = core::newUuid();
+    group.name = QStringLiteral("Editable group");
+    group.type = domain::ObjectType::GroupStatic;
+    group.members.append(local->id);
+    QVERIFY(stack.execute(std::make_unique<application::ObjectCommand>(
+        *workspace, application::ObjectCommand::Mode::Create, domain::NetworkObject{}, group)));
+    QCOMPARE(workspace->findObject(group.id)->members, group.members);
+
+    auto changed = group;
+    changed.members.clear();
+    changed.description = QStringLiteral("Changed with membership");
+    QVERIFY(stack.execute(std::make_unique<application::ObjectCommand>(
+        *workspace, application::ObjectCommand::Mode::Update, group, changed)));
+    QVERIFY(workspace->findObject(group.id)->members.isEmpty());
+    QCOMPARE(workspace->findObject(group.id)->description, changed.description);
+    QVERIFY(stack.undo());
+    QCOMPARE(workspace->findObject(group.id)->members, group.members);
+    QCOMPARE(workspace->findObject(group.id)->description, group.description);
+    QVERIFY(stack.redo());
+    QVERIFY(workspace->findObject(group.id)->members.isEmpty());
 }
 
 void TestCommands::groupMembershipIsReversible()
