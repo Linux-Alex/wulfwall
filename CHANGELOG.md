@@ -6,6 +6,47 @@ All notable changes to Wulfwall are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-28
+
+### Added
+
+- Firewall node selection for access and NAT policies, revisions, deployment history,
+  and discovery. Objects can be shared or owned by one node, with scope filters and
+  validation for references to another node's objects.
+- Apache virtual-host discovery follows enabled-site symlinks and reports each virtual
+  host with aliases, listeners, configuration path, and upstreams. The desktop can
+  edit supported upstreams, create and enable sites on the host or a registered
+  Debian-style container, and enable supported host modules. The agent checks the
+  configuration and restores the previous state when validation or reload fails.
+- Settings reports desktop and agent versions, downloads verified desktop release
+  packages, and updates existing agents over an authenticated administrator SSH session.
+- The topology supports zoom, panning, touchpad gestures, and details for selected
+  discovery items.
+
+### Changed
+
+- The dashboard is the first page for new workspaces. The app remembers the last page
+  and selected node. The dashboard, light theme, navigation, and object panel have been
+  refreshed.
+- Access Policies has one row for firewall and policy selection and one for rule editing.
+  Double-click an object to edit it or use the action, logging, and schedule cell menus.
+  The object filter is visible and dismissible. History views show readable revision or
+  deployment details with JSON and diffs in separate tabs.
+
+### Fixed
+
+- Policy chips stay inside their cells and keep their full labels when space permits.
+  Discovery and history tables have resizable columns, and the sidebar stays in place
+  when the firewall selector appears.
+- Remote desktop deployment previews are rehearsal-only. Validation warns when a saved
+  schedule cannot be enforced by the firewall backend.
+
+### Upgrade
+
+- Existing agents can be upgraded from **Settings → Updates**. Apache writes also
+  require administrator opt-in on the node. See
+  [agent updates](docs/UPDATES.md) and [Apache management](docs/APACHE_MANAGEMENT.md).
+
 ## [0.1.1] - 2026-12-26
 
 ### Fixed

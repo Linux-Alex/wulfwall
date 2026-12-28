@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(Wulfwall
-    VERSION 0.1.1
+    VERSION 0.2.0
     DESCRIPTION "Unified Network Security Management"
     LANGUAGES CXX)
 

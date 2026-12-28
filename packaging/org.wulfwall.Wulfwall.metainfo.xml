@@ -27,6 +27,12 @@
     <binary>wulfwall</binary>
   </provides>
   <releases>
+    <release version="0.2.0" date="2026-12-28">
+      <description>
+        <p>Adds firewall-scoped workspaces, Apache site management, and desktop and agent updates.</p>
+        <p>Redesigns the dashboard, rule editor, topology, and deployment history.</p>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-12-26">
       <description>
         <p>Corrects nftables rule compilation, deployment verification and rollback.</p>
