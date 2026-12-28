@@ -1,6 +1,7 @@
 // Wulfwall — logs, revisions, deployments and settings pages.
 // SPDX-License-Identifier: MIT
 #include "pages/Pages.h"
+#include "gui/ComboIndicator.h"
 #include "pages/UpdatesPanel.h"
 
 #include "core/Logging.h"
@@ -190,6 +191,7 @@ RevisionsPage::RevisionsPage(application::Workspace &workspace, ThemeManager &th
     heading->addWidget(policyLabel);
     m_policySelector = new QComboBox;
     m_policySelector->setObjectName(QStringLiteral("RevisionPolicySelector"));
+    addComboIndicator(m_policySelector);
     m_policySelector->setAccessibleName(QStringLiteral("Policy to review"));
     m_policySelector->setMinimumContentsLength(18);
     m_policySelector->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);

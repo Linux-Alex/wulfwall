@@ -1,6 +1,7 @@
 // Wulfwall — dashboard and object library pages.
 // SPDX-License-Identifier: MIT
 #include "pages/Pages.h"
+#include "gui/ComboIndicator.h"
 
 #include "application/Commands.h"
 #include "database/AuditRepository.h"
@@ -400,13 +401,7 @@ ObjectLibraryPage::ObjectLibraryPage(application::Workspace &workspace, ThemeMan
     m_scopeSelector->addItem(tr("All nodes"), static_cast<int>(Scope::AllNodes));
     m_scopeSelector->addItem(tr("Shared only"), static_cast<int>(Scope::Shared));
     m_scopeSelector->addItem(tr("This node only"), static_cast<int>(Scope::CurrentNode));
-    auto *scopeIndicatorLayout = new QHBoxLayout(m_scopeSelector);
-    scopeIndicatorLayout->setContentsMargins(0, 0, 6, 0);
-    scopeIndicatorLayout->addStretch();
-    auto *scopeIndicator = new QLabel(QStringLiteral("▾"));
-    scopeIndicator->setAttribute(Qt::WA_TransparentForMouseEvents);
-    scopeIndicator->setProperty("role", "dim");
-    scopeIndicatorLayout->addWidget(scopeIndicator);
+    addComboIndicator(m_scopeSelector);
     searchLayout->addWidget(m_scopeSelector);
     m_search = new QLineEdit;
     m_search->setObjectName(QStringLiteral("ObjectLibrarySearch"));

@@ -1,6 +1,7 @@
 // Wulfwall — topology, nodes, discovery and monitoring pages.
 // SPDX-License-Identifier: MIT
 #include "pages/Pages.h"
+#include "gui/ComboIndicator.h"
 #include "FirewallReview.h"
 #include "ActivityIndicator.h"
 
@@ -637,7 +638,7 @@ DiscoveryPage::DiscoveryPage(application::Workspace &workspace, ThemeManager &th
         break;
     case PageId::Proxies:
         headers = {tr("Site and aliases"), tr("Proxy instance"), tr("Listeners"), tr("Configuration path"),
-                   tr("Upstreams")};
+                   tr("Upstreams / status")};
         break;
     case PageId::Monitoring:
         headers = {tr("Protocol"), tr("Local address"), tr("Port"), tr("Process")};
@@ -653,16 +654,17 @@ DiscoveryPage::DiscoveryPage(application::Workspace &workspace, ThemeManager &th
     m_table->setColumnWidth(2, 130);
     m_table->setColumnWidth(3, 300);
     if (m_section == PageId::Proxies) {
-        m_table->setColumnWidth(0, 245);
-        m_table->setColumnWidth(1, 150);
-        m_table->setColumnWidth(2, 100);
-        m_table->setColumnWidth(3, 295);
-        m_table->setColumnWidth(4, 310);
+        m_table->setColumnWidth(0, 190);
+        m_table->setColumnWidth(1, 128);
+        m_table->setColumnWidth(2, 88);
+        m_table->setColumnWidth(3, 238);
+        m_table->setColumnWidth(4, 245);
         auto *instances = new QHBoxLayout;
         auto *label = new QLabel(tr("Proxy instance"));
         label->setProperty("role", "dim");
         m_proxyInstance = new QComboBox;
         m_proxyInstance->setObjectName(QStringLiteral("ProxyInstanceSelector"));
+        addComboIndicator(m_proxyInstance);
         m_proxyInstance->setMinimumContentsLength(20);
         label->setBuddy(m_proxyInstance);
         auto *sources = new QPushButton(tr("Connect proxies…"));

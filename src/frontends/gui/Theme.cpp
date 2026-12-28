@@ -389,7 +389,10 @@ QComboBox#ObjectScopeFilter {
     border-right: 1px solid %%border%%;
     padding-right: 20px;
 }
-QComboBox#ObjectScopeFilter::down-arrow {
+QComboBox[customIndicator="true"] {
+    padding-right: 22px;
+}
+QComboBox[customIndicator="true"]::down-arrow {
     width: 0;
 }
 QLineEdit#ObjectLibrarySearch:focus, QComboBox#ObjectScopeFilter:hover, QComboBox#ObjectScopeFilter:focus {
