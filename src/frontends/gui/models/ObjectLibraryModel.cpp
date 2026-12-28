@@ -58,6 +58,27 @@ void ObjectLibraryModel::setNodeScope(const core::Uuid &nodeId)
     refresh();
 }
 
+void ObjectLibraryModel::setScopeFilter(ScopeFilter filter)
+{
+    if (m_scopeFilter == filter)
+        return;
+    m_scopeFilter = filter;
+    refresh();
+}
+
+bool ObjectLibraryModel::matchesScope(const domain::NetworkObject &object) const
+{
+    switch (m_scopeFilter) {
+    case ScopeFilter::AllNodes: return true;
+    case ScopeFilter::Shared: return !object.isNodeSpecific();
+    case ScopeFilter::CurrentNode:
+        return object.isNodeSpecific() && !m_nodeId.isNull() && object.nodeId == m_nodeId;
+    case ScopeFilter::CurrentWorkspace:
+        return !m_scoped || object.isAvailableOn(m_nodeId);
+    }
+    return false;
+}
+
 void ObjectLibraryModel::rebuild()
 {
     m_root->children.clear();
@@ -81,7 +102,7 @@ void ObjectLibraryModel::buildCategory(Entry &category, domain::ObjectCategory c
 {
     for (const domain::NetworkObject &object : m_workspace.objectList()) {
         if (object.category() != categoryId
-            || (m_scoped && !object.isAvailableOn(m_nodeId)))
+            || !matchesScope(object))
             continue;
         if (!m_filter.isEmpty()
             && !object.name.contains(m_filter, Qt::CaseInsensitive)
@@ -113,7 +134,7 @@ void ObjectLibraryModel::expandEntry(Entry *entry, QSet<core::Uuid> &visited, in
     entry->children.clear();
     for (const core::Uuid &memberId : object->members) {
         const auto *member = m_workspace.findObject(memberId);
-        if (m_scoped && member != nullptr && !member->isAvailableOn(m_nodeId))
+        if (member != nullptr && !matchesScope(*member))
             continue;
         auto child = std::make_unique<Entry>();
         child->objectId = memberId;

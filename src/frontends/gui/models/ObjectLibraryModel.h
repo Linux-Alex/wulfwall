@@ -23,6 +23,8 @@ class ObjectLibraryModel : public QAbstractItemModel {
     Q_OBJECT
 
 public:
+    enum class ScopeFilter { CurrentWorkspace, AllNodes, Shared, CurrentNode };
+
     enum Role : int {
         ObjectIdRole = Qt::UserRole + 1,
         ObjectTypeRole,
@@ -47,6 +49,7 @@ public:
     [[nodiscard]] QModelIndex indexForObject(const core::Uuid &id) const;
     void setFilterText(const QString &text);
     void setNodeScope(const core::Uuid &nodeId);
+    void setScopeFilter(ScopeFilter filter);
 
     // QAbstractItemModel
     [[nodiscard]] QModelIndex index(int row, int column,
@@ -79,6 +82,7 @@ private:
     [[nodiscard]] Entry *entryFromIndex(const QModelIndex &index) const;
     [[nodiscard]] int rowOf(const Entry *entry) const;
     [[nodiscard]] const domain::NetworkObject *objectFor(const Entry *entry) const;
+    [[nodiscard]] bool matchesScope(const domain::NetworkObject &object) const;
 
     application::Workspace &m_workspace;
     const IconProvider *m_icons{nullptr};
@@ -87,6 +91,7 @@ private:
     QString m_filter;
     core::Uuid m_nodeId;
     bool m_scoped{false};
+    ScopeFilter m_scopeFilter{ScopeFilter::CurrentWorkspace};
 };
 
 } // namespace ww::gui

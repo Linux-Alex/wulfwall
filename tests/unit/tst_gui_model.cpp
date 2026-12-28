@@ -34,6 +34,7 @@ private slots:
     void duplicateThroughModelIsReversible();
     void mimeTypesCarryIdentifiers();
     void libraryModelGroupsNestedObjects();
+    void libraryScopeFilterSeparatesSharedAndNodeObjects();
 
 private:
     std::unique_ptr<test::TempWorkspace> m_fixture;
@@ -270,6 +271,44 @@ void TestGuiModel::libraryModelGroupsNestedObjects()
         }
     }
     QVERIFY(nestedFound);
+}
+
+void TestGuiModel::libraryScopeFilterSeparatesSharedAndNodeObjects()
+{
+    auto *workspace = m_fixture->workspace();
+    QVERIFY(workspace->nodeList().size() > 1);
+    const auto nodeId = workspace->nodeList().at(0).id;
+    const auto otherId = workspace->nodeList().at(1).id;
+    const auto add = [workspace](const QString &name, const core::Uuid &owner) {
+        domain::NetworkObject object;
+        object.id = core::newUuid();
+        object.name = name;
+        object.type = domain::ObjectType::TcpService;
+        object.value = QStringLiteral("8080");
+        object.nodeId = owner;
+        object.scope = owner.isNull() ? domain::ObjectScope::Global : domain::ObjectScope::Node;
+        return workspace->objects().insert(object) ? object.id : core::Uuid{};
+    };
+    const auto shared = add(QStringLiteral("Fixture shared service"), {});
+    const auto local = add(QStringLiteral("Fixture local service"), nodeId);
+    const auto remote = add(QStringLiteral("Fixture remote service"), otherId);
+    QVERIFY(!shared.isNull() && !local.isNull() && !remote.isNull());
+    QVERIFY(workspace->reloadAll().has_value());
+    ObjectLibraryModel model(*workspace);
+    model.setNodeScope(nodeId);
+    QVERIFY(model.indexForObject(shared).isValid());
+    QVERIFY(model.indexForObject(local).isValid());
+    QVERIFY(!model.indexForObject(remote).isValid());
+    using Scope = ObjectLibraryModel::ScopeFilter;
+    model.setScopeFilter(Scope::Shared);
+    QVERIFY(model.indexForObject(shared).isValid());
+    QVERIFY(!model.indexForObject(local).isValid());
+    model.setScopeFilter(Scope::CurrentNode);
+    QVERIFY(model.indexForObject(local).isValid());
+    QVERIFY(!model.indexForObject(shared).isValid());
+    QVERIFY(!model.indexForObject(remote).isValid());
+    model.setScopeFilter(Scope::AllNodes);
+    QVERIFY(model.indexForObject(remote).isValid());
 }
 
 int main(int argc, char *argv[])

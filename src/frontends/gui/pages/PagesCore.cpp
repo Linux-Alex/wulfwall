@@ -388,6 +388,16 @@ ObjectLibraryPage::ObjectLibraryPage(application::Workspace &workspace, ThemeMan
     auto *searchLayout = new QHBoxLayout(searchRow);
     searchLayout->setContentsMargins(0, 0, 0, 0);
     searchLayout->setSpacing(6);
+    using Scope = ObjectLibraryModel::ScopeFilter;
+    m_scopeSelector = new QComboBox;
+    m_scopeSelector->setObjectName(QStringLiteral("ObjectScopeFilter"));
+    m_scopeSelector->setAccessibleName(tr("Object scope"));
+    m_scopeSelector->setToolTip(tr("Show shared objects, node-specific objects, or both"));
+    m_scopeSelector->addItem(tr("Workspace"), static_cast<int>(Scope::CurrentWorkspace));
+    m_scopeSelector->addItem(tr("All nodes"), static_cast<int>(Scope::AllNodes));
+    m_scopeSelector->addItem(tr("Shared only"), static_cast<int>(Scope::Shared));
+    m_scopeSelector->addItem(tr("This node only"), static_cast<int>(Scope::CurrentNode));
+    searchLayout->addWidget(m_scopeSelector);
     m_search = new QLineEdit;
     m_search->setObjectName(QStringLiteral("ObjectLibrarySearch"));
     m_search->setPlaceholderText(QStringLiteral("Search objects by name, value or tag"));
@@ -396,6 +406,10 @@ ObjectLibraryPage::ObjectLibraryPage(application::Workspace &workspace, ThemeMan
     layout->insertWidget(layout->indexOf(m_tree), searchRow);
     connect(m_search, &QLineEdit::textChanged, this, [this](const QString &text) {
         m_model->setFilterText(text);
+        m_tree->expandToDepth(1);
+    });
+    connect(m_scopeSelector, &QComboBox::currentIndexChanged, this, [this](int) {
+        m_model->setScopeFilter(static_cast<Scope>(m_scopeSelector->currentData().toInt()));
         m_tree->expandToDepth(1);
     });
 
@@ -471,9 +485,10 @@ ObjectLibraryPage::ObjectLibraryPage(application::Workspace &workspace, ThemeMan
             m_details->clear();
             return;
         }
+        const auto *owner = object->isNodeSpecific() ? m_workspace.findNode(object->nodeId) : nullptr;
         QStringList details{object->name, domain::objectTypeLabel(object->type),
-                            object->isNodeSpecific() ? QStringLiteral("Node-specific")
-                                                     : QStringLiteral("Shared")};
+                            owner ? owner->displayName : object->isNodeSpecific()
+                                ? tr("Node-specific") : tr("Shared")};
         if (!object->description.isEmpty())
             details.append(object->description);
         m_details->setText(details.join(QStringLiteral(" · ")));
@@ -506,7 +521,8 @@ void ObjectLibraryPage::createObject()
     domain::NetworkObject object;
     object.id = core::newUuid();
     object.type = domain::ObjectType::Ipv4Subnet;
-    if (!m_nodeId.isNull()) {
+    if (!m_nodeId.isNull()
+        && m_scopeSelector->currentData().toInt() != static_cast<int>(ObjectLibraryModel::ScopeFilter::Shared)) {
         object.scope = domain::ObjectScope::Node;
         object.nodeId = m_nodeId;
     }

@@ -100,6 +100,7 @@ private:
     QTreeView *m_tree{nullptr};
     QLabel *m_details{nullptr};
     QLineEdit *m_search{nullptr};
+    QComboBox *m_scopeSelector{nullptr};
     QList<QPair<QAction *, QString>> m_iconBindings;
 };
 
