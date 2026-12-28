@@ -234,11 +234,11 @@ void MainWindow::buildUi()
     centralLayout->setContentsMargins(0, 0, 0, 0);
     centralLayout->setSpacing(0);
 
-    auto *sidebar = new QWidget;
+    auto *sidebar = new QFrame;
     sidebar->setObjectName(QStringLiteral("Sidebar"));
     sidebar->setFixedWidth(224);
     auto *sidebarLayout = new QVBoxLayout(sidebar);
-    sidebarLayout->setContentsMargins(0, 0, 0, 0);
+    sidebarLayout->setContentsMargins(0, 0, 1, 0);
     sidebarLayout->setSpacing(0);
 
     auto *brand = new QWidget;
@@ -268,7 +268,6 @@ void MainWindow::buildUi()
 
     m_navigation = new QListWidget;
     m_navigation->setObjectName(QStringLiteral("NavigationList"));
-    m_navigation->setFixedWidth(224);
     m_navigation->setIconSize(QSize(18, 18));
     m_navigation->setFrameShape(QFrame::NoFrame);
     m_navigation->setUniformItemSizes(false);
@@ -420,13 +419,16 @@ void MainWindow::buildDocks()
     m_validationDock->setObjectName(QStringLiteral("ValidationDock"));
     auto *validationWidget = new QWidget;
     auto *validationLayout = new QVBoxLayout(validationWidget);
-    validationLayout->setContentsMargins(8, 8, 8, 8);
-    validationLayout->setSpacing(6);
+    validationLayout->setContentsMargins(0, 0, 0, 0);
+    validationLayout->setSpacing(0);
     m_validationSummary = new QLabel;
     m_validationSummary->setWordWrap(true);
     m_validationSummary->setProperty("role", "dim");
+    m_validationSummary->setContentsMargins(8, 8, 8, 8);
     validationLayout->addWidget(m_validationSummary);
     m_validationList = new QListWidget;
+    m_validationList->setObjectName(QStringLiteral("ValidationFindingsList"));
+    m_validationList->setFrameShape(QFrame::NoFrame);
     validationLayout->addWidget(m_validationList, 1);
     m_validationDock->setWidget(validationWidget);
     m_validationDock->setMinimumHeight(160);

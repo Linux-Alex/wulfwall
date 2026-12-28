@@ -304,6 +304,14 @@ QTableWidget#DashboardNodeTable, QListWidget#DashboardRecentActivity {
     border: none;
     background: transparent;
 }
+QListWidget#ValidationFindingsList {
+    border: none;
+    border-radius: 0;
+}
+QFrame#PolicyObjectFilterBanner {
+    background: %%surfaceAlt%%;
+    border-bottom: 1px solid %%border%%;
+}
 QTableView::item, QTreeView::item {
     padding: 2px 6px;
     border: none;
@@ -424,13 +432,13 @@ QListWidget#NavigationList {
     background: %%surface%%;
     border: none;
     outline: none;
-    padding: 6px;
+    padding: 0;
 }
 QListWidget#NavigationList::item {
     padding: 7px 10px;
     border-radius: 6px;
     color: %%text%%;
-    margin: 1px 0;
+    margin: 1px 6px;
 }
 QListWidget#NavigationList::item:hover {
     background: %%hover%%;
@@ -443,7 +451,7 @@ QListWidget#NavigationList::item:selected {
 }
 
 /* -------------------------------------------------------------- sidebar -- */
-QWidget#Sidebar {
+QFrame#Sidebar {
     background: %%surface%%;
     border-right: 1px solid %%border%%;
 }

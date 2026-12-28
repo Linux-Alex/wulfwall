@@ -19,6 +19,7 @@
 #include <QDragMoveEvent>
 #include <QDropEvent>
 #include <QFileDialog>
+#include <QFrame>
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -359,6 +360,27 @@ void PolicyEditorPage::buildUi()
     m_toolBar->setMovable(false);
     layout->addWidget(m_toolBar);
 
+    m_objectFilterChip = new QFrame;
+    m_objectFilterChip->setObjectName(QStringLiteral("PolicyObjectFilterBanner"));
+    auto *filterBannerLayout = new QHBoxLayout(m_objectFilterChip);
+    filterBannerLayout->setContentsMargins(10, 4, 8, 4);
+    m_objectFilterLabel = new QLabel;
+    m_objectFilterLabel->setTextFormat(Qt::PlainText);
+    m_objectFilterLabel->setWordWrap(true);
+    auto *clearFilter = new QToolButton;
+    clearFilter->setObjectName(QStringLiteral("ClearPolicyObjectFilter"));
+    clearFilter->setText(QStringLiteral("×"));
+    clearFilter->setAccessibleName(tr("Clear filters and show all rules"));
+    clearFilter->setToolTip(clearFilter->accessibleName());
+    connect(clearFilter, &QToolButton::clicked, this, [this] {
+        m_filter->clear();
+        clearObjectFilter();
+    });
+    filterBannerLayout->addWidget(m_objectFilterLabel, 1);
+    filterBannerLayout->addWidget(clearFilter);
+    m_objectFilterChip->hide();
+    layout->addWidget(m_objectFilterChip);
+
     m_model = new PolicyTableModel(m_workspace, m_undo, this);
     m_view = new PolicyTableView;
     m_view->setModel(m_model);
@@ -576,22 +598,6 @@ void PolicyEditorPage::buildToolBar(QToolBar *policyBar)
     m_filter->setMaximumWidth(240);
     m_filter->setToolTip(QStringLiteral("Filter by rule name, object name, action or comment"));
 
-    // Shows the active "rules using object X" filter, with a clear button.
-    auto *filterChip = new QWidget;
-    auto *filterChipLayout = new QHBoxLayout(filterChip);
-    filterChipLayout->setContentsMargins(0, 0, 0, 0);
-    filterChipLayout->setSpacing(4);
-    m_objectFilterLabel = new QLabel;
-    m_objectFilterLabel->setProperty("role", "badge");
-    auto *clearFilter = new QToolButton;
-    clearFilter->setText(QStringLiteral("Clear"));
-    clearFilter->setToolTip(QStringLiteral("Show every rule again"));
-    connect(clearFilter, &QToolButton::clicked, this, [this] { clearObjectFilter(); });
-    filterChipLayout->addWidget(m_objectFilterLabel);
-    filterChipLayout->addWidget(clearFilter);
-    filterChip->setVisible(false);
-    m_objectFilterChip = filterChip;
-    m_toolBar->addWidget(filterChip);
     m_toolBar->addWidget(m_filter);
     connect(m_filter, &QLineEdit::textChanged, this, [this](const QString &text) {
         m_model->setFilterText(text);
@@ -707,7 +713,7 @@ void PolicyEditorPage::filterByObject(const core::Uuid &objectId)
         m_objectFilterChip->setVisible(!objectId.isNull());
         if (m_objectFilterLabel != nullptr && !objectId.isNull()) {
             m_objectFilterLabel->setText(
-                QStringLiteral("Using: %1").arg(m_workspace.objectName(objectId)));
+                tr("Showing rules that use %1").arg(m_workspace.objectName(objectId)));
         }
     }
     updateSectionSpans();
@@ -922,10 +928,7 @@ void PolicyEditorPage::showContextMenu(const QPoint &position)
                 });
                 QAction *showRules = menu.addAction(QStringLiteral("Show rules using this object"));
                 connect(showRules, &QAction::triggered, this, [this, chip] {
-                    m_model->setObjectFilter(chip.objectId);
-                    m_view->refreshRowHeights();
-                    emit statusMessage(QStringLiteral("Showing rules that use %1")
-                                           .arg(m_workspace.objectName(chip.objectId)));
+                    filterByObject(chip.objectId);
                 });
                 menu.addSeparator();
             }
