@@ -38,6 +38,7 @@ inline QString persistedRulesetPath() { return QStringLiteral("/etc/wulfwall/wul
 inline QString bootHookPath() { return QStringLiteral("/usr/local/lib/wulfwall/apply-persisted"); }
 inline QString bootUnitPath() { return QStringLiteral("/etc/systemd/system/wulfwall-firewall.service"); }
 inline QString bootUnitName() { return QStringLiteral("wulfwall-firewall.service"); }
+inline QString agentVersion() { return QStringLiteral(WULFWALL_VERSION " (agent revision 1)"); }
 
 /// The boot hook. Deliberately dependent on one file: no deployment, nothing to do.
 /// It deletes only Wulfwall's own tables first, because the artefact assumes they are
@@ -162,6 +163,10 @@ action=$1
 shift
 
 case $action in
+version)
+    [ "$#" -eq 0 ] || usage
+    printf '%s\n' '__WULFWALL_AGENT_VERSION__'
+    ;;
 read)
     if [ "$1" = "--list" ]; then
         [ "$#" -eq 2 ] || usage
@@ -266,7 +271,60 @@ run)
     ;;
 esac
 )SHELL");
+    script.replace(QStringLiteral("__WULFWALL_AGENT_VERSION__"), agentVersion());
     return script;
+}
+
+[[nodiscard]] inline QString agentUpdateInstaller()
+{
+    const auto ctl = ctlScript(tools());
+    const auto apache = apacheHelperScript();
+    return QStringLiteral(R"SH(#!/bin/sh
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+[ "$(id -u)" -eq 0 ] || { echo "Run this installer as root." >&2; exit 64; }
+dir=/usr/local/lib/wulfwall
+[ -f "$dir/ctl" ] && [ ! -L "$dir/ctl" ] || {
+    echo "Bootstrap a Wulfwall agent on this node before updating it." >&2
+    exit 66
+}
+umask 077
+exec 9>/run/wulfwall-agent-update.lock
+flock -n 9 || { echo "A Wulfwall agent update is already running." >&2; exit 75; }
+stage=$(mktemp -d "$dir/.update.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+
+cat > "$stage/ctl" <<'WW_CTL'
+%1
+WW_CTL
+cat > "$stage/apache-manage" <<'WW_APACHE'
+%2
+WW_APACHE
+sh -n "$stage/ctl"
+if command -v python3 >/dev/null 2>&1; then
+    python3 -I -c 'import sys; compile(open(sys.argv[1], "rb").read(), sys.argv[1], "exec")' "$stage/apache-manage"
+fi
+
+mkdir -p /var/lib/wulfwall/agent-updates
+backup=$(mktemp -d /var/lib/wulfwall/agent-updates/backup.XXXXXXXX)
+cp -p -- "$dir/ctl" "$backup/ctl"
+if [ -f "$dir/apache-manage" ]; then
+    cp -p -- "$dir/apache-manage" "$backup/apache-manage"
+fi
+chmod 0755 "$stage/ctl" "$stage/apache-manage"
+mv -f -- "$stage/apache-manage" "$dir/apache-manage"
+if ! mv -f -- "$stage/ctl" "$dir/ctl"; then
+    if [ -f "$backup/apache-manage" ]; then
+        cp -p -- "$backup/apache-manage" "$stage/apache-manage"
+        mv -f -- "$stage/apache-manage" "$dir/apache-manage"
+    else
+        rm -f -- "$dir/apache-manage"
+    fi
+    exit 1
+fi
+printf 'Wulfwall agent updated to %s\nBackup: %s\n' "$("$dir/ctl" version)" "$backup"
+)SH").arg(ctl.trimmed(), apache.trimmed());
 }
 
 } // namespace ww::transport::privileged

@@ -318,6 +318,17 @@ void TestSshTransport::bootstrapScriptIsSelfContained()
     QVERIFY2(checked->succeeded(),
              qPrintable(QStringLiteral("the generated script is not valid sh: %1")
                             .arg(checked->errorText())));
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(transport::privileged::agentUpdateInstaller().toUtf8());
+    file.close();
+    checked = transport::ProcessRunner::run(QStringLiteral("sh"), {QStringLiteral("-n"), path});
+    QVERIFY(checked && checked->succeeded());
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(transport::privileged::ctlScript(transport::privileged::tools()).toUtf8());
+    file.close();
+    const auto version = transport::ProcessRunner::run(QStringLiteral("sh"), {path, QStringLiteral("version")});
+    QVERIFY(version && version->succeeded());
+    QCOMPARE(version->outputText().trimmed(), transport::privileged::agentVersion());
     QFile::remove(options.identityPath);
     QFile::remove(options.identityPath + QStringLiteral(".pub"));
 }

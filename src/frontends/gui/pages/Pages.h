@@ -279,6 +279,8 @@ private:
     QLabel *m_hint{nullptr};
 };
 
+class UpdatesPanel;
+
 class SettingsPage : public QWidget {
     Q_OBJECT
 public:
@@ -290,10 +292,14 @@ public:
                                               QWidget *parent);
     void refresh();
 
+protected:
+    void showEvent(QShowEvent *event) override;
+
 private:
     application::Workspace &m_workspace;
     ThemeManager &m_theme;
     QLabel *m_info{nullptr};
+    UpdatesPanel *m_updates{nullptr};
 };
 
 } // namespace ww::gui

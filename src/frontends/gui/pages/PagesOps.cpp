@@ -1,6 +1,7 @@
 // Wulfwall — logs, revisions, deployments and settings pages.
 // SPDX-License-Identifier: MIT
 #include "pages/Pages.h"
+#include "pages/UpdatesPanel.h"
 
 #include "core/Logging.h"
 #include "core/Paths.h"
@@ -25,6 +26,8 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QScrollArea>
+#include <QShowEvent>
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QTableWidget>
@@ -569,7 +572,15 @@ SettingsPage::SettingsPage(application::Workspace &workspace, ThemeManager &them
     : QWidget(parent), m_workspace(workspace), m_theme(theme)
 {
     Q_UNUSED(icons);
-    auto *layout = new QVBoxLayout(this);
+    auto *shell = new QVBoxLayout(this);
+    shell->setContentsMargins(0, 0, 0, 0);
+    auto *scroller = new QScrollArea;
+    scroller->setFrameShape(QFrame::NoFrame);
+    scroller->setWidgetResizable(true);
+    auto *content = new QWidget;
+    scroller->setWidget(content);
+    shell->addWidget(scroller);
+    auto *layout = new QVBoxLayout(content);
     layout->setContentsMargins(16, 14, 16, 14);
     layout->setSpacing(12);
     auto *header = new QLabel(pageTitle(PageId::Settings));
@@ -639,6 +650,8 @@ SettingsPage::SettingsPage(application::Workspace &workspace, ThemeManager &them
     note->setProperty("role", "dim");
     safetyLayout->addWidget(note);
     layout->addWidget(safety);
+    m_updates = new UpdatesPanel(m_workspace);
+    layout->addWidget(m_updates);
     layout->addStretch(1);
 
     refresh();
@@ -646,11 +659,19 @@ SettingsPage::SettingsPage(application::Workspace &workspace, ThemeManager &them
 
 void SettingsPage::refresh()
 {
+    if (m_updates != nullptr)
+        m_updates->refreshNodes();
     if (m_info != nullptr) {
         m_info->setText(QStringLiteral("%1\nSchema version %2")
                             .arg(m_workspace.databasePath())
                             .arg(m_workspace.database().schemaVersion()));
     }
+}
+
+void SettingsPage::showEvent(QShowEvent *event)
+{
+    QWidget::showEvent(event);
+    m_updates->fetchInitialVersions();
 }
 
 } // namespace ww::gui

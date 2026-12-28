@@ -171,6 +171,8 @@ The guides below are available in this repository.
 | [`DEPLOYMENT_SAFETY.md`](docs/DEPLOYMENT_SAFETY.md) | The eighteen stages, in order, with failure modes |
 | [`FIREWALL_BACKENDS.md`](docs/FIREWALL_BACKENDS.md) | nftables and iptables-nft artefacts, line by line |
 | [`SSH_TRANSPORT.md`](docs/SSH_TRANSPORT.md) | Host pins, the agent account, remote deployment, the labs |
+| [`UPDATES.md`](docs/UPDATES.md) | Desktop release checks and server agent updates |
+| [`APACHE_MANAGEMENT.md`](docs/APACHE_MANAGEMENT.md) | Apache site discovery, configuration and module management |
 | [`ROLLBACK.md`](docs/ROLLBACK.md) · [`THREAT_MODEL.md`](docs/THREAT_MODEL.md) | Recovery, and what is trusted |
 | [`TESTING.md`](docs/TESTING.md) · [`KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md) | How it is verified, and what it cannot do |
 

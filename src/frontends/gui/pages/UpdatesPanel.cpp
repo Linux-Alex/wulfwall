@@ -1,0 +1,483 @@
+// Wulfwall — desktop releases and node agent versions.
+// SPDX-License-Identifier: MIT
+#include "pages/UpdatesPanel.h"
+
+#include "application/NodeBootstrap.h"
+#include "core/Paths.h"
+#include "transport/PrivilegedHelper.h"
+#include "transport/ProcessRunner.h"
+
+#include <QCoreApplication>
+#include <QCryptographicHash>
+#include <QDesktopServices>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFormLayout>
+#include <QFutureWatcher>
+#include <QGroupBox>
+#include <QHeaderView>
+#include <QHBoxLayout>
+#include <QInputDialog>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QProcess>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QSignalBlocker>
+#include <QStandardPaths>
+#include <QSysInfo>
+#include <QTableWidget>
+#include <QTemporaryDir>
+#include <QVersionNumber>
+#include <QVBoxLayout>
+#include <QtConcurrentRun>
+
+namespace ww::gui {
+namespace {
+
+const QUrl releaseApi(QStringLiteral("https://api.github.com/repos/Linux-Alex/wulfwall/releases/latest"));
+const QUrl releasePage(QStringLiteral("https://github.com/Linux-Alex/wulfwall/releases"));
+constexpr qint64 maxPackageBytes = 128 * 1024 * 1024;
+
+QString debArchitecture()
+{
+    const auto arch = QSysInfo::currentCpuArchitecture();
+    if (arch == QStringLiteral("x86_64"))
+        return QStringLiteral("amd64");
+    if (arch == QStringLiteral("arm64") || arch == QStringLiteral("aarch64"))
+        return QStringLiteral("arm64");
+    return arch;
+}
+
+QNetworkReply *get(QNetworkAccessManager &network, const QUrl &url)
+{
+    QNetworkRequest request(url);
+    request.setRawHeader("User-Agent", QByteArrayLiteral("Wulfwall/") + WULFWALL_VERSION);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setTransferTimeout(20000);
+    return network.get(request);
+}
+
+QString agentLauncher(const domain::Node &node, const QString &user, const QString &directory,
+                      const QByteArray &installer)
+{
+    using transport::shellQuote;
+    using transport::shellQuoteCommand;
+    QStringList arguments{QStringLiteral("ssh"), QStringLiteral("-F"), QStringLiteral("/dev/null"),
+                          QStringLiteral("-p"), QString::number(node.sshPort),
+                          QStringLiteral("-o"), QStringLiteral("StrictHostKeyChecking=yes"),
+                          QStringLiteral("-o"), QStringLiteral("ConnectTimeout=10"),
+                          QStringLiteral("-o"), QStringLiteral("GlobalKnownHostsFile=/dev/null"),
+                          QStringLiteral("-o"), QStringLiteral("UpdateHostKeys=no"),
+                          QStringLiteral("-o"), QStringLiteral("UserKnownHostsFile=%1")
+                              .arg(application::NodeBootstrap::knownHostsPathFor(node.id)),
+                          QStringLiteral("-S"), directory + QStringLiteral("/ssh")};
+    if (!node.proxyJump.isEmpty())
+        arguments << QStringLiteral("-J") << node.proxyJump;
+    const auto destination = shellQuote(user + QLatin1Char('@') + node.address);
+    const auto prefix = shellQuoteCommand(arguments);
+    const auto sha = QString::fromLatin1(QCryptographicHash::hash(installer, QCryptographicHash::Sha256).toHex());
+    return QStringLiteral(R"SH(#!/bin/sh
+set -eu
+remote=
+ssh_to_node() { %1 -- %2 "$@"; }
+finish() {
+    code=$?
+    trap - EXIT
+    if [ -n "$remote" ]; then ssh_to_node "rm -f -- '$remote/update.sh'; rmdir -- '$remote'" || true; fi
+    %1 -O exit -- %2 >/dev/null 2>&1 || true
+    if [ "$code" -ne 0 ]; then
+        printf '\nUpdate failed. Press Enter to close this terminal. '
+        read -r answer || true
+    fi
+    exit "$code"
+}
+trap finish EXIT
+printf 'Connect to the node as an administrator. Enter SSH credentials here if prompted.\n'
+%1 -o ControlPersist=15 -M -fN -- %2
+remote=$(ssh_to_node 'umask 077; mktemp -d /tmp/wulfwall-update.XXXXXXXX')
+case "$remote" in /tmp/wulfwall-update.????????) ;; *) remote=; exit 65 ;; esac
+case "${remote#/tmp/wulfwall-update.}" in *[!A-Za-z0-9]*) remote=; exit 65 ;; esac
+ssh_to_node "umask 077; cat > '$remote/update.sh'" < %3
+ssh_to_node "cd '$remote' && printf '%%s  update.sh\n' '%4' | sha256sum -c -"
+%1 -tt -- %2 "sudo -- /bin/sh '$remote/update.sh'"
+printf '\nPress Enter to close this terminal. '
+read -r answer || true
+)SH").arg(prefix, destination, shellQuote(directory + QStringLiteral("/agent-update.sh")), sha)
+        .replace(QStringLiteral("%%s"), QStringLiteral("%s"));
+}
+
+} // namespace
+
+UpdatesPanel::UpdatesPanel(application::Workspace &workspace, QWidget *parent)
+    : QWidget(parent), m_workspace(workspace), m_network(new QNetworkAccessManager(this))
+{
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto *group = new QGroupBox(tr("Updates"));
+    layout->addWidget(group);
+    auto *form = new QFormLayout(group);
+    form->addRow(tr("Running desktop"), new QLabel(QCoreApplication::applicationVersion()));
+    m_installed = new QLabel(tr("Checking installed package…"));
+    form->addRow(tr("Installed package"), m_installed);
+    m_release = new QLabel;
+    m_release->setWordWrap(true);
+    m_release->setTextFormat(Qt::PlainText);
+    m_checkDesktop = new QPushButton(tr("Check for desktop update"));
+    m_download = new QPushButton(tr("Download and open installer…"));
+    m_download->setEnabled(false);
+    auto *releases = new QPushButton(tr("Release notes"));
+    auto *desktopRow = new QHBoxLayout;
+    desktopRow->addWidget(m_checkDesktop);
+    desktopRow->addWidget(m_download);
+    desktopRow->addWidget(releases);
+    desktopRow->addStretch();
+    form->addRow(desktopRow);
+    form->addRow(m_release);
+    connect(m_checkDesktop, &QPushButton::clicked, this, &UpdatesPanel::checkRelease);
+    connect(m_download, &QPushButton::clicked, this, &UpdatesPanel::downloadRelease);
+    connect(releases, &QPushButton::clicked, this, [] { QDesktopServices::openUrl(releasePage); });
+
+    m_agents = new QTableWidget(0, 2);
+    m_agents->setObjectName(QStringLiteral("AgentVersions"));
+    m_agents->setHorizontalHeaderLabels({tr("Firewall node"), tr("Installed agent")});
+    m_agents->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
+    m_agents->setColumnWidth(0, 210);
+    m_agents->setColumnWidth(1, 295);
+    m_agents->verticalHeader()->hide();
+    m_agents->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_agents->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_agents->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_agents->setMinimumHeight(126);
+    form->addRow(m_agents);
+    auto *agentRow = new QHBoxLayout;
+    m_checkAgents = new QPushButton(tr("Check agent versions"));
+    m_updateAgent = new QPushButton(tr("Update selected agent via SSH…"));
+    auto *exportAgent = new QPushButton(tr("Save agent installer…"));
+    agentRow->addWidget(m_checkAgents);
+    agentRow->addWidget(m_updateAgent);
+    agentRow->addWidget(exportAgent);
+    agentRow->addStretch();
+    form->addRow(agentRow);
+    form->addRow(tr("Bundled agent"), new QLabel(transport::privileged::agentVersion()));
+    connect(m_agents, &QTableWidget::itemSelectionChanged, this, &UpdatesPanel::updateAgentButtons);
+    connect(m_checkAgents, &QPushButton::clicked, this, &UpdatesPanel::checkAgents);
+    connect(m_updateAgent, &QPushButton::clicked, this, &UpdatesPanel::updateAgent);
+    connect(exportAgent, &QPushButton::clicked, this, &UpdatesPanel::saveInstaller);
+    refreshNodes();
+
+    auto *installed = new QFutureWatcher<QString>(this);
+    connect(installed, &QFutureWatcher<QString>::finished, this, [this, installed] {
+        m_installedVersion = installed->result();
+        m_installed->setText(m_installedVersion.isEmpty() ? tr("No Debian package detected") : m_installedVersion);
+        installed->deleteLater();
+    });
+    installed->setFuture(QtConcurrent::run([] {
+        const auto result = transport::ProcessRunner::run(QStringLiteral("dpkg-query"),
+            {QStringLiteral("-W"), QStringLiteral("-f=${Version}"), QStringLiteral("wulfwall")},
+            {2500, 4096});
+        return result && result->succeeded() ? result->outputText().trimmed() : QString();
+    }));
+}
+
+void UpdatesPanel::checkRelease()
+{
+    m_checkDesktop->setEnabled(false);
+    m_download->setEnabled(false);
+    m_release->setText(tr("Checking GitHub Releases…"));
+    auto *reply = get(*m_network, releaseApi);
+    connect(reply, &QIODevice::readyRead, this, [reply] {
+        if (reply->bytesAvailable() > 1024 * 1024)
+            reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        m_checkDesktop->setEnabled(true);
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            m_release->setText(tr("Desktop check failed. %1").arg(reply->errorString()));
+            return;
+        }
+        const auto release = QJsonDocument::fromJson(reply->readAll()).object();
+        const auto tag = release.value(QStringLiteral("tag_name")).toString();
+        static const QRegularExpression stable(QStringLiteral(R"(^v([0-9]+\.[0-9]+\.[0-9]+)$)"));
+        const auto version = stable.match(tag);
+        if (!version.hasMatch()) {
+            m_release->setText(tr("GitHub did not return a stable release version."));
+            return;
+        }
+        const auto installed = m_installedVersion.isEmpty()
+            ? QCoreApplication::applicationVersion() : m_installedVersion;
+        if (QVersionNumber::fromString(version.captured(1)) <= QVersionNumber::fromString(installed)) {
+            m_release->setText(tr("Latest desktop release is %1.").arg(tag));
+            return;
+        }
+        const auto name = QStringLiteral("wulfwall_%1_%2.deb").arg(version.captured(1), debArchitecture());
+        const auto expectedUrl = releasePage.toString() + QStringLiteral("/download/") + tag
+            + QLatin1Char('/') + name;
+        static const QRegularExpression sha256(QStringLiteral(R"(^sha256:([a-fA-F0-9]{64})$)"));
+        for (const auto &value : release.value(QStringLiteral("assets")).toArray()) {
+            const auto asset = value.toObject();
+            if (asset.value(QStringLiteral("name")).toString() != name
+                || asset.value(QStringLiteral("browser_download_url")).toString() != expectedUrl)
+                continue;
+            const auto digest = sha256.match(asset.value(QStringLiteral("digest")).toString());
+            const auto size = asset.value(QStringLiteral("size")).toInteger();
+            if (!digest.hasMatch() || size <= 0 || size > maxPackageBytes)
+                continue;
+            m_assetName = name;
+            m_assetUrl = QUrl(expectedUrl);
+            m_assetSize = size;
+            m_digest = QByteArray::fromHex(digest.captured(1).toLatin1());
+            m_release->setText(tr("Desktop update %1 is available.").arg(tag));
+            m_download->setEnabled(true);
+            return;
+        }
+        m_release->setText(tr("Release %1 has no verified Debian installer for %2.")
+                               .arg(tag, debArchitecture()));
+    });
+}
+
+void UpdatesPanel::downloadRelease()
+{
+    const auto target = QFileDialog::getSaveFileName(this, tr("Save desktop installer"),
+        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) + QLatin1Char('/') + m_assetName,
+        tr("Debian package (*.deb)"));
+    if (target.isEmpty())
+        return;
+    auto file = std::make_shared<QSaveFile>(target);
+    if (!file->open(QIODevice::WriteOnly)) {
+        m_release->setText(file->errorString());
+        return;
+    }
+    auto hash = std::make_shared<QCryptographicHash>(QCryptographicHash::Sha256);
+    auto *reply = get(*m_network, m_assetUrl);
+    const auto digest = m_digest;
+    const auto size = m_assetSize;
+    const auto drain = [reply, file, hash, size] {
+        const auto bytes = reply->readAll();
+        if (bytes.size() > size - file->pos() || file->write(bytes) != bytes.size()) {
+            reply->abort();
+            return false;
+        }
+        hash->addData(bytes);
+        return true;
+    };
+    m_checkDesktop->setEnabled(false);
+    m_download->setEnabled(false);
+    m_release->setText(tr("Downloading the desktop installer…"));
+    connect(reply, &QIODevice::readyRead, this, [drain] { drain(); });
+    connect(reply, &QNetworkReply::finished, this, [=, this] {
+        m_checkDesktop->setEnabled(true);
+        m_download->setEnabled(true);
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError || !drain() || file->pos() != size
+            || hash->result() != digest || !file->commit()) {
+            m_release->setText(tr("The installer could not be downloaded and verified."));
+            return;
+        }
+        m_release->setText(tr("Installer verified and saved. Restart Wulfwall after installation."));
+        const auto discover = QStandardPaths::findExecutable(QStringLiteral("plasma-discover"));
+        if (discover.isEmpty() || !QProcess::startDetached(discover, {QStringLiteral("--local-filename"), target}))
+            QDesktopServices::openUrl(QUrl::fromLocalFile(target));
+    });
+}
+
+void UpdatesPanel::refreshNodes()
+{
+    const auto *selected = selectedNode();
+    const auto selectedId = selected ? core::uuidToString(selected->id) : QString();
+    QHash<QString, QString> previous;
+    for (int row = 0; row < m_agents->rowCount(); ++row) {
+        const auto *node = m_agents->item(row, 0);
+        previous.insert(node->data(Qt::UserRole).toString(), m_agents->item(row, 1)->text());
+    }
+    const QSignalBlocker blocker(m_agents);
+    m_agents->setRowCount(0);
+    for (const auto &node : m_workspace.nodeList()) {
+        if (node.isLocal)
+            continue;
+        const auto id = core::uuidToString(node.id);
+        const int row = m_agents->rowCount();
+        m_agents->insertRow(row);
+        auto *item = new QTableWidgetItem(node.displayName);
+        item->setData(Qt::UserRole, id);
+        m_agents->setItem(row, 0, item);
+        m_agents->setItem(row, 1, new QTableWidgetItem(previous.value(id, tr("Not checked"))));
+        if (id == selectedId)
+            m_agents->selectRow(row);
+    }
+    if (m_agents->currentRow() < 0 && m_agents->rowCount() > 0)
+        m_agents->selectRow(0);
+    updateAgentButtons();
+}
+
+const domain::Node *UpdatesPanel::selectedNode() const
+{
+    const auto *selected = m_agents->item(m_agents->currentRow(), 0);
+    return selected ? m_workspace.findNode(core::uuidFromStringOrNil(selected->data(Qt::UserRole).toString()))
+                    : nullptr;
+}
+
+void UpdatesPanel::updateAgentButtons()
+{
+    const auto *node = selectedNode();
+    m_updateAgent->setEnabled(node && !node->address.isEmpty() && !node->hostKeyFingerprint.isEmpty()
+                              && !m_updateAgent->property("updating").toBool());
+}
+
+void UpdatesPanel::checkAgents()
+{
+    if (!m_checkAgents->isEnabled())
+        return;
+    QList<QPair<core::Uuid, std::shared_ptr<const transport::Channel>>> targets;
+    for (int row = 0; row < m_agents->rowCount(); ++row) {
+        const auto id = core::uuidFromStringOrNil(m_agents->item(row, 0)->data(Qt::UserRole).toString());
+        const auto channel = m_workspace.channelForNode(id);
+        if (!channel) {
+            m_agents->item(row, 1)->setText(tr("Agent connection unavailable"));
+            m_agents->item(row, 1)->setToolTip(channel.error().toString());
+            continue;
+        }
+        m_agents->item(row, 1)->setText(tr("Checking…"));
+        targets.append({id, *channel});
+    }
+    if (targets.isEmpty())
+        return;
+    using Versions = QHash<core::Uuid, QString>;
+    auto *watcher = new QFutureWatcher<Versions>(this);
+    m_checkAgents->setEnabled(false);
+    connect(watcher, &QFutureWatcher<Versions>::finished, this, [this, watcher] {
+        const auto versions = watcher->result();
+        for (int row = 0; row < m_agents->rowCount(); ++row) {
+            const auto id = core::uuidFromStringOrNil(m_agents->item(row, 0)->data(Qt::UserRole).toString());
+            if (versions.contains(id)) {
+                auto *cell = m_agents->item(row, 1);
+                cell->setText(versions.value(id));
+                cell->setToolTip(QString());
+            }
+        }
+        m_checkAgents->setEnabled(true);
+        watcher->deleteLater();
+    });
+    watcher->setFuture(QtConcurrent::run([targets] {
+        Versions versions;
+        static const QRegularExpression version(QStringLiteral(R"(^[0-9]+\.[0-9]+\.[0-9]+ \(agent revision [0-9]+\)$)"));
+        for (const auto &[id, target] : targets) {
+            const auto response = target->run(transport::privileged::ctlPath(),
+                {QStringLiteral("version")}, {12000, 4096}, false);
+            if (!response) {
+                versions.insert(id, QObject::tr("Agent unreachable"));
+            } else if (response->succeeded() && version.match(response->outputText().trimmed()).hasMatch()) {
+                versions.insert(id, response->outputText().trimmed());
+            } else if (response->exitCode == 64) {
+                versions.insert(id, QObject::tr("Legacy agent (version unavailable)"));
+            } else {
+                versions.insert(id, QObject::tr("Agent version unavailable"));
+            }
+        }
+        return versions;
+    }));
+}
+
+void UpdatesPanel::fetchInitialVersions()
+{
+    if (!m_checkedAgents && m_agents->rowCount() > 0) {
+        m_checkedAgents = true;
+        checkAgents();
+    }
+}
+
+void UpdatesPanel::saveInstaller()
+{
+    const auto path = QFileDialog::getSaveFileName(this, tr("Save Wulfwall agent installer"),
+        QStringLiteral("wulfwall-agent-update.sh"), tr("Shell script (*.sh)"));
+    if (path.isEmpty())
+        return;
+    if (const auto result = core::Paths::writePrivateFile(path,
+            transport::privileged::agentUpdateInstaller().toUtf8(), QStringLiteral("agent installer"));
+        !result) {
+        QMessageBox::warning(this, tr("Save agent installer"), result.error().toString());
+        return;
+    }
+    QMessageBox::information(this, tr("Agent installer saved"),
+        tr("Copy the script to a node with an existing agent and run it as an administrator with sudo sh."));
+}
+
+void UpdatesPanel::updateAgent()
+{
+    const auto *selected = selectedNode();
+    if (!selected)
+        return;
+    const auto node = *selected;
+    const auto knownHosts = application::NodeBootstrap::knownHostsPathFor(node.id);
+    if (!QFileInfo(knownHosts).isFile()) {
+        QMessageBox::warning(this, tr("Update agent"), tr("The selected node has no pinned SSH host key file."));
+        return;
+    }
+    bool accepted = false;
+    const auto user = QInputDialog::getText(this, tr("Update agent on %1").arg(node.displayName),
+        tr("SSH administrator username"), QLineEdit::Normal, qEnvironmentVariable("USER"), &accepted).trimmed();
+    if (!accepted)
+        return;
+    static const QRegularExpression login(QStringLiteral(R"(^[A-Za-z_][A-Za-z0-9_.-]*$)"));
+    if (!login.match(user).hasMatch()) {
+        QMessageBox::warning(this, tr("Update agent"), tr("Enter a valid SSH login name."));
+        return;
+    }
+    auto terminal = QStandardPaths::findExecutable(QStringLiteral("konsole"));
+    QStringList options;
+    if (!terminal.isEmpty()) {
+        options << QStringLiteral("--separate");
+    } else {
+        terminal = QStandardPaths::findExecutable(QStringLiteral("x-terminal-emulator"));
+    }
+    if (terminal.isEmpty()) {
+        QMessageBox::warning(this, tr("Update agent"), tr("Open an SSH terminal manually and use the saved agent installer."));
+        return;
+    }
+    const auto directory = std::make_shared<QTemporaryDir>(QStringLiteral("/tmp/wulfwall-agent.XXXXXX"));
+    if (!directory->isValid()) {
+        QMessageBox::warning(this, tr("Update agent"), directory->errorString());
+        return;
+    }
+    const auto path = directory->path() + QStringLiteral("/update-via-ssh.sh");
+    const auto installer = transport::privileged::agentUpdateInstaller().toUtf8();
+    const auto savedInstaller = core::Paths::writePrivateFile(directory->path() + QStringLiteral("/agent-update.sh"),
+                                                              installer, QStringLiteral("agent installer"));
+    const auto savedLauncher = core::Paths::writePrivateFile(path, agentLauncher(node, user, directory->path(), installer).toUtf8(),
+                                                             QStringLiteral("agent launcher"));
+    if (!savedInstaller || !savedLauncher) {
+        QMessageBox::warning(this, tr("Update agent"), savedInstaller ? savedLauncher.error().toString()
+                                                                      : savedInstaller.error().toString());
+        return;
+    }
+
+    auto *process = new QProcess(this);
+    m_updateAgent->setProperty("updating", true);
+    updateAgentButtons();
+    connect(process, &QProcess::finished, this, [this, process, directory] {
+        m_updateAgent->setProperty("updating", false);
+        updateAgentButtons();
+        checkAgents();
+        process->deleteLater();
+    });
+    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            QMessageBox::warning(this, tr("Update agent"), process->errorString());
+            m_updateAgent->setProperty("updating", false);
+            updateAgentButtons();
+            process->deleteLater();
+        }
+    });
+    options << QStringLiteral("-e") << QStringLiteral("/bin/sh") << path;
+    process->start(terminal, options);
+}
+
+} // namespace ww::gui
