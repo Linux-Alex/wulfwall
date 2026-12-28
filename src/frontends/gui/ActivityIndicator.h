@@ -36,11 +36,11 @@ protected:
         QPainter paint(this);
         paint.setRenderHint(QPainter::Antialiasing);
         const auto bounds = QRectF(rect()).adjusted(3, 3, -3, -3);
-        auto track = palette().color(QPalette::Highlight);
+        auto track = palette().color(QPalette::Link);
         track.setAlpha(48);
         paint.setPen(QPen(track, 2));
         paint.drawEllipse(bounds);
-        paint.setPen(QPen(palette().color(QPalette::Highlight), 2, Qt::SolidLine, Qt::RoundCap));
+        paint.setPen(QPen(palette().color(QPalette::Link), 2, Qt::SolidLine, Qt::RoundCap));
         const int angle = static_cast<int>((m_elapsed.elapsed() % 960) * 360 * 16 / 960);
         paint.drawArc(bounds, -angle, -112 * 16);
     }

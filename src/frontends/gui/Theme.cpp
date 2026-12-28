@@ -389,7 +389,10 @@ QComboBox#ObjectScopeFilter {
     border-right: 1px solid %%border%%;
     padding-right: 20px;
 }
-QLineEdit#ObjectLibrarySearch:focus, QComboBox#ObjectScopeFilter:hover {
+QComboBox#ObjectScopeFilter::down-arrow {
+    width: 0;
+}
+QLineEdit#ObjectLibrarySearch:focus, QComboBox#ObjectScopeFilter:hover, QComboBox#ObjectScopeFilter:focus {
     background: %%surfaceAlt%%;
 }
 QLabel#DashboardHeroTitle {
