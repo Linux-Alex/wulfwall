@@ -89,6 +89,7 @@ private slots:
     void objectEditorExplainsEveryType();
     void multiLineCellsGrowRows();
     void objectFilterKeepsSectionHeaders();
+    void objectFilterBannerRestoresRules();
     void doubleClickOpensRuleProperties();
     void chipLabelsAreFullyLaidOut();
     void deployDialogGatesTheLiveBackend();
@@ -663,6 +664,27 @@ void TestGuiShell::objectFilterKeepsSectionHeaders()
 
     policy.setObjectFilter(core::Uuid{});
     QCOMPARE(policy.ruleRows().size(), rulesBefore);
+}
+
+void TestGuiShell::objectFilterBannerRestoresRules()
+{
+    const auto *workspace = m_fixture->workspace();
+    const auto *model = m_editor->model();
+    const auto before = model->ruleRows().size();
+    const auto objects = workspace->objectList();
+    const auto ssh = std::find_if(objects.cbegin(), objects.cend(), [](const auto &object) {
+        return object.name == QStringLiteral("SSH");
+    });
+    QVERIFY(ssh != objects.cend());
+    m_editor->filterByObject(ssh->id);
+    auto *banner = m_editor->findChild<QWidget *>(QStringLiteral("PolicyObjectFilterBanner"));
+    QVERIFY(banner && banner->isVisible());
+    QVERIFY(model->ruleRows().size() < before);
+    auto *close = banner->findChild<QToolButton *>(QStringLiteral("ClearPolicyObjectFilter"));
+    QVERIFY(close);
+    QTest::mouseClick(close, Qt::LeftButton);
+    QCOMPARE(model->ruleRows().size(), before);
+    QVERIFY(banner->isHidden());
 }
 
 void TestGuiShell::doubleClickOpensRuleProperties()
