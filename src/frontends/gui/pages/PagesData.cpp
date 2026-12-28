@@ -821,7 +821,10 @@ void DiscoveryPage::refresh()
                         addRow({QStringLiteral("%1 / peer").arg(vpn.insideContainer
                                     ? tr("%1 · %2").arg(vpn.containerName, vpn.name) : vpn.name), peer.publicKey,
                                 peer.endpoint,
-                                QStringLiteral("handshake epoch %1").arg(peer.latestHandshakeEpoch)});
+                                peer.latestHandshakeEpoch > 0
+                                    ? QDateTime::fromSecsSinceEpoch(peer.latestHandshakeEpoch)
+                                          .toLocalTime().toString(Qt::ISODate)
+                                    : tr("No handshake recorded")});
                     }
                 }
                 if (m_table->rowCount() == 0) {

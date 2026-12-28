@@ -43,13 +43,13 @@ namespace ww::discovery {
     const QString &output);
 
 /// Per-peer metrics harvested from the machine readable selectors
-/// ("latest-handshakes" and "transfer"), keyed by peer public key.
+/// (`wg show all latest-handshakes` and `wg show all transfer`), keyed by interface and peer.
 struct WgPeerMetrics {
     qint64 latestHandshakeEpoch{0};
     qint64 receiveBytes{0};
     qint64 transmitBytes{0};
 };
-[[nodiscard]] QHash<QString, WgPeerMetrics> parseWgPeerMetrics(const QString &handshakes,
+[[nodiscard]] QHash<QPair<QString, QString>, WgPeerMetrics> parseWgPeerMetrics(const QString &handshakes,
                                                              const QString &transfer);
 
 struct NftablesSummary {

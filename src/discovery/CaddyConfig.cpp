@@ -36,12 +36,15 @@ void routes(const QJsonArray &entries, const domain::DiscoveredProxy &server,
             if (!paths.isEmpty())
                 site.matchPaths = paths;
             bool hadSubroute = false;
+            bool servesLocalContent = false;
             for (const auto &handlerValue : route.value(QStringLiteral("handle")).toArray()) {
                 const auto handler = handlerValue.toObject();
                 const auto kind = handler.value(QStringLiteral("handler")).toString();
                 if (kind == QStringLiteral("subroute")) {
                     hadSubroute = true;
                     routes(handler.value(QStringLiteral("routes")).toArray(), site, found, depth + 1);
+                } else if (kind == QStringLiteral("file_server") || kind == QStringLiteral("static_response")) {
+                    servesLocalContent = true;
                 } else if (kind == QStringLiteral("reverse_proxy")) {
                     for (const auto &upstream : handler.value(QStringLiteral("upstreams")).toArray()) {
                         const auto address = upstream.toObject().value(QStringLiteral("dial")).toString();
@@ -53,7 +56,8 @@ void routes(const QJsonArray &entries, const domain::DiscoveredProxy &server,
                         site.warnings.append(QStringLiteral("This route resolves its upstreams dynamically."));
                 }
             }
-            if (!site.destinations.isEmpty() || !site.warnings.isEmpty() || (!hadSubroute && !hosts.isEmpty()))
+            if (!site.destinations.isEmpty() || !site.warnings.isEmpty() || servesLocalContent
+                || (!hadSubroute && !hosts.isEmpty()))
                 found.append(site);
         }
     }

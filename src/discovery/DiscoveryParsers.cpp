@@ -255,39 +255,24 @@ core::Result<QStringList> parseDockerNetworksJson(const QByteArray &output, cons
     return addresses;
 }
 
-QHash<QString, WgPeerMetrics> parseWgPeerMetrics(const QString &handshakes, const QString &transfer)
+QHash<QPair<QString, QString>, WgPeerMetrics> parseWgPeerMetrics(const QString &handshakes, const QString &transfer)
 {
-    QHash<QString, WgPeerMetrics> metrics;
-    const auto consume = [&metrics](const QString &output,
-                                    const std::function<void(WgPeerMetrics &, const QStringList &)> &apply) {
-        const QStringList lines = output.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-        for (const QString &rawLine : lines) {
-            const QStringList fields = rawLine.split(QRegularExpression(QStringLiteral("\\s+")),
-                                                    Qt::SkipEmptyParts);
-            if (fields.size() < 2)
-                continue;
-            const QString key = fields.at(0);
-            if (key.isEmpty())
-                continue;
-            WgPeerMetrics &entry = metrics[key];
-            apply(entry, fields);
+    QHash<QPair<QString, QString>, WgPeerMetrics> metrics;
+    const auto consume = [&metrics](const QString &output, qsizetype columns, auto apply) {
+        const auto lines = output.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+        static const QRegularExpression whitespace(QStringLiteral("\\s+"));
+        for (const auto &line : lines) {
+            const auto fields = line.split(whitespace, Qt::SkipEmptyParts);
+            if (fields.size() == columns)
+                apply(metrics[{fields.at(0), fields.at(1)}], fields);
         }
     };
-    consume(handshakes, [](WgPeerMetrics &entry, const QStringList &fields) {
-        bool ok = false;
-        const qint64 epoch = fields.at(1).toLongLong(&ok);
-        if (ok && epoch >= 0)
-            entry.latestHandshakeEpoch = epoch;
+    consume(handshakes, 3, [](WgPeerMetrics &entry, const QStringList &fields) {
+        entry.latestHandshakeEpoch = qMax(qint64{0}, fields.at(2).toLongLong());
     });
-    consume(transfer, [](WgPeerMetrics &entry, const QStringList &fields) {
-        bool okRx = false;
-        bool okTx = false;
-        const qint64 rx = fields.at(1).toLongLong(&okRx);
-        const qint64 tx = fields.size() > 2 ? fields.at(2).toLongLong(&okTx) : 0;
-        if (okRx)
-            entry.receiveBytes = rx;
-        if (fields.size() > 2)
-            entry.transmitBytes = okTx ? tx : 0;
+    consume(transfer, 4, [](WgPeerMetrics &entry, const QStringList &fields) {
+        entry.receiveBytes = qMax(qint64{0}, fields.at(2).toLongLong());
+        entry.transmitBytes = qMax(qint64{0}, fields.at(3).toLongLong());
     });
     return metrics;
 }

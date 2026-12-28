@@ -38,17 +38,20 @@ void TestDiscoveryParsers::parsesCaddyNestedRoutes()
       "apps":{"http":{"servers":{"main":{"listen":[":443"],"routes":[
         {"match":[{"host":["example.test"]}],"handle":[{"handler":"subroute","routes":[
           {"match":[{"path":["/api/*"]}],"handle":[{"handler":"reverse_proxy",
-            "upstreams":[{"dial":"backend:8080"}]}]}
+            "upstreams":[{"dial":"backend:8080"}]}]},
+          {"handle":[{"handler":"file_server"}]}
         ]}]}
       ]}}}}
     })JSON").object();
     const auto rows = discovery::parseCaddyConfig(config, QStringLiteral("/srv/proxy/Caddyfile"),
                                                    QStringLiteral("edge Caddy"));
-    QCOMPARE(rows.size(), 1);
+    QCOMPARE(rows.size(), 2);
     QCOMPARE(rows.first().serverNames, QStringList{QStringLiteral("example.test")});
     QCOMPARE(rows.first().matchPaths, QStringList{QStringLiteral("/api/*")});
     QCOMPARE(rows.first().destinations, QStringList{QStringLiteral("backend:8080")});
     QCOMPARE(rows.first().configRoot, QStringLiteral("/srv/proxy/Caddyfile"));
+    QCOMPARE(rows.last().serverNames, rows.first().serverNames);
+    QVERIFY(rows.last().destinations.isEmpty());
 }
 
 void TestDiscoveryParsers::parsesApacheVirtualHostsAndUpstreams()
@@ -209,13 +212,18 @@ void TestDiscoveryParsers::parsesWgShowWithoutPrivateKeys()
 
 void TestDiscoveryParsers::mergesPeerMetrics()
 {
-    const QString handshakes = QStringLiteral("PEERA=\t1700000000\nPEERB=\t0\n");
-    const QString transfer = QStringLiteral("PEERA=\t1024\t2048\nPEERB=\t0\t0\n");
+    const QString handshakes = QStringLiteral("wg0\tPEERA=\t1700000000\nwg1\tPEERA=\t0\n");
+    const QString transfer = QStringLiteral("wg0\tPEERA=\t1024\t2048\nwg1\tPEERA=\t3\t10\n");
     const auto metrics = discovery::parseWgPeerMetrics(handshakes, transfer);
     QCOMPARE(metrics.size(), 2);
-    QCOMPARE(metrics.value(QStringLiteral("PEERA=")).latestHandshakeEpoch, qint64{1700000000});
-    QCOMPARE(metrics.value(QStringLiteral("PEERA=")).receiveBytes, qint64{1024});
-    QCOMPARE(metrics.value(QStringLiteral("PEERA=")).transmitBytes, qint64{2048});
+    const auto first = metrics.value({QStringLiteral("wg0"), QStringLiteral("PEERA=")});
+    QCOMPARE(first.latestHandshakeEpoch, qint64{1700000000});
+    QCOMPARE(first.receiveBytes, qint64{1024});
+    QCOMPARE(first.transmitBytes, qint64{2048});
+    const auto second = metrics.value({QStringLiteral("wg1"), QStringLiteral("PEERA=")});
+    QCOMPARE(second.latestHandshakeEpoch, qint64{0});
+    QCOMPARE(second.receiveBytes, qint64{3});
+    QCOMPARE(second.transmitBytes, qint64{10});
 }
 
 void TestDiscoveryParsers::summarisesNftables()

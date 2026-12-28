@@ -379,7 +379,7 @@ void SystemDiscovery::collectVpn(domain::DiscoverySnapshot &snapshot)
             const auto metrics = parseWgPeerMetrics(handshakes->outputText(), transfer->outputText());
             for (auto &iface : *parsed) {
                 for (auto &peer : iface.peers) {
-                    const auto metric = metrics.constFind(peer.publicKey);
+                    const auto metric = metrics.constFind({iface.name, peer.publicKey});
                     if (metric == metrics.cend())
                         continue;
                     peer.latestHandshakeEpoch = metric->latestHandshakeEpoch;
