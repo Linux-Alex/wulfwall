@@ -3,12 +3,14 @@
 #include "discovery/SystemDiscovery.h"
 
 #include "discovery/ApacheConfig.h"
+#include "discovery/CaddyConfig.h"
 
 #include "core/Logging.h"
 #include "discovery/DiscoveryParsers.h"
 
 #include <QElapsedTimer>
 #include <QHostInfo>
+#include <QJsonDocument>
 #include <QRegularExpression>
 #include <QtConcurrent>
 
@@ -20,12 +22,7 @@ namespace {
 constexpr qint64 kMaxConfigFileBytes = 1024 * 1024;
 const QString kContext = QStringLiteral("discovery");
 
-QString firstToken(const QString &line)
-{
-    const QStringList parts = line.split(QRegularExpression(QStringLiteral("\\s+")),
-                                        Qt::SkipEmptyParts);
-    return parts.isEmpty() ? QString() : parts.first();
-}
+
 
 } // namespace
 
@@ -76,7 +73,22 @@ QString SystemDiscovery::readConfig(const QString &path, bool privileged, bool *
     return *result;
 }
 
-domain::DiscoverySnapshot SystemDiscovery::collect()
+core::Status SystemDiscovery::checkConnection() const
+{
+    if (!m_channel->isRemote())
+        return {};
+    const auto probe = m_channel->run(QStringLiteral("true"), {}, {m_options.timeoutMs, 4096}, false);
+    if (!probe)
+        return std::unexpected(probe.error());
+    if (!probe->succeeded())
+        return core::fail(core::ErrorCode::IoFailure,
+                          QStringLiteral("Could not reach %1: %2")
+                              .arg(target(), probe->errorText().trimmed()));
+    return {};
+}
+
+domain::DiscoverySnapshot SystemDiscovery::collect(
+    const std::function<void(const QString &)> &progress)
 {
     QElapsedTimer timer;
     timer.start();
@@ -85,20 +97,27 @@ domain::DiscoverySnapshot SystemDiscovery::collect()
     snapshot.runId = core::newUuid();
     snapshot.nodeId = m_nodeId;
 
-    if (m_options.system && !cancelled())
-        collectSystem(snapshot);
-    if (m_options.network && !cancelled())
-        collectNetwork(snapshot);
-    if (m_options.firewall && !cancelled())
-        collectFirewall(snapshot);
-    if (m_options.docker && !cancelled())
-        collectDocker(snapshot);
-    if (m_options.vpn && !cancelled())
-        collectVpn(snapshot);
-    if (m_options.proxies && !cancelled())
-        collectProxies(snapshot);
-    if (m_options.services && !cancelled())
-        collectServices(snapshot);
+    const auto runStage = [&](bool enabled, const QString &label, auto collectStage) {
+        if (enabled && !cancelled()) {
+            if (progress)
+                progress(label);
+            (this->*collectStage)(snapshot);
+        }
+    };
+    runStage(m_options.system, DiscoveryRunner::tr("Reading system information…"),
+             &SystemDiscovery::collectSystem);
+    runStage(m_options.network, DiscoveryRunner::tr("Reading network interfaces and routes…"),
+             &SystemDiscovery::collectNetwork);
+    runStage(m_options.firewall, DiscoveryRunner::tr("Reading firewall rules…"),
+             &SystemDiscovery::collectFirewall);
+    runStage(m_options.docker, DiscoveryRunner::tr("Discovering Docker containers…"),
+             &SystemDiscovery::collectDocker);
+    runStage(m_options.vpn, DiscoveryRunner::tr("Discovering VPN interfaces…"),
+             &SystemDiscovery::collectVpn);
+    runStage(m_options.proxies, DiscoveryRunner::tr("Reading reverse proxy configurations…"),
+             &SystemDiscovery::collectProxies);
+    runStage(m_options.services, DiscoveryRunner::tr("Reading listening services…"),
+             &SystemDiscovery::collectServices);
 
     if (cancelled())
         snapshot.warnings.append(QStringLiteral("discovery was cancelled; results are partial"));
@@ -328,47 +347,55 @@ void SystemDiscovery::collectDocker(domain::DiscoverySnapshot &snapshot)
 
 void SystemDiscovery::collectVpn(domain::DiscoverySnapshot &snapshot)
 {
-    if (!m_channel->hasTool(QStringLiteral("wg")))
-        return;
-    auto interfaces = m_channel->run(QStringLiteral("wg"), {QStringLiteral("show")},
-                                     {m_options.timeoutMs, 512 * 1024}, true);
-    if (!interfaces) {
-        warn(snapshot, QStringLiteral("wg is installed but could not be queried"));
-        return;
-    }
-    if (!interfaces->succeeded()) {
-        warn(snapshot, QStringLiteral("WireGuard state requires privileges; interface list is "
-                                      "unavailable"));
-        return;
-    }
-    auto parsed = parseWgShow(interfaces->outputText());
-    if (!parsed) {
-        warn(snapshot, QStringLiteral("WireGuard output could not be parsed"));
-        return;
-    }
-    snapshot.vpnInterfaces = std::move(*parsed);
-
-    // Machine readable peer metrics (handshake age, byte counters).
-    auto handshakes = m_channel->run(QStringLiteral("wg"),
-                                     {QStringLiteral("show"), QStringLiteral("all"),
-                                      QStringLiteral("latest-handshakes")},
-                                     {m_options.timeoutMs, 512 * 1024}, true);
-    auto transfer = m_channel->run(QStringLiteral("wg"),
-                                   {QStringLiteral("show"), QStringLiteral("all"),
-                                    QStringLiteral("transfer")},
-                                   {m_options.timeoutMs, 512 * 1024}, true);
-    if (handshakes && handshakes->succeeded() && transfer && transfer->succeeded()) {
-        const auto metrics = parseWgPeerMetrics(handshakes->outputText(), transfer->outputText());
-        for (domain::DiscoveredVpnInterface &vpn : snapshot.vpnInterfaces) {
-            for (domain::DiscoveredVpnPeer &peer : vpn.peers) {
-                const auto it = metrics.constFind(peer.publicKey);
-                if (it == metrics.constEnd())
-                    continue;
-                peer.latestHandshakeEpoch = it->latestHandshakeEpoch;
-                peer.receiveBytes = it->receiveBytes;
-                peer.transmitBytes = it->transmitBytes;
+    const auto collect = [&](const QString &container) {
+        const auto wg = [&](const QStringList &arguments) {
+            if (container.isEmpty())
+                return m_channel->run(QStringLiteral("wg"), arguments,
+                                      {m_options.timeoutMs, 512 * 1024}, true);
+            return m_channel->run(QStringLiteral("docker"),
+                QStringList{QStringLiteral("exec"), QStringLiteral("-e"),
+                            QStringLiteral("WG_HIDE_KEYS=always"), container, QStringLiteral("wg")} + arguments,
+                {m_options.timeoutMs, 512 * 1024}, true);
+        };
+        const auto result = wg({QStringLiteral("show")});
+        if (!result || !result->succeeded()) {
+            warn(snapshot, container.isEmpty() ? QStringLiteral("Could not read host WireGuard state.")
+                                               : QStringLiteral("Could not read WireGuard in %1.").arg(container));
+            return;
+        }
+        auto parsed = parseWgShow(result->outputText());
+        if (!parsed) {
+            warn(snapshot, QStringLiteral("WireGuard output could not be parsed."));
+            return;
+        }
+        const auto handshakes = wg({QStringLiteral("show"), QStringLiteral("all"),
+                                    QStringLiteral("latest-handshakes")});
+        const auto transfer = wg({QStringLiteral("show"), QStringLiteral("all"), QStringLiteral("transfer")});
+        for (auto &iface : *parsed) {
+            iface.insideContainer = !container.isEmpty();
+            iface.containerName = container;
+        }
+        if (handshakes && handshakes->succeeded() && transfer && transfer->succeeded()) {
+            const auto metrics = parseWgPeerMetrics(handshakes->outputText(), transfer->outputText());
+            for (auto &iface : *parsed) {
+                for (auto &peer : iface.peers) {
+                    const auto metric = metrics.constFind(peer.publicKey);
+                    if (metric == metrics.cend())
+                        continue;
+                    peer.latestHandshakeEpoch = metric->latestHandshakeEpoch;
+                    peer.receiveBytes = metric->receiveBytes;
+                    peer.transmitBytes = metric->transmitBytes;
+                }
             }
         }
+        snapshot.vpnInterfaces.append(*parsed);
+    };
+    if (m_channel->hasTool(QStringLiteral("wg")))
+        collect({});
+    for (const auto &container : m_options.wireGuardContainers) {
+        static const QRegularExpression name(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9_.-]*$"));
+        if (!cancelled() && name.match(container).hasMatch())
+            collect(container);
     }
 }
 
@@ -454,29 +481,63 @@ void SystemDiscovery::collectProxies(domain::DiscoverySnapshot &snapshot)
         }
     }
 
-    // Caddy
-    const QString caddyFile = QStringLiteral("/etc/caddy/Caddyfile");
-    if (m_channel->pathKind(caddyFile, true).value_or(transport::Channel::PathKind::Missing)
-        == transport::Channel::PathKind::File) {
-        domain::DiscoveredProxy proxy;
-        proxy.software = QStringLiteral("caddy");
-        proxy.configRoot = caddyFile;
-        bool ok = false;
-        const QString content = readConfig(caddyFile, true, &ok);
-        if (ok) {
-            for (const QString &rawLine : content.split(QLatin1Char('\n'))) {
-                const QString line = rawLine.trimmed();
-                if (line.isEmpty() || line.startsWith(QLatin1Char('#'))
-                    || line.startsWith(QLatin1Char('}'))) {
-                    continue;
-                }
-                if (line.endsWith(QLatin1Char('{')))
-                    proxy.serverNames.append(firstToken(line));
-                else if (line.startsWith(QStringLiteral("reverse_proxy")))
-                    proxy.destinations.append(firstToken(line.mid(14)));
+    auto proxySources = m_options.proxySources;
+    const QString defaultCaddy = QStringLiteral("/etc/caddy/Caddyfile");
+    if (m_channel->pathKind(defaultCaddy, false).value_or(transport::Channel::PathKind::Missing)
+            == transport::Channel::PathKind::File
+        && std::none_of(proxySources.cbegin(), proxySources.cend(), [&defaultCaddy](const auto &source) {
+            return source.path == defaultCaddy && source.container.isEmpty();
+        })) {
+        proxySources.append({QStringLiteral("caddy"), QStringLiteral("Host Caddy"), defaultCaddy, {}});
+    }
+    static const QRegularExpression containerName(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9_.-]*$"));
+    for (const auto &source : proxySources) {
+        if (cancelled())
+            break;
+        if (!source.path.startsWith(QLatin1Char('/'))
+            || (!source.container.isEmpty() && !containerName.match(source.container).hasMatch()))
+            continue;
+        if (source.software == QStringLiteral("apache2") && source.container.isEmpty()) {
+            bool ok = false;
+            const auto contents = readConfig(source.path, false, &ok);
+            if (!ok) {
+                warn(snapshot, QStringLiteral("Cannot read Apache configuration %1.").arg(source.path));
+                continue;
             }
+            auto sites = parseApacheSites(source.path, contents);
+            for (auto &site : sites)
+                site.instance = source.name;
+            snapshot.proxies.append(sites);
+            continue;
         }
-        snapshot.proxies.append(proxy);
+        if (source.software != QStringLiteral("caddy"))
+            continue;
+        const bool json = source.path.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive);
+        const QString program = json ? QStringLiteral("cat") : QStringLiteral("caddy");
+        const QStringList args = json ? QStringList{QStringLiteral("--"), source.path}
+                                      : QStringList{QStringLiteral("adapt"), QStringLiteral("--config"),
+                                                    source.path, QStringLiteral("--adapter"),
+                                                    QStringLiteral("caddyfile")};
+        auto read = source.container.isEmpty()
+            ? m_channel->run(program, args, {m_options.timeoutMs, 2 * 1024 * 1024}, false)
+            : m_channel->run(QStringLiteral("docker"), QStringList{QStringLiteral("exec"),
+                source.container, program} + args, {m_options.timeoutMs, 2 * 1024 * 1024}, true);
+        auto sites = read && read->succeeded() && !read->truncated
+            ? parseCaddyConfig(QJsonDocument::fromJson(read->standardOutput).object(), source.path, source.name)
+            : QList<domain::DiscoveredProxy>{};
+        if (sites.isEmpty()) {
+            domain::DiscoveredProxy unresolved;
+            unresolved.software = QStringLiteral("caddy");
+            unresolved.configRoot = source.path;
+            unresolved.instance = source.name;
+            unresolved.warnings.append(read && read->succeeded()
+                ? QStringLiteral("No HTTP routes could be imported.")
+                : QStringLiteral("Cannot adapt this file with Caddy. Check the path, read permissions and Caddy executable."));
+            sites.append(unresolved);
+        }
+        for (auto &site : sites)
+            site.containerName = source.container;
+        snapshot.proxies.append(sites);
     }
 }
 
@@ -528,13 +589,16 @@ void SystemDiscovery::collectServices(domain::DiscoverySnapshot &snapshot)
 DiscoveryRunner::DiscoveryRunner(QObject *parent) : QObject(parent)
 {
     qRegisterMetaType<ww::domain::DiscoverySnapshot>();
-    m_watcher = new QFutureWatcher<ww::domain::DiscoverySnapshot>(this);
-    connect(m_watcher, &QFutureWatcher<domain::DiscoverySnapshot>::finished, this, [this] {
+    m_watcher = new QFutureWatcher<core::Result<domain::DiscoverySnapshot>>(this);
+    connect(m_watcher, &QFutureWatcher<core::Result<domain::DiscoverySnapshot>>::finished, this, [this] {
         m_running = false;
         const auto result = m_watcher->result();
         if (m_collector && m_collector->cancelled())
             emit progress(QStringLiteral("Discovery cancelled"));
-        emit finished(result);
+        if (result)
+            emit finished(*result);
+        else
+            emit failed(result.error());
         m_collector.reset();
     });
 }
@@ -567,9 +631,18 @@ void DiscoveryRunner::startWith(std::shared_ptr<SystemDiscovery> collector)
     m_collector = std::move(collector);
     std::shared_ptr<SystemDiscovery> running = m_collector;
     emit started();
-    emit progress(QStringLiteral("Collecting read-only system state from ")
-                  + running->target());
-    m_watcher->setFuture(QtConcurrent::run([running] { return running->collect(); }));
+    emit progress(tr("Checking connection…"));
+    m_watcher->setFuture(QtConcurrent::run([this, running]() -> core::Result<domain::DiscoverySnapshot> {
+        if (const auto status = running->checkConnection(); !status)
+            return std::unexpected(status.error());
+        return running->collect([this](const QString &message) {
+            QMetaObject::invokeMethod(this, [this, message] {
+                if (m_running)
+                    emit progress(message);
+            },
+                                      Qt::QueuedConnection);
+        });
+    }));
 }
 
 void DiscoveryRunner::cancel()

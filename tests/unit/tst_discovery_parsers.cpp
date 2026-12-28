@@ -5,6 +5,8 @@
 // SPDX-License-Identifier: MIT
 #include "discovery/DiscoveryParsers.h"
 #include "discovery/ApacheConfig.h"
+#include "discovery/CaddyConfig.h"
+#include <QJsonDocument>
 
 #include <QTest>
 
@@ -26,8 +28,28 @@ private slots:
     void summarisesIptablesOwnership();
     void parsesOsRelease();
     void parsesApacheVirtualHostsAndUpstreams();
+    void parsesCaddyNestedRoutes();
     void summarisesUfw();
 };
+
+void TestDiscoveryParsers::parsesCaddyNestedRoutes()
+{
+    const auto config = QJsonDocument::fromJson(R"JSON({
+      "apps":{"http":{"servers":{"main":{"listen":[":443"],"routes":[
+        {"match":[{"host":["example.test"]}],"handle":[{"handler":"subroute","routes":[
+          {"match":[{"path":["/api/*"]}],"handle":[{"handler":"reverse_proxy",
+            "upstreams":[{"dial":"backend:8080"}]}]}
+        ]}]}
+      ]}}}}
+    })JSON").object();
+    const auto rows = discovery::parseCaddyConfig(config, QStringLiteral("/srv/proxy/Caddyfile"),
+                                                   QStringLiteral("edge Caddy"));
+    QCOMPARE(rows.size(), 1);
+    QCOMPARE(rows.first().serverNames, QStringList{QStringLiteral("example.test")});
+    QCOMPARE(rows.first().matchPaths, QStringList{QStringLiteral("/api/*")});
+    QCOMPARE(rows.first().destinations, QStringList{QStringLiteral("backend:8080")});
+    QCOMPARE(rows.first().configRoot, QStringLiteral("/srv/proxy/Caddyfile"));
+}
 
 void TestDiscoveryParsers::parsesApacheVirtualHostsAndUpstreams()
 {

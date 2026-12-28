@@ -164,6 +164,9 @@ QJsonObject DiscoverySnapshot::toJson() const
             {QStringLiteral("destinations"), toArray(proxy.destinations)},
             {QStringLiteral("tlsTermination"), proxy.tlsTermination},
             {QStringLiteral("sourceLine"), proxy.sourceLine},
+            {QStringLiteral("instance"), proxy.instance},
+            {QStringLiteral("matchPaths"), toArray(proxy.matchPaths)},
+            {QStringLiteral("containerName"), proxy.containerName},
             {QStringLiteral("warnings"), toArray(proxy.warnings)},
         });
     }
@@ -316,6 +319,9 @@ DiscoverySnapshot DiscoverySnapshot::fromJson(const QJsonObject &json)
         proxy.destinations = fromArray(item.value(QStringLiteral("destinations")));
         proxy.tlsTermination = item.value(QStringLiteral("tlsTermination")).toBool(false);
         proxy.sourceLine = item.value(QStringLiteral("sourceLine")).toInt();
+        proxy.instance = item.value(QStringLiteral("instance")).toString();
+        proxy.matchPaths = fromArray(item.value(QStringLiteral("matchPaths")));
+        proxy.containerName = item.value(QStringLiteral("containerName")).toString();
         proxy.warnings = fromArray(item.value(QStringLiteral("warnings")));
         snapshot.proxies.append(proxy);
     }

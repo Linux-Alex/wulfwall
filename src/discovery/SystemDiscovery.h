@@ -16,9 +16,17 @@
 #include <QObject>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 
 namespace ww::discovery {
+
+struct ProxySource {
+    QString software;
+    QString name;
+    QString path;
+    QString container;
+};
 
 struct DiscoveryOptions {
     bool system{true};
@@ -28,6 +36,8 @@ struct DiscoveryOptions {
     bool vpn{true};
     bool proxies{true};
     bool services{true};
+    QList<ProxySource> proxySources;
+    QStringList wireGuardContainers;
     /// Per-command deadline. Discovery must never hang the caller.
     int timeoutMs{6000};
 };
@@ -41,7 +51,8 @@ public:
     SystemDiscovery(core::Uuid nodeId, std::shared_ptr<const transport::Channel> channel,
                     DiscoveryOptions options = DiscoveryOptions{});
 
-    [[nodiscard]] domain::DiscoverySnapshot collect();
+    [[nodiscard]] core::Status checkConnection() const;
+    [[nodiscard]] domain::DiscoverySnapshot collect(const std::function<void(const QString &)> &progress = {});
 
     /// Cancel cooperatively; safe to call from another thread.
     void requestCancel() { m_cancelled->store(true); }
@@ -96,7 +107,7 @@ signals:
 private:
     void startWith(std::shared_ptr<SystemDiscovery> collector);
 
-    QFutureWatcher<ww::domain::DiscoverySnapshot> *m_watcher{nullptr};
+    QFutureWatcher<core::Result<domain::DiscoverySnapshot>> *m_watcher{nullptr};
     std::shared_ptr<SystemDiscovery> m_collector;
     bool m_running{false};
 };
