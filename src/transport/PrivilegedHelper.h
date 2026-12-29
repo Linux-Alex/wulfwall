@@ -280,6 +280,7 @@ esac
     const auto ctl = ctlScript(tools());
     const auto apache = apacheHelperScript();
     return QStringLiteral(R"SH(#!/bin/sh
+# Wulfwall agent release %3
 set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
@@ -306,8 +307,8 @@ if command -v python3 >/dev/null 2>&1; then
     python3 -I -c 'import sys; compile(open(sys.argv[1], "rb").read(), sys.argv[1], "exec")' "$stage/apache-manage"
 fi
 
-mkdir -p /var/lib/wulfwall/agent-updates
-backup=$(mktemp -d /var/lib/wulfwall/agent-updates/backup.XXXXXXXX)
+install -d -m 0700 /var/lib/wulfwall-agent-updates
+backup=$(mktemp -d /var/lib/wulfwall-agent-updates/backup.XXXXXXXX)
 cp -p -- "$dir/ctl" "$backup/ctl"
 if [ -f "$dir/apache-manage" ]; then
     cp -p -- "$dir/apache-manage" "$backup/apache-manage"
@@ -324,7 +325,7 @@ if ! mv -f -- "$stage/ctl" "$dir/ctl"; then
     exit 1
 fi
 printf 'Wulfwall agent updated to %s\nBackup: %s\n' "$("$dir/ctl" version)" "$backup"
-)SH").arg(ctl.trimmed(), apache.trimmed());
+)SH").arg(ctl.trimmed(), apache.trimmed(), QStringLiteral(WULFWALL_VERSION));
 }
 
 } // namespace ww::transport::privileged

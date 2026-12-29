@@ -324,6 +324,13 @@ int CliRunner::run()
     }
 
     const QString command = positional.takeFirst();
+    if (command == QStringLiteral("agent-update-installer")) {
+        if (!positional.isEmpty())
+            return failure(core::Error(core::ErrorCode::InvalidArgument, QStringLiteral("agent-update-installer takes no arguments")));
+        out() << transport::privileged::agentUpdateInstaller();
+        out().flush();
+        return static_cast<int>(ExitCode::Success);
+    }
     const auto openStatus = openWorkspace();
     if (!openStatus) {
         return failure(openStatus.error());
