@@ -71,7 +71,8 @@ bool serviceName(const QString &unit)
     return allowed.match(unit).hasMatch();
 }
 
-void runServiceAction(QWidget *parent, const domain::Node &node, const QString &selectedUnit)
+void runServiceAction(QWidget *parent, const domain::Node &node, const QString &selectedUnit,
+                      bool userScope)
 {
     QDialog dialog(parent);
     dialog.setWindowTitle(tr("Manage service on %1").arg(node.displayName));
@@ -92,8 +93,10 @@ void runServiceAction(QWidget *parent, const domain::Node &node, const QString &
     if (!node.isLocal)
         layout->addRow(tr("SSH login"), user);
     auto *userService = new QCheckBox(tr("Use the login account’s user service manager"));
+    userService->setChecked(userScope);
     auto *sudo = new QCheckBox(tr("Elevate with sudo as the login account"));
     sudo->setChecked(true);
+    sudo->setDisabled(userScope);
     layout->addRow(userService);
     layout->addRow(sudo);
     QObject::connect(userService, &QCheckBox::toggled, sudo, &QCheckBox::setDisabled);
@@ -273,11 +276,17 @@ void showServiceManager(application::Workspace &workspace, const core::Uuid &nod
     dialog.setWindowTitle(tr("Services on %1").arg(node.displayName));
     dialog.resize(880, 570);
     auto *layout = new QVBoxLayout(&dialog);
+    auto *filters = new QHBoxLayout;
+    auto *scope = new QComboBox;
+    scope->addItem(tr("System services"), false);
+    scope->addItem(tr("User services · connected account"), true);
+    filters->addWidget(scope);
     auto *filter = new QLineEdit;
-    filter->setPlaceholderText(tr("Filter services by name, state or description"));
-    layout->addWidget(filter);
-    auto *services = new QTableWidget(0, 4);
-    services->setHorizontalHeaderLabels({tr("Unit"), tr("Active"), tr("State"), tr("Description")});
+    filter->setPlaceholderText(tr("Filter by name, state or description"));
+    filters->addWidget(filter, 1);
+    layout->addLayout(filters);
+    auto *services = new QTableWidget(0, 5);
+    services->setHorizontalHeaderLabels({tr("Unit"), tr("Active"), tr("State"), tr("Unit file"), tr("Description")});
     services->horizontalHeader()->setStretchLastSection(true);
     services->setColumnWidth(0, 240);
     services->verticalHeader()->hide();
@@ -302,37 +311,59 @@ void showServiceManager(application::Workspace &workspace, const core::Uuid &nod
         }
     };
     const auto refresh = [&] {
-        const auto data = runGuiTask(&dialog, tr("Reading system services…"), [target = *channel] {
-            return read(*target, QStringLiteral("systemctl"), {QStringLiteral("--plain"),
-                QStringLiteral("--no-pager"), QStringLiteral("--no-legend"), QStringLiteral("list-units"),
-                QStringLiteral("--all"), QStringLiteral("--type=service")});
-        });
-        if (!data) {
-            status->setText(data.error().toString());
-            return;
-        }
+        const auto data = runGuiTask(&dialog, tr("Reading services…"),
+            [target = *channel, user = scope->currentData().toBool()] {
+                QStringList args{QStringLiteral("--plain"), QStringLiteral("--no-pager"),
+                                 QStringLiteral("--no-legend"), QStringLiteral("--type=service")};
+                if (user)
+                    args.append(QStringLiteral("--user"));
+                return std::pair{
+                    read(*target, QStringLiteral("systemctl"), args + QStringList{QStringLiteral("list-units"),
+                                                                                 QStringLiteral("--all")}),
+                    read(*target, QStringLiteral("systemctl"), args + QStringList{QStringLiteral("list-unit-files")})};
+            });
         services->setRowCount(0);
-        static const QRegularExpression spaces(QStringLiteral("\\s+"));
-        for (const auto &line : data->split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
-            const auto cells = line.trimmed().split(spaces, Qt::SkipEmptyParts);
-            if (cells.size() < 4 || !serviceName(cells.first()))
-                continue;
+        static const QRegularExpression spaces(QStringLiteral("\s+"));
+        QMap<QString, QStringList> rows;
+        if (data.second) {
+            for (const auto &line : data.second->split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+                const auto cells = line.trimmed().split(spaces, Qt::SkipEmptyParts);
+                if (cells.size() >= 2 && serviceName(cells.first()))
+                    rows.insert(cells.at(0), {cells.at(0), {}, {}, cells.at(1), {}});
+            }
+        }
+        if (data.first) {
+            for (const auto &line : data.first->split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
+                const auto cells = line.trimmed().split(spaces, Qt::SkipEmptyParts);
+                if (cells.size() < 4 || !serviceName(cells.first()))
+                    continue;
+                const auto name = cells.first();
+                const auto fileState = rows.value(name).value(3);
+                rows.insert(name, {name, cells.at(2), cells.at(3), fileState,
+                                   cells.mid(4).join(QLatin1Char(' '))});
+            }
+        }
+        for (const auto &cells : std::as_const(rows)) {
             const int row = services->rowCount();
             services->insertRow(row);
-            services->setItem(row, 0, new QTableWidgetItem(cells.at(0)));
-            services->setItem(row, 1, new QTableWidgetItem(cells.at(2)));
-            services->setItem(row, 2, new QTableWidgetItem(cells.at(3)));
-            services->setItem(row, 3, new QTableWidgetItem(cells.mid(4).join(QLatin1Char(' '))));
+            for (int col = 0; col < services->columnCount(); ++col)
+                services->setItem(row, col, new QTableWidgetItem(cells.at(col)));
         }
-        status->setText(tr("Loaded services · %1").arg(services->rowCount()));
+        QStringList notes{tr("Services · %1").arg(services->rowCount())};
+        if (!data.first)
+            notes.append(data.first.error().toString());
+        if (!data.second)
+            notes.append(data.second.error().toString());
+        status->setText(notes.join(QLatin1Char('\n')));
         applyFilter();
     };
     QObject::connect(filter, &QLineEdit::textChanged, &dialog, applyFilter);
+    QObject::connect(scope, &QComboBox::activated, &dialog, refresh);
     QObject::connect(reload, &QPushButton::clicked, &dialog, refresh);
     QObject::connect(manage, &QPushButton::clicked, &dialog, [&] {
         const int row = services->currentRow();
         const auto *item = row >= 0 && !services->isRowHidden(row) ? services->item(row, 0) : nullptr;
-        runServiceAction(&dialog, node, item ? item->text() : QString());
+        runServiceAction(&dialog, node, item ? item->text() : QString(), scope->currentData().toBool());
     });
     QTimer::singleShot(0, &dialog, refresh);
     dialog.exec();

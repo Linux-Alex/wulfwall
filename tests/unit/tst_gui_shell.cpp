@@ -894,6 +894,16 @@ void TestGuiShell::deletingPolicyRequiresItsName()
     for (int i = 0; i < navigation->count(); ++i)
         if (navigation->item(i)->text() == QStringLiteral("Access policies"))
             navigation->setCurrentRow(i);
+    auto *nodes = window.findChild<QComboBox *>(QStringLiteral("FirewallNodeSelector"));
+    QVERIFY(nodes);
+    const auto policies = workspace.policySummaries();
+    const auto policy = std::find_if(policies.cbegin(), policies.cend(), [](const auto &entry) {
+        return entry.kind == domain::PolicyKind::Access && !entry.nodeId.isNull();
+    });
+    QVERIFY(policy != policies.cend());
+    const int node = nodes->findData(core::uuidToString(policy->nodeId));
+    QVERIFY(node >= 0);
+    emit nodes->activated(node);
     auto *editor = window.findChild<PolicyEditorPage *>();
     const auto id = workspace.policyId();
     const auto name = workspace.policy().name;
