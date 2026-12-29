@@ -142,13 +142,14 @@ public:
     void refreshIcons();
 
 private:
-    void rebuildScene();
+    void rebuildScene(bool resetLayout = false);
 
     application::Workspace &m_workspace;
     ThemeManager &m_theme;
     const IconProvider &m_icons;
     QGraphicsScene *m_scene{nullptr};
     QGraphicsView *m_view{nullptr};
+    QComboBox *m_focusNode{nullptr};
     QLabel *m_details{nullptr};
     QToolBar *m_toolBar{nullptr};
     QList<QPair<QAction *, QString>> m_iconBindings;

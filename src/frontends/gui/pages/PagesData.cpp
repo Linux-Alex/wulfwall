@@ -28,6 +28,7 @@
 #include <QWheelEvent>
 
 #include <cmath>
+#include <functional>
 #include <QPainter>
 #include <QPushButton>
 #include <QSvgGenerator>
@@ -41,6 +42,8 @@ namespace {
 class TopologyView final : public QGraphicsView {
 public:
     using QGraphicsView::QGraphicsView;
+    std::function<void(const QString &)> focusNode;
+    QColor gridColor;
 
     void zoom(qreal factor, const QPoint &anchor)
     {
@@ -53,11 +56,42 @@ public:
 
     void fitGraph()
     {
-        if (!scene()->items().isEmpty())
-            fitInView(scene()->itemsBoundingRect().adjusted(-30, -30, 30, 30), Qt::KeepAspectRatio);
+        if (scene()->items().isEmpty())
+            return;
+        const auto bounds = scene()->itemsBoundingRect().adjusted(-32, -32, 32, 32);
+        fitInView(bounds, Qt::KeepAspectRatio);
+        if (transform().m11() > 1.0) {
+            resetTransform();
+            centerOn(bounds.center());
+        }
     }
 
 protected:
+    void drawBackground(QPainter *painter, const QRectF &rect) override
+    {
+        QGraphicsView::drawBackground(painter, rect);
+        constexpr qreal spacing = 24;
+        if (transform().m11() < 0.35)
+            return;
+        painter->setPen(QPen(gridColor, 1.5, Qt::SolidLine, Qt::RoundCap));
+        for (qreal y = std::floor(rect.top() / spacing) * spacing; y <= rect.bottom(); y += spacing) {
+            for (qreal x = std::floor(rect.left() / spacing) * spacing; x <= rect.right(); x += spacing)
+                painter->drawPoint(QPointF(x, y));
+        }
+    }
+
+    void mouseDoubleClickEvent(QMouseEvent *event) override
+    {
+        const auto *item = itemAt(event->position().toPoint());
+        const auto node = item ? item->data(1).toString() : QString();
+        if (event->button() == Qt::LeftButton && !node.isEmpty() && focusNode) {
+            focusNode(node);
+            event->accept();
+            return;
+        }
+        QGraphicsView::mouseDoubleClickEvent(event);
+    }
+
     void showEvent(QShowEvent *event) override
     {
         QGraphicsView::showEvent(event);
@@ -150,16 +184,16 @@ private:
 /// A topology box that can be dragged, selected and exported.
 class TopologyItem : public QGraphicsItem {
 public:
-    TopologyItem(QString title, QString detail, QColor border, QColor fill, QColor text,
-                 bool discovered)
-        : m_title(std::move(title)), m_detail(std::move(detail)), m_border(std::move(border)),
-          m_fill(std::move(fill)), m_text(std::move(text)), m_discovered(discovered)
+    TopologyItem(QString title, QString subtitle, QString detail, QColor accent, const ThemeTokens &tokens,
+                 QSizeF size, QIcon icon, bool discovered)
+        : m_title(std::move(title)), m_subtitle(std::move(subtitle)), m_detail(std::move(detail)),
+          m_accent(std::move(accent)), m_tokens(tokens), m_icon(std::move(icon)), m_discovered(discovered),
+          m_rect(QPointF{}, size)
     {
         setFlag(QGraphicsItem::ItemIsMovable, true);
         setFlag(QGraphicsItem::ItemIsSelectable, true);
         setFlag(QGraphicsItem::ItemSendsGeometryChanges, true);
-        m_rect = QRectF(0, 0, 168, 52);
-        setToolTip(m_detail);
+        setToolTip(details());
     }
 
     [[nodiscard]] QString details() const { return m_title + QLatin1Char('\n') + m_detail; }
@@ -175,24 +209,30 @@ public:
     void paint(QPainter *painter, const QStyleOptionGraphicsItem *, QWidget *) override
     {
         painter->setRenderHint(QPainter::Antialiasing, true);
-        painter->setPen(QPen(m_border, isSelected() ? 3.0 : 1.0,
+        painter->setPen(QPen(isSelected() ? m_tokens.accent : m_tokens.borderStrong, isSelected() ? 2.0 : 1.0,
                              m_discovered ? Qt::SolidLine : Qt::DashLine));
-        painter->setBrush(m_fill);
-        painter->drawRoundedRect(m_rect, 8, 8);
+        painter->setBrush(isSelected() ? m_tokens.selection : m_tokens.surface);
+        painter->drawRoundedRect(m_rect, 9, 9);
+        const int center = qRound(m_rect.center().y());
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(m_tokens.surfaceAlt);
+        painter->drawRoundedRect(QRectF(13, center - 16, 32, 32), 7, 7);
+        m_icon.paint(painter, QRect(19, center - 10, 20, 20));
+        painter->setBrush(m_accent);
+        painter->drawEllipse(QPointF(m_rect.width() - 13, 13), 3.5, 3.5);
         QFont titleFont = painter->font();
         titleFont.setBold(true);
         painter->setFont(titleFont);
-        painter->setPen(m_text);
-        painter->drawText(m_rect.adjusted(10, 8, -10, -22), Qt::AlignLeft | Qt::AlignVCenter,
-                          painter->fontMetrics().elidedText(m_title, Qt::ElideRight, 148));
+        painter->setPen(isSelected() ? m_tokens.selectionText : m_tokens.text);
+        const int textWidth = qRound(m_rect.width()) - 72;
+        painter->drawText(QRect(55, center - 21, textWidth, 22), Qt::AlignLeft | Qt::AlignVCenter,
+                          painter->fontMetrics().elidedText(m_title, Qt::ElideRight, textWidth));
         titleFont.setBold(false);
         titleFont.setPointSizeF(std::max(6.5, titleFont.pointSizeF() - 1.5));
         painter->setFont(titleFont);
-        QColor dim = m_text;
-        dim.setAlpha(170);
-        painter->setPen(dim);
-        painter->drawText(m_rect.adjusted(10, 24, -10, -6), Qt::AlignLeft | Qt::AlignVCenter,
-                          painter->fontMetrics().elidedText(m_detail.simplified(), Qt::ElideRight, 148));
+        painter->setPen(isSelected() ? m_tokens.selectionText : m_tokens.textDim);
+        painter->drawText(QRect(55, center + 1, textWidth, 19), Qt::AlignLeft | Qt::AlignVCenter,
+                          painter->fontMetrics().elidedText(m_subtitle, Qt::ElideRight, textWidth));
     }
 
 protected:
@@ -209,19 +249,20 @@ private:
         for (const auto &[item, from] : m_links) {
             QLineF line = item->line();
             if (from)
-                line.setP1(mapToScene(QPointF(84, 52)));
+                line.setP1(mapToScene(QPointF(m_rect.center().x(), m_rect.bottom())));
             else
-                line.setP2(mapToScene(QPointF(84, 0)));
+                line.setP2(mapToScene(QPointF(m_rect.center().x(), m_rect.top())));
             item->setLine(line);
         }
     }
 
     QList<QPair<QGraphicsLineItem *, bool>> m_links;
     QString m_title;
+    QString m_subtitle;
     QString m_detail;
-    QColor m_border;
-    QColor m_fill;
-    QColor m_text;
+    QColor m_accent;
+    ThemeTokens m_tokens;
+    QIcon m_icon;
     bool m_discovered{true};
     QRectF m_rect;
 };
@@ -239,9 +280,18 @@ TopologyPage::TopologyPage(application::Workspace &workspace, ThemeManager &them
     auto *toolBar = new QToolBar;
     toolBar->setMovable(false);
     const ThemeTokens &tokens = m_theme.tokens();
+    auto *scope = new QLabel(tr("View"));
+    scope->setContentsMargins(8, 0, 4, 0);
+    toolBar->addWidget(scope);
+    m_focusNode = new QComboBox;
+    m_focusNode->setObjectName(QStringLiteral("TopologyNodeFocus"));
+    m_focusNode->setAccessibleName(tr("Topology view"));
+    m_focusNode->setMinimumContentsLength(16);
+    toolBar->addWidget(m_focusNode);
+    toolBar->addSeparator();
     QAction *refreshAction = toolBar->addAction(
         m_icons.icon(QStringLiteral("action-refresh"), tokens.text, 16),
-        QStringLiteral("Rebuild from discovery"));
+        tr("Reset layout"));
     QAction *exportSvg = toolBar->addAction(
         m_icons.icon(QStringLiteral("action-export"), tokens.text, 16), QStringLiteral("Export"));
     m_toolBar = toolBar;
@@ -253,10 +303,17 @@ TopologyPage::TopologyPage(application::Workspace &workspace, ThemeManager &them
     auto *view = new TopologyView(m_scene);
     m_view = view;
     m_view->setObjectName(QStringLiteral("TopologyCanvas"));
+    m_view->setFrameShape(QFrame::NoFrame);
     m_view->setRenderHint(QPainter::Antialiasing, true);
     m_view->setDragMode(QGraphicsView::RubberBandDrag);
     m_view->setTransformationAnchor(QGraphicsView::NoAnchor);
     m_view->setBackgroundBrush(tokens.window);
+    view->gridColor = tokens.border;
+    view->focusNode = [this](const QString &node) {
+        const int index = m_focusNode->findData(node);
+        if (index >= 0)
+            m_focusNode->setCurrentIndex(index);
+    };
     layout->addWidget(m_view, 1);
     QAction *zoomIn = toolBar->addAction(QStringLiteral("Zoom in"));
     QAction *zoomOut = toolBar->addAction(QStringLiteral("Zoom out"));
@@ -268,53 +325,51 @@ TopologyPage::TopologyPage(application::Workspace &workspace, ThemeManager &them
         view->zoom(0.8, view->viewport()->rect().center());
     });
     connect(fit, &QAction::triggered, view, &TopologyView::fitGraph);
-    m_details = new QLabel(QStringLiteral("Select a node, interface or container for details."));
+    connect(m_focusNode, &QComboBox::currentIndexChanged, this, [this, view] {
+        rebuildScene(true);
+        view->fitGraph();
+    });
+    m_details = new QLabel;
     m_details->setObjectName(QStringLiteral("TopologyDetails"));
     m_details->setTextFormat(Qt::PlainText);
     m_details->setTextInteractionFlags(Qt::TextSelectableByMouse);
     m_details->setWordWrap(true);
-    m_details->setContentsMargins(10, 6, 10, 6);
+    m_details->setContentsMargins(14, 8, 14, 8);
     layout->addWidget(m_details);
     connect(m_scene, &QGraphicsScene::selectionChanged, this, [this] {
         const auto selected = m_scene->selectedItems();
         const auto *item = selected.size() == 1 ? dynamic_cast<TopologyItem *>(selected.first()) : nullptr;
-        m_details->setText(item ? item->details()
-                                : QStringLiteral("Select a node, interface or container for details."));
+        m_details->setText(item ? item->details() : m_focusNode->currentIndex() > 0
+            ? tr("Select an interface or container for details.")
+            : tr("Double-click a firewall node to see its interfaces and containers."));
     });
 
-    auto *legend = new QLabel(QStringLiteral(
-        "Solid boxes are discovered from the system. Dashed shapes are defined in Wulfwall only. "
-        "Pinch or roll the mouse wheel to zoom. Two-finger scroll or middle-drag to pan."));
-    legend->setProperty("role", "dim");
-    legend->setContentsMargins(10, 6, 10, 8);
-    legend->setWordWrap(true);
-    layout->addWidget(legend);
+    m_view->setToolTip(tr("Pinch or use the mouse wheel to zoom. Two-finger scroll or middle-drag to pan."));
 
-    connect(refreshAction, &QAction::triggered, this, [this, view] { refresh(); view->fitGraph(); });
+    connect(refreshAction, &QAction::triggered, this, [this, view] { rebuildScene(true); view->fitGraph(); });
     connect(exportSvg, &QAction::triggered, this, [this] {
         const QString path = QFileDialog::getSaveFileName(
             this, QStringLiteral("Export topology"), QStringLiteral("topology.png"),
             QStringLiteral("PNG image (*.png);;SVG drawing (*.svg)"));
         if (path.isEmpty())
             return;
+        const auto bounds = m_scene->itemsBoundingRect().adjusted(-24, -24, 24, 24);
+        const QSize size = bounds.size().toSize();
         if (path.endsWith(QStringLiteral(".svg"), Qt::CaseInsensitive)) {
             QSvgGenerator generator;
             generator.setFileName(path);
-            QSize size = m_scene->sceneRect().size().toSize();
-            if (size.isEmpty())
-                size = QSize(900, 640);
             generator.setSize(size);
             generator.setViewBox(QRect(QPoint(0, 0), size));
             generator.setTitle(QStringLiteral("Wulfwall topology"));
             QPainter painter(&generator);
             painter.setRenderHint(QPainter::Antialiasing, true);
-            m_scene->render(&painter, QRectF(QPointF(0, 0), QSizeF(size)));
+            m_scene->render(&painter, QRectF(QPointF(0, 0), QSizeF(size)), bounds);
         } else {
-            QImage image(m_scene->sceneRect().size().toSize(), QImage::Format_ARGB32_Premultiplied);
+            QImage image(size, QImage::Format_ARGB32_Premultiplied);
             image.fill(m_theme.tokens().window);
             QPainter painter(&image);
             painter.setRenderHint(QPainter::Antialiasing, true);
-            m_scene->render(&painter);
+            m_scene->render(&painter, QRectF(QPointF(0, 0), QSizeF(size)), bounds);
             painter.end();
             image.save(path);
         }
@@ -323,116 +378,151 @@ TopologyPage::TopologyPage(application::Workspace &workspace, ThemeManager &them
     refresh();
 }
 
-void TopologyPage::rebuildScene()
+void TopologyPage::rebuildScene(bool resetLayout)
 {
     QHash<QString, QPointF> positions;
     QString selected;
     const QPointF center = m_view->mapToScene(m_view->viewport()->rect().center());
-    const bool preserveCenter = !m_scene->items().isEmpty();
-    for (QGraphicsItem *item : m_scene->items()) {
-        const QString key = item->data(0).toString();
-        if (key.isEmpty())
-            continue;
-        positions.insert(key, item->pos());
-        if (item->isSelected())
-            selected = key;
+    const bool preserveCenter = !resetLayout && !m_scene->items().isEmpty();
+    if (preserveCenter) {
+        for (auto *item : m_scene->items()) {
+            const auto key = item->data(0).toString();
+            if (key.isEmpty())
+                continue;
+            positions.insert(key, item->pos());
+            if (item->isSelected())
+                selected = key;
+        }
     }
     m_scene->clear();
-    const ThemeTokens &tokens = m_theme.tokens();
-    const auto addItem = [this, &tokens, &positions, &selected](
-                             const QString &key, const QString &title, const QString &detail,
-                             const QColor &border, double x, double y, bool discovered) {
-        auto *item = new TopologyItem(title, detail, border, tokens.surface, tokens.text, discovered);
+    const auto &tokens = m_theme.tokens();
+    static_cast<TopologyView *>(m_view)->gridColor = tokens.border;
+    const auto addCard = [&](const QString &key, const QString &title, const QString &subtitle,
+                             const QString &detail, const QString &icon, const QColor &accent,
+                             QPointF position, QSizeF size, bool discovered = true) {
+        auto *item = new TopologyItem(title, subtitle, detail, accent, tokens, size,
+                                      m_icons.icon(icon, accent, 20), discovered);
         item->setData(0, key);
-        item->setPos(positions.value(key, QPointF(x, y)));
+        item->setPos(positions.value(key, position));
         m_scene->addItem(item);
         item->setSelected(key == selected);
         return item;
     };
-    const auto connectItems = [this](TopologyItem *node, TopologyItem *child, const QPen &pen) {
-        auto *line = m_scene->addLine(QLineF(), pen);
-        line->setZValue(-1);
-        node->attach(line, true);
-        child->attach(line, false);
+    const auto heading = [this, &tokens](const QString &title, QPointF position) {
+        QFont font = m_view->font();
+        font.setBold(true);
+        auto *label = m_scene->addSimpleText(title, font);
+        label->setBrush(tokens.text);
+        label->setPos(position);
+    };
+    const auto nodeAccent = [&tokens](const domain::Node &node) {
+        if (node.isLocal)
+            return tokens.info;
+        return node.isProduction() ? tokens.accent : tokens.warning;
+    };
+    const auto addNode = [&](const domain::Node &node, const QString &subtitle, QPointF position) {
+        const auto key = core::uuidToString(node.id);
+        const auto summary = tr("%1 · %2\n%3")
+            .arg(domain::nodeEnvironmentTable.labelOf(static_cast<int>(node.environment)),
+                 domain::firewallBackendTable.labelOf(static_cast<int>(node.backend)), node.connectionSummary());
+        auto *card = addCard(key, node.displayName, subtitle, summary, QStringLiteral("nav-nodes"),
+                             nodeAccent(node), position, QSizeF(252, 82), node.lastDiscoveryAt.isValid());
+        card->setData(1, key);
+        return card;
     };
 
-    double y = 0;
-    addItem(QStringLiteral("internet"), QStringLiteral("Internet"), QStringLiteral("untrusted networks"), tokens.danger, 320, y,
-            false);
-    y += 90;
+    const auto *focused = m_workspace.findNode(core::uuidFromStringOrNil(m_focusNode->currentData().toString()));
+    if (!focused) {
+        const auto &nodes = m_workspace.nodeList();
+        heading(tr("Firewall nodes"), QPointF(0, 0));
+        constexpr int columns = 3;
+        int index = 0;
+        for (const auto &node : nodes) {
+            const auto interfaces = m_workspace.discovery().interfaces(node.id);
+            const auto containers = m_workspace.discovery().containers(node.id);
+            const auto subtitle = node.lastDiscoveryAt.isValid() || (interfaces && !interfaces->isEmpty())
+                || (containers && !containers->isEmpty())
+                ? tr("%1 interfaces · %2 containers").arg(interfaces ? interfaces->size() : 0)
+                                                       .arg(containers ? containers->size() : 0)
+                : tr("Discovery pending");
+            addNode(node, subtitle, QPointF((index % columns) * 274, 38 + (index / columns) * 104));
+            ++index;
+        }
+        if (nodes.isEmpty())
+            heading(tr("Add a firewall node to populate the topology."), QPointF(0, 38));
 
-    // Managed nodes come from the workspace; discovered interfaces hang below.
-    for (const domain::Node &node : m_workspace.nodeList()) {
-        const QColor border = node.isProduction() ? tokens.accent
-            : node.environment == domain::NodeEnvironment::Testing ? tokens.warning
-                                                                   : tokens.borderStrong;
-        const QString key = core::uuidToString(node.id);
-        auto *nodeItem = addItem(
-            key, node.displayName,
-            QStringLiteral("%1 · %2")
-                .arg(domain::firewallBackendTable.labelOf(static_cast<int>(node.backend)),
-                     node.connectionSummary()),
-            border, 320, y, node.lastDiscoveryAt.isValid());
-
-        const auto interfaces = m_workspace.discovery().interfaces(node.id);
-        double interfaceY = y + 74;
+        const qreal networksY = 62 + std::max(1, (index + columns - 1) / columns) * 104;
+        index = 0;
+        for (const auto &object : m_workspace.objectList()) {
+            const bool vpn = object.type == domain::ObjectType::VpnNetwork;
+            if (!vpn && object.type != domain::ObjectType::DockerNetwork)
+                continue;
+            if (index == 0)
+                heading(tr("Configured networks"), QPointF(0, networksY));
+            const auto value = object.displayValue();
+            addCard(core::uuidToString(object.id), object.name, value, value,
+                    vpn ? QStringLiteral("nav-vpn") : QStringLiteral("nav-docker"),
+                    vpn ? tokens.success : tokens.info,
+                    QPointF((index % columns) * 274, networksY + 36 + (index / columns) * 76),
+                    QSizeF(252, 62), false);
+            ++index;
+        }
+    } else {
+        constexpr int laneWidth = 458;
+        constexpr int itemSpacing = 218;
+        constexpr int sectionY = 140;
+        constexpr int cardsY = 178;
+        const auto key = core::uuidToString(focused->id);
+        auto *node = addNode(*focused, domain::firewallBackendTable.labelOf(static_cast<int>(focused->backend)),
+                             QPointF(318, 0));
+        const auto addLane = [&](const QString &title, qreal x, qsizetype count) {
+            heading(tr("%1 (%2)").arg(title).arg(count), QPointF(x, sectionY));
+            auto *line = m_scene->addLine(QLineF(QPointF(), QPointF(x + 210, sectionY - 16)), QPen(tokens.borderStrong, 1));
+            line->setZValue(-1);
+            node->attach(line, true);
+        };
+        const auto interfaces = m_workspace.discovery().interfaces(focused->id);
+        addLane(tr("Interfaces"), 0, interfaces ? interfaces->size() : 0);
+        int index = 0;
         if (interfaces) {
-            int index = 0;
-            for (const domain::DiscoveredInterface &iface : *interfaces) {
+            for (const auto &iface : *interfaces) {
                 QStringList addresses;
-                for (const domain::DiscoveredAddress &address : iface.addresses) {
-                    addresses.append(QStringLiteral("%1/%2").arg(address.address,
-                                                                 QString::number(address.prefixLength)));
-                }
-                const QColor interfaceBorder = iface.dockerManaged ? tokens.info
-                    : iface.vpn                                   ? tokens.success
-                                                                 : tokens.border;
-                const QPointF position(60 + (index % 3) * 190, interfaceY + (index / 3) * 62);
-                auto *child = addItem(key + QStringLiteral("/interface/") + iface.name,
-                        QStringLiteral("%1 (%2)").arg(iface.name, iface.kind),
-                        addresses.isEmpty() ? QStringLiteral("no address")
-                                            : addresses.join(QStringLiteral(", ")),
-                        interfaceBorder, position.x(), position.y(), true);
-                QPen link(iface.dockerManaged ? tokens.info : tokens.border, 1,
-                          iface.vpn ? Qt::DashLine : Qt::SolidLine);
-                connectItems(nodeItem, child, link);
+                for (const auto &address : iface.addresses)
+                    addresses.append(QStringLiteral("%1/%2").arg(address.address, QString::number(address.prefixLength)));
+                const auto displayAddresses = addresses.isEmpty() ? tr("No address") : addresses.join(QStringLiteral(", "));
+                addCard(key + QStringLiteral("/interface/") + iface.name, iface.name, displayAddresses,
+                        tr("%1\n%2").arg(iface.kind, displayAddresses), QStringLiteral("nav-interfaces"),
+                        iface.vpn ? tokens.success : iface.dockerManaged ? tokens.info : tokens.textDim,
+                        QPointF((index % 2) * itemSpacing, cardsY + (index / 2) * 76), QSizeF(202, 62));
                 ++index;
             }
-            if (index > 0)
-                interfaceY += ((index + 2) / 3) * 62;
         }
+        if (index == 0)
+            heading(tr("No interfaces discovered"), QPointF(0, cardsY));
 
-        const auto containers = m_workspace.discovery().containers(node.id);
-        if (containers && !containers->isEmpty()) {
-            int index = 0;
-            for (const domain::DiscoveredContainer &container : *containers) {
-                auto *child = addItem(key + QStringLiteral("/container/") + container.containerId,
-                        container.name.isEmpty() ? container.containerId.left(12) : container.name,
-                        QStringLiteral("%1 · %2\n%3\n%4")
-                            .arg(container.image, container.state,
-                                 container.addresses.join(QStringLiteral(", ")),
-                                 container.publishedPorts.join(QStringLiteral(", "))),
-                        tokens.info, 60 + (index % 4) * 190, interfaceY + 20 + (index / 4) * 62, true);
-                connectItems(nodeItem, child, QPen(tokens.info, 1, Qt::DotLine));
+        const auto containers = m_workspace.discovery().containers(focused->id);
+        addLane(tr("Containers"), laneWidth, containers ? containers->size() : 0);
+        index = 0;
+        if (containers) {
+            for (const auto &container : *containers) {
+                const auto title = container.name.isEmpty() ? container.containerId.left(12) : container.name;
+                addCard(key + QStringLiteral("/container/") + container.containerId, title, container.image,
+                        QStringLiteral("%1 · %2\n%3\n%4").arg(container.image, container.state,
+                            container.addresses.join(QStringLiteral(", ")),
+                            container.publishedPorts.join(QStringLiteral(", "))),
+                        QStringLiteral("nav-docker"), tokens.info,
+                        QPointF(laneWidth + (index % 2) * itemSpacing, cardsY + (index / 2) * 76), QSizeF(202, 62));
                 ++index;
             }
-            interfaceY += 24 + ((index + 3) / 4) * 62;
         }
-
-        y = interfaceY + 80;
+        if (index == 0)
+            heading(tr("No containers discovered"), QPointF(laneWidth, cardsY));
     }
 
-    for (const domain::NetworkObject &object : m_workspace.objectList()) {
-        if (object.type == domain::ObjectType::VpnNetwork
-            || object.type == domain::ObjectType::DockerNetwork) {
-            addItem(core::uuidToString(object.id), object.name, object.displayValue(),
-                    object.type == domain::ObjectType::VpnNetwork ? tokens.success : tokens.info, 640,
-                    y, false);
-            y += 70;
-        }
-    }
-
-    m_scene->setSceneRect(m_scene->itemsBoundingRect().adjusted(-160, -160, 160, 160));
+    if (selected.isEmpty() || m_scene->selectedItems().isEmpty())
+        m_details->setText(focused ? tr("Select an interface or container for details.")
+                                   : tr("Double-click a firewall node to see its interfaces and containers."));
+    m_scene->setSceneRect(m_scene->itemsBoundingRect().adjusted(-400, -400, 400, 400));
     if (preserveCenter)
         m_view->centerOn(center);
 }
@@ -448,7 +538,19 @@ void TopologyPage::refreshIcons()
 
 void TopologyPage::refresh()
 {
-    rebuildScene();
+    const auto previous = m_focusNode->currentData().toString();
+    {
+        const QSignalBlocker blocker(m_focusNode);
+        m_focusNode->clear();
+        m_focusNode->addItem(tr("All nodes"), QString());
+        for (const auto &node : m_workspace.nodeList())
+            m_focusNode->addItem(node.displayName, core::uuidToString(node.id));
+        m_focusNode->setCurrentIndex(std::max(0, m_focusNode->findData(previous)));
+    }
+    const bool resetLayout = previous != m_focusNode->currentData().toString();
+    rebuildScene(resetLayout);
+    if (resetLayout)
+        static_cast<TopologyView *>(m_view)->fitGraph();
 }
 
 // ------------------------------------------------------------------ nodes ---

@@ -296,6 +296,17 @@ void TestGuiShell::topologyPinchAndSelection()
     auto *view = m_window->findChild<QGraphicsView *>(QStringLiteral("TopologyCanvas"));
     QVERIFY(view);
     QVERIFY(view->isVisible());
+    auto *focus = m_window->findChild<QComboBox *>(QStringLiteral("TopologyNodeFocus"));
+    QVERIFY(focus);
+    QVERIFY(focus->count() >= 3);
+    QList<QPointF> nodePositions;
+    for (auto *item : view->scene()->items()) {
+        if (!item->data(1).toString().isEmpty())
+            nodePositions.append(item->pos());
+    }
+    QVERIFY(nodePositions.size() >= 2);
+    QCOMPARE(nodePositions.at(0).y(), nodePositions.at(1).y());
+    QVERIFY(nodePositions.at(0).x() != nodePositions.at(1).x());
     const qreal before = view->transform().m11();
     const QPointF point = view->viewport()->rect().center();
     QNativeGestureEvent pinch(Qt::ZoomNativeGesture, QPointingDevice::primaryPointingDevice(),
@@ -322,6 +333,14 @@ void TestGuiShell::topologyPinchAndSelection()
     auto *details = m_window->findChild<QLabel *>(QStringLiteral("TopologyDetails"));
     QVERIFY(details);
     QVERIFY(details->text().contains(QLatin1Char('\n')));
+    focus->setCurrentIndex(1);
+    int focusedNodes = 0;
+    for (auto *item : view->scene()->items()) {
+        if (!item->data(1).toString().isEmpty())
+            ++focusedNodes;
+    }
+    QCOMPARE(focusedNodes, 1);
+    focus->setCurrentIndex(0);
     m_navigation->setCurrentRow(original);
 }
 
