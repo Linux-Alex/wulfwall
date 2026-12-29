@@ -805,6 +805,7 @@ SettingsPage::SettingsPage(application::Workspace &workspace, ThemeManager &them
     auto *tableDisplay = new QGroupBox(tr("Table display"));
     auto *tableLayout = new QFormLayout(tableDisplay);
     auto *textSize = new QComboBox;
+    textSize->setObjectName(QStringLiteral("TableDisplayTextSize"));
     textSize->addItem(tr("Follow information density"), 0);
     for (int size = 11; size <= 19; ++size)
         textSize->addItem(tr("%1 px").arg(size), size);

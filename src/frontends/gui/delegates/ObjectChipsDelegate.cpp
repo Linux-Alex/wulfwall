@@ -176,6 +176,8 @@ void ObjectChipsDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
             painter->fillRect(option.rect, tokens.selection);
         else if (option.state.testFlag(QStyle::State_MouseOver))
             painter->fillRect(option.rect, tokens.hover);
+        else if (option.features.testFlag(QStyleOptionViewItem::Alternate))
+            painter->fillRect(option.rect, tokens.surfaceAlt);
 
         const qreal dpr = option.widget != nullptr ? option.widget->devicePixelRatioF() : 1.0;
         const int width = option.rect.width();
@@ -226,6 +228,8 @@ void ObjectChipsDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
             painter->fillRect(option.rect, tokens.selection);
         else if (option.state.testFlag(QStyle::State_MouseOver))
             painter->fillRect(option.rect, tokens.hover);
+        else if (option.features.testFlag(QStyleOptionViewItem::Alternate))
+            painter->fillRect(option.rect, tokens.surfaceAlt);
         QColor colour = tokens.text;
         if (label.compare(QStringLiteral("Allow"), Qt::CaseInsensitive) == 0)
             colour = tokens.success;

@@ -87,6 +87,7 @@ private slots:
     void topologyPinchAndSelection();
     void navigationHasGroupHeaders();
     void lightThemeStaysLegible();
+    void tableDisplayPreferencesUpdateWorkspace();
     void dockTitleButtonsAreClickable();
     void objectLibraryOffersSearch();
     void objectLibraryShowsIcons();
@@ -360,6 +361,31 @@ void TestGuiShell::lightThemeStaysLegible()
 
     m_window->applyTheme(ThemeMode::Dark, Density::Comfortable);
     QTest::qWait(50);
+}
+
+void TestGuiShell::tableDisplayPreferencesUpdateWorkspace()
+{
+    auto *stripes = static_cast<QCheckBox *>(nullptr);
+    auto *grid = static_cast<QCheckBox *>(nullptr);
+    for (auto *option : m_window->findChildren<QCheckBox *>()) {
+        if (option->text() == QStringLiteral("Alternate row shading"))
+            stripes = option;
+        if (option->text() == QStringLiteral("Show table gridlines"))
+            grid = option;
+    }
+    auto *font = m_window->findChild<QComboBox *>(QStringLiteral("TableDisplayTextSize"));
+    QVERIFY(stripes && grid && font);
+    stripes->setChecked(true);
+    grid->setChecked(true);
+    const int size = font->findData(16);
+    QVERIFY(size >= 0);
+    emit font->activated(size);
+    QCOMPARE(m_editor->view()->alternatingRowColors(), true);
+    QCOMPARE(m_editor->view()->showGrid(), true);
+    QCOMPARE(m_editor->view()->font().pixelSize(), 16);
+    stripes->setChecked(false);
+    grid->setChecked(false);
+    emit font->activated(0);
 }
 
 void TestGuiShell::dockTitleButtonsAreClickable()
