@@ -7,6 +7,7 @@
 #include <QTableView>
 
 #include "GuiSettings.h"
+#include "application/ConfigurationImport.h"
 #include "core/Logging.h"
 #include "core/Paths.h"
 #include "database/AuditRepository.h"
@@ -23,6 +24,7 @@
 #include <QDockWidget>
 #include <QDialogButtonBox>
 #include <QDesktopServices>
+#include <QFile>
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QJsonDocument>
@@ -33,6 +35,7 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QSettings>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -548,20 +551,53 @@ void MainWindow::buildMenus()
             QStringLiteral("JSON (*.json)"));
         if (path.isEmpty())
             return;
-        // The CLI owns the canonical exporter; here we write the same document.
-        QJsonObject root{
-            {QStringLiteral("format"), QStringLiteral("wulfwall-configuration")},
-            {QStringLiteral("version"), 1},
-            {QStringLiteral("exportedAt"),
-             QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
-        };
+        const auto document = application::exportConfiguration(m_workspace);
+        if (!document) {
+            handleFailure(document.error());
+            return;
+        }
         if (const auto status =
-                core::Paths::writePrivateFile(path, QJsonDocument(root).toJson(), QStringLiteral("export"));
+                core::Paths::writePrivateFile(path, *document, QStringLiteral("export"));
             !status) {
             handleFailure(status.error());
             return;
         }
         statusBar()->showMessage(QStringLiteral("Exported to %1").arg(path), 4000);
+    });
+    auto *importAction = fileMenu->addAction(tr("Import configuration…"));
+    connect(importAction, &QAction::triggered, this, [this] {
+        const auto path = QFileDialog::getOpenFileName(this, tr("Import configuration"), {}, tr("JSON (*.json)"));
+        if (path.isEmpty())
+            return;
+        QFile file(path);
+        if (const auto status = core::Paths::verifyPrivateFile(path, tr("configuration import")); !status) {
+            handleFailure(status.error());
+            return;
+        }
+        if (!file.open(QIODevice::ReadOnly)) {
+            handleFailure(core::Error(core::ErrorCode::IoFailure, file.errorString(), path));
+            return;
+        }
+        const auto document = file.readAll();
+        application::ConfigurationImport importer(m_workspace);
+        const auto preview = importer.run(document, true);
+        if (!preview) {
+            handleFailure(preview.error());
+            return;
+        }
+        const auto review = tr("%1\n\nImport into the local workspace?")
+            .arg(preview->summaryLine() + QLatin1Char('\n') + preview->ignored.join(QLatin1Char('\n')));
+        if (QMessageBox::question(this, tr("Review configuration import"), review,
+                                  QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+            return;
+        const auto imported = importer.run(document, false);
+        if (!imported) {
+            handleFailure(imported.error());
+            return;
+        }
+        m_workspace.recordAudit(QStringLiteral("configuration"), QStringLiteral("configuration.import"),
+                                path, QStringLiteral("ok"), imported->summaryLine());
+        statusBar()->showMessage(imported->summaryLine(), 8000);
     });
     QAction *backupAction = fileMenu->addAction(QStringLiteral("Back up database..."));
     connect(backupAction, &QAction::triggered, this, [this] {
@@ -765,6 +801,7 @@ void MainWindow::selectNode(const core::Uuid &nodeId)
     m_natPage->setNode(nodeId);
     m_revisions->setNode(nodeId);
     m_deployments->setNode(nodeId);
+    m_logs->setNode(nodeId);
     m_objectLibrary->setNode(nodeId);
     m_objectLibraryDock->setNode(nodeId);
     for (DiscoveryPage *page : m_discoveryPages)
@@ -1069,7 +1106,8 @@ void MainWindow::showPage(PageId page)
     const bool contextual = access || page == PageId::NatPolicies || page == PageId::Objects
         || page == PageId::Revisions || page == PageId::Deployments
         || page == PageId::Interfaces || page == PageId::Routing || page == PageId::Docker
-        || page == PageId::Vpn || page == PageId::Proxies || page == PageId::Monitoring;
+        || page == PageId::Vpn || page == PageId::Proxies || page == PageId::Monitoring
+        || page == PageId::Logs;
     m_nodeBar->setVisible(contextual);
     m_policyContext->setVisible(access);
     m_validateAction->setEnabled(access);

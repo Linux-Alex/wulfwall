@@ -1735,31 +1735,10 @@ int CliRunner::handleLogs(const QStringList &args)
 int CliRunner::handleExport(const QStringList &args)
 {
     Q_UNUSED(args);
-    const QString format = optionValue(QStringLiteral("format"));
-    application::Workspace &workspace = *m_workspace;
-    QJsonArray objects;
-    for (const domain::NetworkObject &object : workspace.objectList())
-        objects.append(object.toJson());
-    QJsonArray policies;
-    for (const db::PolicySummary &summary : workspace.policySummaries()) {
-        const auto policy = workspace.policies().load(summary.id);
-        if (policy)
-            policies.append(policy->toJson());
-    }
-    QJsonArray nodes;
-    for (const domain::Node &node : workspace.nodeList())
-        nodes.append(node.toJson());
-
-    const QJsonObject root{
-        {QStringLiteral("format"), QStringLiteral("wulfwall-configuration")},
-        {QStringLiteral("version"), 1},
-        {QStringLiteral("exportedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
-        {QStringLiteral("objects"), objects},
-        {QStringLiteral("policies"), policies},
-        {QStringLiteral("nodes"), nodes},
-    };
-    Q_UNUSED(format);
-    out() << QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    const auto exported = application::exportConfiguration(*m_workspace);
+    if (!exported)
+        return failure(exported.error());
+    out() << QString::fromUtf8(*exported);
     out().flush();
     return static_cast<int>(ExitCode::Success);
 }

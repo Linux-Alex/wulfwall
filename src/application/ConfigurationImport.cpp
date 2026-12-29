@@ -188,4 +188,31 @@ core::Result<ImportSummary> ConfigurationImport::run(const QByteArray &json, boo
     return summary;
 }
 
+core::Result<QByteArray> exportConfiguration(Workspace &workspace)
+{
+    QJsonArray objects;
+    for (const domain::NetworkObject &object : workspace.objectList())
+        objects.append(object.toJson());
+    QJsonArray policies;
+    for (const db::PolicySummary &summary : workspace.policySummaries()) {
+        const auto policy = workspace.policies().load(summary.id);
+        if (!policy)
+            return std::unexpected(policy.error());
+        policies.append(policy->toJson());
+    }
+    QJsonArray nodes;
+    for (const domain::Node &node : workspace.nodeList())
+        nodes.append(node.toJson());
+
+    const QJsonObject root{
+        {QStringLiteral("format"), QStringLiteral("wulfwall-configuration")},
+        {QStringLiteral("version"), 1},
+        {QStringLiteral("exportedAt"), QDateTime::currentDateTimeUtc().toString(Qt::ISODate)},
+        {QStringLiteral("objects"), objects},
+        {QStringLiteral("policies"), policies},
+        {QStringLiteral("nodes"), nodes},
+    };
+    return QJsonDocument(root).toJson(QJsonDocument::Indented);
+}
+
 } // namespace ww::application

@@ -12,6 +12,9 @@ namespace ww::application {
 
 class Workspace;
 
+/// Serialize the same workspace configuration for the desktop and CLI.
+[[nodiscard]] core::Result<QByteArray> exportConfiguration(Workspace &workspace);
+
 /// What an import added. Empty lists mean the document had nothing of that kind.
 struct ImportSummary {
     int objects{0};
