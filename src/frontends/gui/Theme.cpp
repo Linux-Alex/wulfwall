@@ -660,7 +660,9 @@ void ThemeManager::apply(ThemeMode mode, Density density)
 
         QString qss = QString::fromUtf8(kStyleTemplate);
         const bool compact = m_density == Density::Compact;
-        qss.replace(QStringLiteral("%FONT%"), compact ? QStringLiteral("12") : QStringLiteral("13"));
+        const int uiSize = guiSettings().value(QStringLiteral("ui/interfaceTextSize"), 0).toInt();
+        qss.replace(QStringLiteral("%FONT%"),
+                    QString::number(uiSize == 0 ? (compact ? 12 : 13) : qBound(11, uiSize, 16)));
         const int fontSize = guiSettings().value(QStringLiteral("ui/tableTextSize"), 0).toInt();
         qss.replace(QStringLiteral("%TABLEFONT%"),
                     QString::number(fontSize == 0 ? (compact ? 12 : 13) : qBound(11, fontSize, 19)));

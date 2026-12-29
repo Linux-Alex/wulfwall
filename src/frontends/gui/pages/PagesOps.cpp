@@ -781,6 +781,10 @@ SettingsPage::SettingsPage(application::Workspace &workspace, ThemeManager &them
     header->setProperty("role", "pageTitle");
     layout->addWidget(header);
 
+    const auto setDisplay = [this](const QString &key, const QVariant &value) {
+        guiSettings().setValue(key, value);
+        m_theme.apply(m_theme.mode(), m_theme.density());
+    };
     auto *appearance = new QGroupBox(QStringLiteral("Appearance"));
     auto *appearanceLayout = new QFormLayout(appearance);
     auto *themeCombo = new QComboBox;
@@ -793,6 +797,16 @@ SettingsPage::SettingsPage(application::Workspace &workspace, ThemeManager &them
         densityCombo->addItem(densityName(density), static_cast<int>(density));
     densityCombo->setCurrentIndex(densityCombo->findData(static_cast<int>(m_theme.density())));
     appearanceLayout->addRow(QStringLiteral("Information density"), densityCombo);
+    auto *interfaceSize = new QComboBox;
+    interfaceSize->addItem(tr("Follow information density"), 0);
+    for (int size = 11; size <= 16; ++size)
+        interfaceSize->addItem(tr("%1 px").arg(size), size);
+    const auto savedInterfaceSize = guiSettings().value(QStringLiteral("ui/interfaceTextSize"), 0);
+    interfaceSize->setCurrentIndex(qMax(0, interfaceSize->findData(savedInterfaceSize)));
+    appearanceLayout->addRow(tr("Interface text size"), interfaceSize);
+    connect(interfaceSize, &QComboBox::activated, this, [=](int index) {
+        setDisplay(QStringLiteral("ui/interfaceTextSize"), interfaceSize->itemData(index));
+    });
     layout->addWidget(appearance);
 
     connect(themeCombo, &QComboBox::currentIndexChanged, this, [this, themeCombo] {
@@ -819,10 +833,6 @@ SettingsPage::SettingsPage(application::Workspace &workspace, ThemeManager &them
     grid->setChecked(settings.value(QStringLiteral("ui/showTableGrid"), false).toBool());
     tableLayout->addRow(grid);
     layout->addWidget(tableDisplay);
-    const auto setDisplay = [this](const QString &key, const QVariant &value) {
-        guiSettings().setValue(key, value);
-        m_theme.apply(m_theme.mode(), m_theme.density());
-    };
     connect(textSize, &QComboBox::activated, this, [=](int index) {
         setDisplay(QStringLiteral("ui/tableTextSize"), textSize->itemData(index));
     });
