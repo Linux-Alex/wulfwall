@@ -4,7 +4,9 @@ Open **Settings → Updates** to see the running desktop version, the installed 
 
 ## Desktop
 
-Choose **Check for desktop update** to check the latest stable GitHub release. When a newer package is available for your architecture, **Download and open installer** checks the package size and SHA-256 digest published by GitHub and hands the download to the desktop package installer. Restart Wulfwall once installation finishes. A source build can be newer than the latest published package even when they share the same version number. [GitHub Releases](https://github.com/Linux-Alex/wulfwall/releases)
+**Check for desktop updates at startup** is enabled by default. When an update is available, the status bar button opens **Settings → Updates**. You can turn startup checks off there and use **Check for desktop update** at any time.
+
+Choose **Install update and restart** to download the matching package from the latest stable GitHub release. Wulfwall verifies its size and SHA-256 digest before starting APT with the desktop's administrator prompt. Approve the prompt to install, and Wulfwall reopens the same workspace after APT succeeds. In-app installation requires a Debian-based system with APT, `pkexec` and a running graphical Polkit authentication agent. [GitHub Releases](https://github.com/Linux-Alex/wulfwall/releases)
 
 ## Agent
 

@@ -9,6 +9,7 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QFileInfo>
+#include <QProcess>
 #include <QTimer>
 #include <QMessageBox>
 #include <QSettings>
@@ -77,22 +78,41 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    ww::gui::MainWindow window(**workspace);
-    window.show();
+    {
+        ww::gui::MainWindow window(**workspace);
+        window.show();
 
-    const QString screenshot = parser.value(screenshotOption);
-    const QString captureDirectory = parser.value(captureOption);
-    if (!captureDirectory.isEmpty()) {
-        QTimer::singleShot(700, &window, [&window, captureDirectory] {
-            window.capturePages(captureDirectory);
-            QCoreApplication::quit();
-        });
-    } else if (!screenshot.isEmpty()) {
-        QTimer::singleShot(700, &window, [&window, screenshot] {
-            const bool ok = window.grab().save(screenshot);
-            qInfo("screenshot %s: %s", ok ? "written" : "failed", qPrintable(screenshot));
-            QCoreApplication::quit();
-        });
+        const QString screenshot = parser.value(screenshotOption);
+        const QString captureDirectory = parser.value(captureOption);
+        if (!captureDirectory.isEmpty()) {
+            QTimer::singleShot(700, &window, [&window, captureDirectory] {
+                window.capturePages(captureDirectory);
+                QCoreApplication::quit();
+            });
+        } else if (!screenshot.isEmpty()) {
+            QTimer::singleShot(700, &window, [&window, screenshot] {
+                const bool ok = window.grab().save(screenshot);
+                qInfo("screenshot %s: %s", ok ? "written" : "failed", qPrintable(screenshot));
+                QCoreApplication::quit();
+            });
+        } else {
+            QTimer::singleShot(0, &window, &ww::gui::MainWindow::checkForDesktopUpdateAtStartup);
+        }
+
+        const int result = application.exec();
+        if (result != ww::gui::MainWindow::restartAfterUpdate)
+            return result;
+        window.close();
     }
-    return application.exec();
+    QStringList arguments{QStringLiteral("--db"), (*workspace)->databasePath()};
+    if (!options.seedDemoData)
+        arguments << QStringLiteral("--no-seed");
+    workspace->reset();
+
+    if (!QProcess::startDetached(QStringLiteral("/usr/bin/wulfwall-gui"), arguments)) {
+        QMessageBox::warning(nullptr, QObject::tr("Restart Wulfwall"),
+            QObject::tr("The update was installed. Open Wulfwall from the application menu to use the new version."));
+        return 1;
+    }
+    return 0;
 }

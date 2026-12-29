@@ -1,6 +1,7 @@
 // Wulfwall — main application window.
 // SPDX-License-Identifier: MIT
 #include "MainWindow.h"
+#include "pages/UpdatesPanel.h"
 #include "ActivityIndicator.h"
 #include "DiscoverySources.h"
 #include <QHeaderView>
@@ -990,6 +991,21 @@ void MainWindow::buildStatusBar()
     statusBar()->addWidget(m_statusMessage, 1);
     m_discoveryIndicator = new ActivityIndicator;
     m_discoveryIndicator->hide();
+    auto *updateButton = new QPushButton;
+    updateButton->hide();
+    connect(m_settings->updatesPanel(), &UpdatesPanel::desktopUpdateAvailable, updateButton,
+            [updateButton](const QString &version) {
+        updateButton->setText(tr("Update %1 available").arg(version));
+        updateButton->setVisible(!version.isEmpty());
+    });
+    connect(updateButton, &QPushButton::clicked, this, [this] {
+        showPage(PageId::Settings);
+        m_settings->showUpdates();
+    });
+    connect(m_settings->updatesPanel(), &UpdatesPanel::desktopRestartRequested, this, [] {
+        QCoreApplication::exit(restartAfterUpdate);
+    });
+    statusBar()->addPermanentWidget(updateButton);
     statusBar()->addPermanentWidget(m_discoveryIndicator);
     statusBar()->addPermanentWidget(m_statusValidation);
     statusBar()->addPermanentWidget(m_statusDatabase);
@@ -1084,9 +1100,19 @@ void MainWindow::saveLayout() const
 
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+    if (m_settings->updatesPanel()->isInstallingDesktop()) {
+        statusBar()->showMessage(tr("Wait for the desktop update to finish."), 5000);
+        event->ignore();
+        return;
+    }
     saveLayout();
     m_theme.saveToSettings();
     QMainWindow::closeEvent(event);
+}
+
+void MainWindow::checkForDesktopUpdateAtStartup()
+{
+    m_settings->updatesPanel()->checkAtStartup();
 }
 
 void MainWindow::showRulesUsingObject(const core::Uuid &objectId)

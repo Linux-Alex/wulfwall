@@ -21,6 +21,7 @@ class QListWidget;
 class QPlainTextEdit;
 class QComboBox;
 class QLineEdit;
+class QScrollArea;
 class QTableWidget;
 class QTabWidget;
 class QToolBar;
@@ -327,6 +328,8 @@ public:
                                               ThemeManager &theme, const IconProvider &icons,
                                               QWidget *parent);
     void refresh();
+    [[nodiscard]] UpdatesPanel *updatesPanel() const { return m_updates; }
+    void showUpdates();
 
 protected:
     void showEvent(QShowEvent *event) override;
@@ -335,6 +338,7 @@ private:
     application::Workspace &m_workspace;
     ThemeManager &m_theme;
     QLabel *m_info{nullptr};
+    QScrollArea *m_scroller{nullptr};
     UpdatesPanel *m_updates{nullptr};
 };
 

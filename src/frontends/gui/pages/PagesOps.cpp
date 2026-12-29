@@ -768,12 +768,12 @@ SettingsPage::SettingsPage(application::Workspace &workspace, ThemeManager &them
     Q_UNUSED(icons);
     auto *shell = new QVBoxLayout(this);
     shell->setContentsMargins(0, 0, 0, 0);
-    auto *scroller = new QScrollArea;
-    scroller->setFrameShape(QFrame::NoFrame);
-    scroller->setWidgetResizable(true);
+    m_scroller = new QScrollArea;
+    m_scroller->setFrameShape(QFrame::NoFrame);
+    m_scroller->setWidgetResizable(true);
     auto *content = new QWidget;
-    scroller->setWidget(content);
-    shell->addWidget(scroller);
+    m_scroller->setWidget(content);
+    shell->addWidget(m_scroller);
     auto *layout = new QVBoxLayout(content);
     layout->setContentsMargins(16, 14, 16, 14);
     layout->setSpacing(12);
@@ -907,6 +907,11 @@ void SettingsPage::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
     m_updates->fetchInitialVersions();
+}
+
+void SettingsPage::showUpdates()
+{
+    m_scroller->ensureWidgetVisible(m_updates);
 }
 
 } // namespace ww::gui

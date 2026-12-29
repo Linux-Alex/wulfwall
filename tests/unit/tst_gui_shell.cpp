@@ -21,6 +21,7 @@
 #include "gui/models/PolicyTableModel.h"
 #include "pages/Pages.h"
 #include "pages/PolicyEditorPage.h"
+#include "pages/UpdatesPanel.h"
 
 #include <QAbstractButton>
 #include <QApplication>
@@ -88,6 +89,7 @@ private slots:
     void navigationHasGroupHeaders();
     void lightThemeStaysLegible();
     void tableDisplayPreferencesUpdateWorkspace();
+    void desktopStartupUpdatePreferencePersists();
     void dockTitleButtonsAreClickable();
     void objectLibraryOffersSearch();
     void objectLibraryShowsIcons();
@@ -386,6 +388,26 @@ void TestGuiShell::tableDisplayPreferencesUpdateWorkspace()
     stripes->setChecked(false);
     grid->setChecked(false);
     emit font->activated(0);
+}
+
+void TestGuiShell::desktopStartupUpdatePreferencePersists()
+{
+    const auto name = QStringLiteral("DesktopUpdateStartupCheck");
+    auto *startupCheck = m_window->findChild<QCheckBox *>(name);
+    QVERIFY(startupCheck);
+    QVERIFY(startupCheck->isChecked());
+
+    startupCheck->setChecked(false);
+    UpdatesPanel reopened(*m_fixture->workspace());
+    auto *savedCheck = reopened.findChild<QCheckBox *>(name);
+    QVERIFY(savedCheck);
+    QVERIFY(!savedCheck->isChecked());
+
+    startupCheck->setChecked(true);
+    UpdatesPanel reenabled(*m_fixture->workspace());
+    auto *reenabledCheck = reenabled.findChild<QCheckBox *>(name);
+    QVERIFY(reenabledCheck);
+    QVERIFY(reenabledCheck->isChecked());
 }
 
 void TestGuiShell::dockTitleButtonsAreClickable()

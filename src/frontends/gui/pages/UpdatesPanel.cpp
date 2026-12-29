@@ -5,9 +5,11 @@
 #include "application/NodeBootstrap.h"
 #include "core/Paths.h"
 #include "gui/ActivityIndicator.h"
+#include "gui/GuiSettings.h"
 #include "transport/PrivilegedHelper.h"
 #include "transport/ProcessRunner.h"
 
+#include <QCheckBox>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDesktopServices>
@@ -44,6 +46,9 @@ namespace {
 
 const QUrl releaseApi(QStringLiteral("https://api.github.com/repos/Linux-Alex/wulfwall/releases/latest"));
 const QUrl releasePage(QStringLiteral("https://github.com/Linux-Alex/wulfwall/releases"));
+const auto startupCheckKey = QStringLiteral("updates/checkAtStartup");
+const auto aptGetPath = QStringLiteral("/usr/bin/apt-get");
+const auto pkexecPath = QStringLiteral("/usr/bin/pkexec");
 constexpr qint64 maxPackageBytes = 128 * 1024 * 1024;
 
 QString debArchitecture()
@@ -128,17 +133,28 @@ UpdatesPanel::UpdatesPanel(application::Workspace &workspace, QWidget *parent)
     form->addRow(tr("Running desktop"), new QLabel(QCoreApplication::applicationVersion()));
     m_installed = new QLabel(tr("Checking installed package…"));
     form->addRow(tr("Installed package"), m_installed);
+    auto *startupCheck = new QCheckBox(tr("Check for desktop updates at startup"));
+    startupCheck->setObjectName(QStringLiteral("DesktopUpdateStartupCheck"));
+    startupCheck->setChecked(guiSettings().value(startupCheckKey, true).toBool());
+    connect(startupCheck, &QCheckBox::toggled, this, [](bool enabled) {
+        guiSettings().setValue(startupCheckKey, enabled);
+    });
+    form->addRow(startupCheck);
     m_release = new QLabel;
     m_release->setWordWrap(true);
     m_release->setTextFormat(Qt::PlainText);
     m_checkDesktop = new QPushButton(tr("Check for desktop update"));
-    m_download = new QPushButton(tr("Download and open installer…"));
+    m_checkDesktop->setEnabled(false);
+    m_download = new QPushButton(tr("Install update and restart…"));
     m_download->setEnabled(false);
     auto *releases = new QPushButton(tr("Release notes"));
     auto *desktopRow = new QHBoxLayout;
     desktopRow->addWidget(m_checkDesktop);
     desktopRow->addWidget(m_download);
     desktopRow->addWidget(releases);
+    m_desktopActivity = new ActivityIndicator;
+    m_desktopActivity->hide();
+    desktopRow->addWidget(m_desktopActivity);
     desktopRow->addStretch();
     form->addRow(desktopRow);
     form->addRow(m_release);
@@ -183,19 +199,43 @@ UpdatesPanel::UpdatesPanel(application::Workspace &workspace, QWidget *parent)
         m_installedVersion = installed->result();
         m_installed->setText(m_installedVersion.isEmpty() ? tr("No Debian package detected") : m_installedVersion);
         installed->deleteLater();
+        m_checkDesktop->setEnabled(true);
+        if (m_startupCheckPending)
+            checkAtStartup();
     });
     installed->setFuture(QtConcurrent::run([] {
-        const auto result = transport::ProcessRunner::run(QStringLiteral("dpkg-query"),
-            {QStringLiteral("-W"), QStringLiteral("-f=${Version}"), QStringLiteral("wulfwall")},
+        const auto result = transport::ProcessRunner::run(QStringLiteral("/usr/bin/dpkg-query"),
+            {QStringLiteral("-W"), QStringLiteral("-f=${db:Status-Status} ${Version}"), QStringLiteral("wulfwall")},
             {2500, 4096});
-        return result && result->succeeded() ? result->outputText().trimmed() : QString();
+        const auto output = result && result->succeeded() ? result->outputText().trimmed() : QString();
+        const auto installedPrefix = QStringLiteral("installed ");
+        return output.startsWith(installedPrefix) ? output.sliced(installedPrefix.size()) : QString();
     }));
+}
+
+void UpdatesPanel::checkAtStartup()
+{
+    m_startupCheckPending = false;
+    if (!guiSettings().value(startupCheckKey, true).toBool())
+        return;
+    if (m_checkDesktop->isEnabled())
+        checkRelease();
+    else
+        m_startupCheckPending = true;
+}
+
+void UpdatesPanel::setDesktopBusy(bool busy)
+{
+    m_checkDesktop->setEnabled(!busy);
+    m_download->setEnabled(!busy && !m_assetUrl.isEmpty());
+    m_desktopActivity->setVisible(busy);
 }
 
 void UpdatesPanel::checkRelease()
 {
-    m_checkDesktop->setEnabled(false);
-    m_download->setEnabled(false);
+    m_assetUrl.clear();
+    emit desktopUpdateAvailable({});
+    setDesktopBusy(true);
     m_release->setText(tr("Checking GitHub Releases…"));
     auto *reply = get(*m_network, releaseApi);
     connect(reply, &QIODevice::readyRead, this, [reply] {
@@ -203,7 +243,7 @@ void UpdatesPanel::checkRelease()
             reply->abort();
     });
     connect(reply, &QNetworkReply::finished, this, [this, reply] {
-        m_checkDesktop->setEnabled(true);
+        setDesktopBusy(false);
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
             m_release->setText(tr("Desktop check failed. %1").arg(reply->errorString()));
@@ -217,10 +257,13 @@ void UpdatesPanel::checkRelease()
             m_release->setText(tr("GitHub did not return a stable release version."));
             return;
         }
-        const auto installed = m_installedVersion.isEmpty()
-            ? QCoreApplication::applicationVersion() : m_installedVersion;
-        if (QVersionNumber::fromString(version.captured(1)) <= QVersionNumber::fromString(installed)) {
-            m_release->setText(tr("Latest desktop release is %1.").arg(tag));
+        const auto latest = QVersionNumber::fromString(version.captured(1));
+        if (latest <= QVersionNumber::fromString(QCoreApplication::applicationVersion())) {
+            m_release->setText(tr("Wulfwall is up to date. Latest desktop release is %1.").arg(tag));
+            return;
+        }
+        if (latest <= QVersionNumber::fromString(m_installedVersion.section(QLatin1Char(':'), -1))) {
+            m_release->setText(tr("Release %1 is already installed. Open the installed Wulfwall to use it.").arg(tag));
             return;
         }
         const auto name = QStringLiteral("wulfwall_%1_%2.deb").arg(version.captured(1), debArchitecture());
@@ -237,11 +280,13 @@ void UpdatesPanel::checkRelease()
             if (!digest.hasMatch() || size <= 0 || size > maxPackageBytes)
                 continue;
             m_assetName = name;
+            m_releaseVersion = version.captured(1);
             m_assetUrl = QUrl(expectedUrl);
             m_assetSize = size;
             m_digest = QByteArray::fromHex(digest.captured(1).toLatin1());
             m_release->setText(tr("Desktop update %1 is available.").arg(tag));
-            m_download->setEnabled(true);
+            setDesktopBusy(false);
+            emit desktopUpdateAvailable(tag);
             return;
         }
         m_release->setText(tr("Release %1 has no verified Debian installer for %2.")
@@ -251,11 +296,21 @@ void UpdatesPanel::checkRelease()
 
 void UpdatesPanel::downloadRelease()
 {
-    const auto target = QFileDialog::getSaveFileName(this, tr("Save desktop installer"),
-        QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) + QLatin1Char('/') + m_assetName,
-        tr("Debian package (*.deb)"));
-    if (target.isEmpty())
+    if (!QFileInfo(aptGetPath).isExecutable() || !QFileInfo(pkexecPath).isExecutable()) {
+        m_release->setText(tr("In-app installation requires APT and the system administrator prompt (pkexec)."));
         return;
+    }
+    if (QMessageBox::question(this, tr("Install Wulfwall %1").arg(m_releaseVersion),
+            tr("Download and install Wulfwall %1? Your desktop may ask for administrator authentication. "
+               "Wulfwall will reopen when installation finishes.").arg(m_releaseVersion),
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+        return;
+    const auto directory = std::make_shared<QTemporaryDir>(QStringLiteral("/tmp/wulfwall-desktop.XXXXXX"));
+    if (!directory->isValid()) {
+        m_release->setText(directory->errorString());
+        return;
+    }
+    const auto target = directory->filePath(m_assetName);
     auto file = std::make_shared<QSaveFile>(target);
     if (!file->open(QIODevice::WriteOnly)) {
         m_release->setText(file->errorString());
@@ -274,24 +329,75 @@ void UpdatesPanel::downloadRelease()
         hash->addData(bytes);
         return true;
     };
-    m_checkDesktop->setEnabled(false);
-    m_download->setEnabled(false);
+    setDesktopBusy(true);
     m_release->setText(tr("Downloading the desktop installer…"));
     connect(reply, &QIODevice::readyRead, this, [drain] { drain(); });
     connect(reply, &QNetworkReply::finished, this, [=, this] {
-        m_checkDesktop->setEnabled(true);
-        m_download->setEnabled(true);
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError || !drain() || file->pos() != size
             || hash->result() != digest || !file->commit()) {
+            setDesktopBusy(false);
             m_release->setText(tr("The installer could not be downloaded and verified."));
             return;
         }
-        m_release->setText(tr("Installer verified and saved. Restart Wulfwall after installation."));
-        const auto discover = QStandardPaths::findExecutable(QStringLiteral("plasma-discover"));
-        if (discover.isEmpty() || !QProcess::startDetached(discover, {QStringLiteral("--local-filename"), target}))
-            QDesktopServices::openUrl(QUrl::fromLocalFile(target));
+        installRelease(target, directory);
     });
+}
+
+void UpdatesPanel::installRelease(const QString &path, const std::shared_ptr<QTemporaryDir> &directory)
+{
+    auto *installer = new QProcess(this);
+    installer->setWorkingDirectory(QStringLiteral("/"));
+    installer->setProcessChannelMode(QProcess::MergedChannels);
+    m_installingDesktop = true;
+    m_release->setText(tr("Installing Wulfwall %1. Approve the administrator prompt if it appears.")
+                           .arg(m_releaseVersion));
+
+    const auto output = std::make_shared<QByteArray>();
+    const auto readOutput = [installer, output] {
+        output->append(installer->readAll());
+        constexpr qsizetype maxOutput = 16384;
+        if (output->size() > maxOutput)
+            output->remove(0, output->size() - maxOutput);
+    };
+    const auto finish = [this, installer] {
+        m_installingDesktop = false;
+        setDesktopBusy(false);
+        installer->deleteLater();
+    };
+    connect(installer, &QProcess::readyRead, this, readOutput);
+    connect(installer, &QProcess::errorOccurred, this, [this, installer, finish](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            m_release->setText(tr("Could not start the installer. %1").arg(installer->errorString()));
+            finish();
+        }
+    });
+    connect(installer, &QProcess::finished, this, [this, directory, output, readOutput, finish]
+            (int exitCode, QProcess::ExitStatus exitStatus) {
+        readOutput();
+        directory->remove();
+        finish();
+        if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+            m_release->setText(tr("Wulfwall %1 installed. Restarting…").arg(m_releaseVersion));
+            emit desktopRestartRequested();
+            return;
+        }
+        if (exitStatus == QProcess::NormalExit && exitCode == 126) {
+            m_release->setText(tr("Update canceled at the administrator prompt."));
+            return;
+        }
+        const auto message = exitStatus == QProcess::NormalExit && exitCode == 127
+            ? tr("Administrator authentication was unavailable or denied.")
+            : tr("APT could not install the update.");
+        m_release->setText(message);
+        QMessageBox details(QMessageBox::Warning, tr("Update failed"), message, QMessageBox::Ok, this);
+        details.setDetailedText(QString::fromLocal8Bit(*output).trimmed());
+        details.exec();
+    });
+    installer->start(pkexecPath, {QStringLiteral("--disable-internal-agent"), aptGetPath,
+        QStringLiteral("--assume-yes"), QStringLiteral("--no-remove"),
+        QStringLiteral("--no-install-recommends"), QStringLiteral("install"), path});
+    installer->closeWriteChannel();
 }
 
 void UpdatesPanel::refreshNodes()

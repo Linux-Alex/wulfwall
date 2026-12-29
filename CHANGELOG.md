@@ -6,6 +6,11 @@ All notable changes to Wulfwall are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The desktop checks for updates at startup by default. Settings can install a verified
+  Debian update through the system administrator prompt and reopen the same workspace.
+
 ## [0.2.1] - 2026-12-29
 
 ### Added

@@ -33,6 +33,8 @@ class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(application::Workspace &workspace, QWidget *parent = nullptr);
     ~MainWindow() override;
+    void checkForDesktopUpdateAtStartup();
+    static constexpr int restartAfterUpdate = 75;
 
 protected:
     void closeEvent(QCloseEvent *event) override;
