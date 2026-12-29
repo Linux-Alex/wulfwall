@@ -11,7 +11,6 @@
 #include <QDialogButtonBox>
 #include <QFileInfo>
 #include <QFontDatabase>
-#include <QFutureWatcher>
 #include <QFormLayout>
 #include <QHeaderView>
 #include <QInputDialog>
@@ -72,10 +71,11 @@ bool serviceName(const QString &unit)
 }
 
 void runServiceAction(QWidget *parent, const domain::Node &node, const QString &selectedUnit,
-                      bool userScope)
+                      bool userScope, bool statusOnly = false)
 {
     QDialog dialog(parent);
-    dialog.setWindowTitle(tr("Manage service on %1").arg(node.displayName));
+    dialog.setWindowTitle((statusOnly ? tr("Terminal status on %1") : tr("Manage service on %1"))
+                              .arg(node.displayName));
     auto *layout = new QFormLayout(&dialog);
     auto *unit = new QLineEdit(selectedUnit);
     layout->addRow(tr("Service unit"), unit);
@@ -87,7 +87,14 @@ void runServiceAction(QWidget *parent, const domain::Node &node, const QString &
     action->addItem(tr("Reload"), QStringLiteral("reload"));
     action->addItem(tr("Enable at boot"), QStringLiteral("enable"));
     action->addItem(tr("Disable at boot"), QStringLiteral("disable"));
-    layout->addRow(tr("Action"), action);
+    if (statusOnly) {
+        action->addItem(tr("Status"), QStringLiteral("status"));
+        action->setCurrentIndex(action->count() - 1);
+        action->setParent(&dialog);
+        action->hide();
+    } else {
+        layout->addRow(tr("Action"), action);
+    }
     const auto currentUser = qEnvironmentVariable("USER");
     auto *user = new QLineEdit(currentUser);
     if (!node.isLocal)
@@ -95,7 +102,7 @@ void runServiceAction(QWidget *parent, const domain::Node &node, const QString &
     auto *userService = new QCheckBox(tr("Use the login account’s user service manager"));
     userService->setChecked(userScope);
     auto *sudo = new QCheckBox(tr("Elevate with sudo as the login account"));
-    sudo->setChecked(true);
+    sudo->setChecked(!statusOnly);
     sudo->setDisabled(userScope);
     layout->addRow(userService);
     layout->addRow(sudo);
@@ -104,7 +111,8 @@ void runServiceAction(QWidget *parent, const domain::Node &node, const QString &
     note->setWordWrap(true);
     layout->addRow(note);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
-    auto *run = buttons->addButton(tr("Review and run…"), QDialogButtonBox::ActionRole);
+    auto *run = buttons->addButton(statusOnly ? tr("Open terminal") : tr("Review and run…"),
+                                   QDialogButtonBox::ActionRole);
     layout->addRow(buttons);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     QObject::connect(run, &QPushButton::clicked, &dialog, [&] {
@@ -120,7 +128,7 @@ void runServiceAction(QWidget *parent, const domain::Node &node, const QString &
         QStringList command;
         if (!userService->isChecked() && sudo->isChecked())
             command << QStringLiteral("sudo") << QStringLiteral("--");
-        command << QStringLiteral("systemctl") << QStringLiteral("--no-pager");
+        command << QStringLiteral("systemctl") << QStringLiteral("--no-pager") << QStringLiteral("--full");
         if (userService->isChecked())
             command << QStringLiteral("--user");
         command << verb << QStringLiteral("--") << targetUnit;
@@ -142,7 +150,7 @@ void runServiceAction(QWidget *parent, const domain::Node &node, const QString &
                 << transport::shellQuoteCommand(command);
             command = ssh;
         }
-        if (QMessageBox::question(&dialog, tr("Confirm service action"),
+        if (!statusOnly && QMessageBox::question(&dialog, tr("Confirm service action"),
                 tr("%1 %2 on %3 as %4? This can interrupt services or access to the node.")
                     .arg(action->currentText(), targetUnit, node.displayName, login),
                 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
@@ -167,99 +175,6 @@ void runServiceAction(QWidget *parent, const domain::Node &node, const QString &
 }
 
 } // namespace
-
-void showSystemMonitor(application::Workspace &workspace, const core::Uuid &nodeId, QWidget *parent)
-{
-    const auto node = workspace.findNode(nodeId);
-    if (!node)
-        return;
-    const auto channel = workspace.channelForNode(nodeId);
-    if (!channel) {
-        QMessageBox::warning(parent, tr("System monitor"), channel.error().toString());
-        return;
-    }
-    QDialog dialog(parent);
-    dialog.setWindowTitle(tr("System monitor on %1").arg(node->displayName));
-    dialog.resize(780, 600);
-    auto *layout = new QVBoxLayout(&dialog);
-    auto *summary = new QLabel;
-    summary->setTextFormat(Qt::PlainText);
-    summary->setWordWrap(true);
-    summary->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    auto *summaryRow = new QHBoxLayout;
-    auto *activity = new ActivityIndicator;
-    activity->hide();
-    summaryRow->addWidget(activity, 0, Qt::AlignTop);
-    summaryRow->addWidget(summary, 1);
-    layout->addLayout(summaryRow);
-    auto *processes = new QTableWidget(0, 5);
-    processes->setHorizontalHeaderLabels({tr("PID"), tr("User"), tr("CPU %"), tr("Memory %"), tr("Process")});
-    processes->horizontalHeader()->setStretchLastSection(true);
-    processes->verticalHeader()->hide();
-    processes->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    processes->setSelectionBehavior(QAbstractItemView::SelectRows);
-    layout->addWidget(processes, 1);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
-    auto *reload = buttons->addButton(tr("Refresh"), QDialogButtonBox::ActionRole);
-    layout->addWidget(buttons);
-    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    auto *autoRefresh = new QCheckBox(tr("Refresh every 5 seconds"));
-    layout->insertWidget(layout->count() - 1, autoRefresh);
-    auto *timer = new QTimer(&dialog);
-    timer->setInterval(5000);
-    auto *watcher = new QFutureWatcher<core::Result<QString>>(&dialog);
-    const auto refresh = [=, target = *channel] {
-        if (watcher->isRunning())
-            return;
-        reload->setEnabled(false);
-        activity->show();
-        if (summary->text().isEmpty())
-            summary->setText(tr("Reading current system activity…"));
-        watcher->setFuture(QtConcurrent::run([target] {
-            return read(*target, QStringLiteral("sh"), {QStringLiteral("-c"),
-                QStringLiteral("LC_ALL=C; export LC_ALL; uptime; free -h; printf '\n--processes--\n'; "
-                               "ps -eo pid,user,pcpu,pmem,comm --sort=-pcpu | head -n 101")});
-        }));
-    };
-    QObject::connect(watcher, &QFutureWatcher<core::Result<QString>>::finished, &dialog, [=] {
-        reload->setEnabled(true);
-        activity->hide();
-        const auto data = watcher->result();
-        if (!data) {
-            summary->setText(data.error().toString());
-            processes->setRowCount(0);
-            return;
-        }
-        const auto marker = QStringLiteral("\n--processes--\n");
-        const auto split = data->indexOf(marker);
-        if (split < 0)
-            return;
-        summary->setText(data->left(split).trimmed());
-        processes->setRowCount(0);
-        const auto lines = data->mid(split + marker.size()).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-        static const QRegularExpression spaces(QStringLiteral("\\s+"));
-        for (const auto &line : lines.mid(1)) {
-            const auto cells = line.trimmed().split(spaces, Qt::SkipEmptyParts);
-            if (cells.size() < 5)
-                continue;
-            const int row = processes->rowCount();
-            processes->insertRow(row);
-            for (int col = 0; col < 4; ++col)
-                processes->setItem(row, col, new QTableWidgetItem(cells.at(col)));
-            processes->setItem(row, 4, new QTableWidgetItem(cells.mid(4).join(QLatin1Char(' '))));
-        }
-    });
-    QObject::connect(autoRefresh, &QCheckBox::toggled, &dialog, [=](bool enabled) {
-        if (enabled)
-            timer->start();
-        else
-            timer->stop();
-    });
-    QObject::connect(timer, &QTimer::timeout, &dialog, refresh);
-    QObject::connect(reload, &QPushButton::clicked, &dialog, refresh);
-    QTimer::singleShot(0, &dialog, refresh);
-    dialog.exec();
-}
 
 void showServiceManager(application::Workspace &workspace, const core::Uuid &nodeId, QWidget *parent)
 {
@@ -299,6 +214,7 @@ void showServiceManager(application::Workspace &workspace, const core::Uuid &nod
     layout->addWidget(status);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     auto *reload = buttons->addButton(tr("Refresh"), QDialogButtonBox::ActionRole);
+    auto *inspect = buttons->addButton(tr("Status…"), QDialogButtonBox::ActionRole);
     auto *manage = buttons->addButton(tr("Manage service…"), QDialogButtonBox::ActionRole);
     layout->addWidget(buttons);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
@@ -360,10 +276,49 @@ void showServiceManager(application::Workspace &workspace, const core::Uuid &nod
     QObject::connect(filter, &QLineEdit::textChanged, &dialog, applyFilter);
     QObject::connect(scope, &QComboBox::activated, &dialog, refresh);
     QObject::connect(reload, &QPushButton::clicked, &dialog, refresh);
-    QObject::connect(manage, &QPushButton::clicked, &dialog, [&] {
+    const auto selectedService = [&] {
         const int row = services->currentRow();
         const auto *item = row >= 0 && !services->isRowHidden(row) ? services->item(row, 0) : nullptr;
-        runServiceAction(&dialog, node, item ? item->text() : QString(), scope->currentData().toBool());
+        return item ? item->text() : QString();
+    };
+    QObject::connect(inspect, &QPushButton::clicked, &dialog, [&] {
+        const auto unit = selectedService();
+        if (!serviceName(unit)) {
+            status->setText(tr("Select a service to view its status."));
+            return;
+        }
+        const bool user = scope->currentData().toBool();
+        const auto result = runGuiTask(&dialog, tr("Reading service status…"), [target = *channel, unit, user] {
+            QStringList args{QStringLiteral("--no-pager"), QStringLiteral("--full"), QStringLiteral("--lines=20")};
+            if (user)
+                args << QStringLiteral("--user");
+            args << QStringLiteral("status") << QStringLiteral("--") << unit;
+            return target->run(QStringLiteral("systemctl"), args, {10000, 256 * 1024}, false);
+        });
+        QDialog report(&dialog);
+        report.setWindowTitle(tr("%1 · %2").arg(unit, node.displayName));
+        report.resize(820, 560);
+        auto *reportLayout = new QVBoxLayout(&report);
+        auto *pane = outputPane();
+        auto output = result ? result->outputText() : result.error().toString();
+        if (result && !result->standardError.isEmpty())
+            output += QLatin1Char('\n') + result->errorText();
+        if (result && result->truncated)
+            output += tr("\n[Output capped at 256 KiB.]");
+        pane->setPlainText(output);
+        reportLayout->addWidget(pane, 1);
+        auto *actions = new QDialogButtonBox(QDialogButtonBox::Close);
+        auto *terminal = actions->addButton(tr("Open in terminal…"), QDialogButtonBox::ActionRole);
+        reportLayout->addWidget(actions);
+        QObject::connect(actions, &QDialogButtonBox::rejected, &report, &QDialog::reject);
+        QObject::connect(terminal, &QPushButton::clicked, &report, [&] {
+            runServiceAction(&report, node, unit, user, true);
+        });
+        report.exec();
+    });
+    QObject::connect(services, &QTableWidget::cellDoubleClicked, inspect, &QPushButton::click);
+    QObject::connect(manage, &QPushButton::clicked, &dialog, [&] {
+        runServiceAction(&dialog, node, selectedService(), scope->currentData().toBool());
     });
     QTimer::singleShot(0, &dialog, refresh);
     dialog.exec();
