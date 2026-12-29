@@ -61,6 +61,7 @@ private:
     void buildDocks();
     void buildStatusBar();
     void buildPages();
+    void applyTableDisplay();
     void restoreLayout();
     void saveLayout() const;
     void showPage(PageId page);

@@ -184,6 +184,7 @@ MainWindow::MainWindow(application::Workspace &workspace, QWidget *parent)
     connect(&m_theme, &ThemeManager::themeChanged, this, &MainWindow::onThemeChanged);
 
     restoreLayout();
+    applyTableDisplay();
     refreshNodeSelector();
     refreshAllPages();
     onUndoStackChanged();
@@ -1252,8 +1253,22 @@ void MainWindow::onUndoStackChanged()
         m_statusValidation->setText(m_workspace.validation().summaryLine());
 }
 
+void MainWindow::applyTableDisplay()
+{
+    const auto settings = guiSettings();
+    const bool alternating = settings.value(QStringLiteral("ui/alternateTableRows"), false).toBool();
+    const bool grid = settings.value(QStringLiteral("ui/showTableGrid"), false).toBool();
+    for (auto *table : findChildren<QTableView *>()) {
+        table->setAlternatingRowColors(alternating);
+        table->setShowGrid(grid);
+    }
+    for (auto *tree : findChildren<QTreeView *>())
+        tree->setAlternatingRowColors(alternating);
+}
+
 void MainWindow::onThemeChanged()
 {
+    applyTableDisplay();
     refreshNodeSelector();
     refreshNavigation();
     refreshIcons();

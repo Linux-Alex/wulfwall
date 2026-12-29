@@ -598,7 +598,29 @@ QProgressBar::chunk {
     background: %%accent%%;
     border-radius: 4px;
 }
-QCheckBox::indicator, QRadioButton::indicator {
+QTableView, QTreeView, QHeaderView::section {
+    font-size: %TABLEFONT%px;
+}
+QCheckBox::indicator {
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    border: 1px solid %%borderStrong%%;
+    background: %%base%%;
+}
+QCheckBox::indicator:checked {
+    image: url(:/wulfwall/images/checkbox-mark-%%checkInk%%.png);
+    border-color: %%accent%%;
+}
+QCheckBox::indicator:disabled {
+    border-color: %%border%%;
+    background: %%surfaceAlt%%;
+}
+QCheckBox::indicator:indeterminate {
+    background: %%selection%%;
+    border-color: %%accent%%;
+}
+QRadioButton::indicator {
     width: 15px;
     height: 15px;
 }
@@ -639,6 +661,10 @@ void ThemeManager::apply(ThemeMode mode, Density density)
         QString qss = QString::fromUtf8(kStyleTemplate);
         const bool compact = m_density == Density::Compact;
         qss.replace(QStringLiteral("%FONT%"), compact ? QStringLiteral("12") : QStringLiteral("13"));
+        const int fontSize = guiSettings().value(QStringLiteral("ui/tableTextSize"), 0).toInt();
+        qss.replace(QStringLiteral("%TABLEFONT%"),
+                    QString::number(fontSize == 0 ? (compact ? 12 : 13) : qBound(11, fontSize, 19)));
+        qss.replace(QStringLiteral("%%checkInk%%"), t.dark ? QStringLiteral("light") : QStringLiteral("dark"));
         qss.replace(QStringLiteral("%TITLE%"), compact ? QStringLiteral("17") : QStringLiteral("19"));
         qss.replace(QStringLiteral("%METRIC%"), compact ? QStringLiteral("19") : QStringLiteral("22"));
         qss.replace(QStringLiteral("%BRAND%"), compact ? QStringLiteral("15") : QStringLiteral("17"));

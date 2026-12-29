@@ -3,6 +3,7 @@
 #include "pages/Pages.h"
 #include "pages/ServerOperations.h"
 #include "gui/ComboIndicator.h"
+#include "gui/GuiSettings.h"
 #include "pages/UpdatesPanel.h"
 
 #include "core/Logging.h"
@@ -799,6 +800,36 @@ SettingsPage::SettingsPage(application::Workspace &workspace, ThemeManager &them
     });
     connect(densityCombo, &QComboBox::currentIndexChanged, this, [this, densityCombo] {
         m_theme.setDensity(static_cast<Density>(densityCombo->currentData().toInt()));
+    });
+
+    auto *tableDisplay = new QGroupBox(tr("Table display"));
+    auto *tableLayout = new QFormLayout(tableDisplay);
+    auto *textSize = new QComboBox;
+    textSize->addItem(tr("Follow information density"), 0);
+    for (int size = 11; size <= 19; ++size)
+        textSize->addItem(tr("%1 px").arg(size), size);
+    const auto settings = guiSettings();
+    textSize->setCurrentIndex(qMax(0, textSize->findData(settings.value(QStringLiteral("ui/tableTextSize"), 0))));
+    tableLayout->addRow(tr("Text size"), textSize);
+    auto *stripes = new QCheckBox(tr("Alternate row shading"));
+    stripes->setChecked(settings.value(QStringLiteral("ui/alternateTableRows"), false).toBool());
+    tableLayout->addRow(stripes);
+    auto *grid = new QCheckBox(tr("Show table gridlines"));
+    grid->setChecked(settings.value(QStringLiteral("ui/showTableGrid"), false).toBool());
+    tableLayout->addRow(grid);
+    layout->addWidget(tableDisplay);
+    const auto setDisplay = [this](const QString &key, const QVariant &value) {
+        guiSettings().setValue(key, value);
+        m_theme.apply(m_theme.mode(), m_theme.density());
+    };
+    connect(textSize, &QComboBox::activated, this, [=](int index) {
+        setDisplay(QStringLiteral("ui/tableTextSize"), textSize->itemData(index));
+    });
+    connect(stripes, &QCheckBox::toggled, this, [=](bool enabled) {
+        setDisplay(QStringLiteral("ui/alternateTableRows"), enabled);
+    });
+    connect(grid, &QCheckBox::toggled, this, [=](bool enabled) {
+        setDisplay(QStringLiteral("ui/showTableGrid"), enabled);
     });
 
     auto *storage = new QGroupBox(QStringLiteral("Storage"));
