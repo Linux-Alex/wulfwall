@@ -10,6 +10,6 @@ Choose **Install update and restart** to download the matching package from the 
 
 ## Agent
 
-Select a server and choose **Update selected agent via SSH**. Enter the administrator login name. The terminal handles SSH prompts such as a password or one-time code and asks for sudo when it runs the installer. The connection uses the Wulfwall node's existing pinned host key. After the terminal closes, Settings checks the installed agent versions again.
+Select a server and choose **Update selected agent via SSH**. Enter the administrator login name and optionally select the SSH identity already authorized for that account. Leave the identity blank to use OpenSSH's default keys and your local SSH agent. Wulfwall remembers the login and identity path for each node. The terminal handles SSH prompts such as a key passphrase, password or one-time code and asks for sudo when it runs the installer. The connection uses the node's pinned host key. After the terminal closes, Settings checks the installed agent versions again.
 
 For manual transfer, **Save agent installer** generates a script from the running desktop build. Copy it to an already bootstrapped server and run `sudo sh wulfwall-agent-update.sh`. The update backs up the old helper files under `/var/lib/wulfwall/agent-updates` and replaces the helper scripts. It does not apply or reload firewall or proxy rules. Existing agent accounts, keys, access policies and Apache opt-in remain in place.

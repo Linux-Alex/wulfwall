@@ -10,6 +10,8 @@ All notable changes to Wulfwall are recorded here. The format follows
 
 - The desktop checks for updates at startup by default. Settings can install a verified
   Debian update through the system administrator prompt and reopen the same workspace.
+- Agent updates can reuse an administrator's SSH identity, with the login and identity
+  path remembered per node.
 
 ## [0.2.1] - 2026-12-29
 
