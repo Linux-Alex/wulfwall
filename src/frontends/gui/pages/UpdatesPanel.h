@@ -37,7 +37,7 @@ private:
     void installRelease(const QString &path, const std::shared_ptr<QTemporaryDir> &directory);
     void setDesktopBusy(bool busy);
     void checkAgents();
-    void updateAgent();
+    void updateAgent(bool reinstall);
     void updateSignedAgent(bool fromFile);
     void downloadSignedAgentRelease(const QString &nodeName, const std::shared_ptr<const transport::Channel> &channel);
     void sendSignedAgentUpdate(const QString &nodeName, const std::shared_ptr<const transport::Channel> &channel,
@@ -59,6 +59,7 @@ private:
     QWidget *m_agentActivity;
     QAction *m_updateAgent;
     QPushButton *m_updateSigned;
+    QPushButton *m_reinstallAgent;
     QAction *m_updateSignedFromFile;
     QWidget *m_signedActivity;
     QLabel *m_agentUpdateStatus;
@@ -72,6 +73,7 @@ private:
     bool m_startupCheckPending{false};
     bool m_installingDesktop{false};
     bool m_updatingSignedAgent{false};
+    bool m_adminAgentBusy{false};
 };
 
 } // namespace ww::gui

@@ -339,7 +339,8 @@ private:
     application::Workspace &m_workspace;
     ThemeManager &m_theme;
     QLabel *m_info{nullptr};
-    QScrollArea *m_scroller{nullptr};
+    QTabWidget *m_sections{nullptr};
+    QScrollArea *m_updatesSection{nullptr};
     UpdatesPanel *m_updates{nullptr};
 };
 

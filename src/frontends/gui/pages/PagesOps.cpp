@@ -35,6 +35,7 @@
 #include <QSignalBlocker>
 #include <QSplitter>
 #include <QTableWidget>
+#include <QTabBar>
 #include <QTabWidget>
 #include <QVBoxLayout>
 
@@ -767,47 +768,72 @@ SettingsPage::SettingsPage(application::Workspace &workspace, ThemeManager &them
 {
     Q_UNUSED(icons);
     auto *shell = new QVBoxLayout(this);
-    shell->setContentsMargins(0, 0, 0, 0);
-    m_scroller = new QScrollArea;
-    m_scroller->setFrameShape(QFrame::NoFrame);
-    m_scroller->setWidgetResizable(true);
-    auto *content = new QWidget;
-    m_scroller->setWidget(content);
-    shell->addWidget(m_scroller);
-    auto *layout = new QVBoxLayout(content);
-    layout->setContentsMargins(16, 14, 16, 14);
-    layout->setSpacing(12);
+    shell->setContentsMargins(18, 14, 18, 0);
+    shell->setSpacing(12);
     auto *header = new QLabel(pageTitle(PageId::Settings));
     header->setProperty("role", "pageTitle");
-    layout->addWidget(header);
+    shell->addWidget(header);
+    m_sections = new QTabWidget;
+    m_sections->setObjectName(QStringLiteral("SettingsSections"));
+    m_sections->setDocumentMode(true);
+    m_sections->tabBar()->setDrawBase(false);
+    shell->addWidget(m_sections, 1);
+    const auto addSection = [this](const QString &title, QScrollArea **section = nullptr) {
+        auto *scroller = new QScrollArea;
+        scroller->setFrameShape(QFrame::NoFrame);
+        scroller->setWidgetResizable(true);
+        auto *content = new QWidget;
+        scroller->setWidget(content);
+        auto *layout = new QVBoxLayout(content);
+        layout->setContentsMargins(1, 13, 1, 14);
+        layout->setSpacing(14);
+        m_sections->addTab(scroller, title);
+        if (section)
+            *section = scroller;
+        return layout;
+    };
+    const auto createForm = [](QGroupBox *group) {
+        auto *form = new QFormLayout(group);
+        form->setContentsMargins(14, 14, 14, 12);
+        form->setVerticalSpacing(9);
+        form->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+        return form;
+    };
+    auto *displaySection = addSection(tr("Appearance"));
+    auto *updatesSection = addSection(tr("Updates"), &m_updatesSection);
+    auto *workspaceSection = addSection(tr("Workspace"));
 
     const auto setDisplay = [this](const QString &key, const QVariant &value) {
         guiSettings().setValue(key, value);
         m_theme.apply(m_theme.mode(), m_theme.density());
     };
-    auto *appearance = new QGroupBox(QStringLiteral("Appearance"));
-    auto *appearanceLayout = new QFormLayout(appearance);
+    auto *appearance = new QGroupBox(tr("Interface"));
+    auto *appearanceLayout = createForm(appearance);
     auto *themeCombo = new QComboBox;
     for (const ThemeMode mode : {ThemeMode::Dark, ThemeMode::Light, ThemeMode::System})
         themeCombo->addItem(themeModeName(mode), static_cast<int>(mode));
     themeCombo->setCurrentIndex(themeCombo->findData(static_cast<int>(m_theme.mode())));
-    appearanceLayout->addRow(QStringLiteral("Theme"), themeCombo);
+    addComboIndicator(themeCombo);
+    appearanceLayout->addRow(tr("Theme"), themeCombo);
     auto *densityCombo = new QComboBox;
     for (const Density density : {Density::Comfortable, Density::Compact})
         densityCombo->addItem(densityName(density), static_cast<int>(density));
     densityCombo->setCurrentIndex(densityCombo->findData(static_cast<int>(m_theme.density())));
-    appearanceLayout->addRow(QStringLiteral("Information density"), densityCombo);
+    addComboIndicator(densityCombo);
+    appearanceLayout->addRow(tr("Information density"), densityCombo);
+    appearanceLayout->labelForField(densityCombo)->setMinimumWidth(132);
     auto *interfaceSize = new QComboBox;
     interfaceSize->addItem(tr("Follow information density"), 0);
     for (int size = 11; size <= 16; ++size)
         interfaceSize->addItem(tr("%1 px").arg(size), size);
     const auto savedInterfaceSize = guiSettings().value(QStringLiteral("ui/interfaceTextSize"), 0);
     interfaceSize->setCurrentIndex(qMax(0, interfaceSize->findData(savedInterfaceSize)));
+    addComboIndicator(interfaceSize);
     appearanceLayout->addRow(tr("Interface text size"), interfaceSize);
     connect(interfaceSize, &QComboBox::activated, this, [=](int index) {
         setDisplay(QStringLiteral("ui/interfaceTextSize"), interfaceSize->itemData(index));
     });
-    layout->addWidget(appearance);
+    displaySection->addWidget(appearance);
 
     connect(themeCombo, &QComboBox::currentIndexChanged, this, [this, themeCombo] {
         m_theme.setMode(static_cast<ThemeMode>(themeCombo->currentData().toInt()));
@@ -817,7 +843,7 @@ SettingsPage::SettingsPage(application::Workspace &workspace, ThemeManager &them
     });
 
     auto *tableDisplay = new QGroupBox(tr("Table display"));
-    auto *tableLayout = new QFormLayout(tableDisplay);
+    auto *tableLayout = createForm(tableDisplay);
     auto *textSize = new QComboBox;
     textSize->setObjectName(QStringLiteral("TableDisplayTextSize"));
     textSize->addItem(tr("Follow information density"), 0);
@@ -825,14 +851,19 @@ SettingsPage::SettingsPage(application::Workspace &workspace, ThemeManager &them
         textSize->addItem(tr("%1 px").arg(size), size);
     const auto settings = guiSettings();
     textSize->setCurrentIndex(qMax(0, textSize->findData(settings.value(QStringLiteral("ui/tableTextSize"), 0))));
+    addComboIndicator(textSize);
     tableLayout->addRow(tr("Text size"), textSize);
+    tableLayout->labelForField(textSize)->setMinimumWidth(132);
+    for (auto *combo : {themeCombo, densityCombo, interfaceSize, textSize})
+        combo->setMinimumWidth(220);
     auto *stripes = new QCheckBox(tr("Alternate row shading"));
     stripes->setChecked(settings.value(QStringLiteral("ui/alternateTableRows"), false).toBool());
     tableLayout->addRow(stripes);
     auto *grid = new QCheckBox(tr("Show table gridlines"));
     grid->setChecked(settings.value(QStringLiteral("ui/showTableGrid"), false).toBool());
     tableLayout->addRow(grid);
-    layout->addWidget(tableDisplay);
+    displaySection->addWidget(tableDisplay);
+    displaySection->addStretch(1);
     connect(textSize, &QComboBox::activated, this, [=](int index) {
         setDisplay(QStringLiteral("ui/tableTextSize"), textSize->itemData(index));
     });
@@ -843,20 +874,21 @@ SettingsPage::SettingsPage(application::Workspace &workspace, ThemeManager &them
         setDisplay(QStringLiteral("ui/showTableGrid"), enabled);
     });
 
-    auto *storage = new QGroupBox(QStringLiteral("Storage"));
-    auto *storageLayout = new QFormLayout(storage);
+    auto *storage = new QGroupBox(tr("Workspace database"));
+    auto *storageLayout = createForm(storage);
     m_info = new QLabel;
     m_info->setWordWrap(true);
+    m_info->setTextFormat(Qt::PlainText);
     m_info->setTextInteractionFlags(Qt::TextSelectableByMouse);
-    storageLayout->addRow(QStringLiteral("Database"), m_info);
+    storageLayout->addRow(tr("Location"), m_info);
     auto *backupRow = new QWidget;
     auto *backupLayout = new QHBoxLayout(backupRow);
     backupLayout->setContentsMargins(0, 0, 0, 0);
-    auto *backup = new QPushButton(QStringLiteral("Create backup..."));
+    auto *backup = new QPushButton(tr("Create backup…"));
     backupLayout->addWidget(backup);
     backupLayout->addStretch(1);
-    storageLayout->addRow(QStringLiteral("Maintenance"), backupRow);
-    layout->addWidget(storage);
+    storageLayout->addRow(backupRow);
+    workspaceSection->addWidget(storage);
 
     connect(backup, &QPushButton::clicked, this, [this] {
         const QString suggested =
@@ -876,18 +908,27 @@ SettingsPage::SettingsPage(application::Workspace &workspace, ThemeManager &them
                                  QStringLiteral("Wulfwall database backed up to\n%1").arg(path));
     });
 
-    auto *safety = new QGroupBox(QStringLiteral("Deployment safety"));
+    auto *safety = new QGroupBox(tr("Deployment safety"));
     auto *safetyLayout = new QVBoxLayout(safety);
+    safetyLayout->setContentsMargins(14, 14, 14, 12);
     auto *note = new QLabel(QStringLiteral(
         "The desktop can rehearse any node's policy in a sandbox. Applying rules to this "
         "workstation requires selecting the live backend and confirming that it is the target."));
     note->setWordWrap(true);
     note->setProperty("role", "dim");
     safetyLayout->addWidget(note);
-    layout->addWidget(safety);
+    workspaceSection->addWidget(safety);
+    workspaceSection->addStretch(1);
     m_updates = new UpdatesPanel(m_workspace);
-    layout->addWidget(m_updates);
-    layout->addStretch(1);
+    updatesSection->addWidget(m_updates);
+    updatesSection->addStretch(1);
+    m_sections->setCurrentIndex(qBound(0, settings.value(QStringLiteral("ui/settingsSection"), 0).toInt(),
+                                      m_sections->count() - 1));
+    connect(m_sections, &QTabWidget::currentChanged, this, [this](int index) {
+        guiSettings().setValue(QStringLiteral("ui/settingsSection"), index);
+        if (isVisible() && m_sections->currentWidget() == m_updatesSection)
+            m_updates->fetchInitialVersions();
+    });
 
     refresh();
 }
@@ -906,12 +947,14 @@ void SettingsPage::refresh()
 void SettingsPage::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
-    m_updates->fetchInitialVersions();
+    if (m_sections->currentWidget() == m_updatesSection)
+        m_updates->fetchInitialVersions();
 }
 
 void SettingsPage::showUpdates()
 {
-    m_scroller->ensureWidgetVisible(m_updates);
+    m_sections->setCurrentWidget(m_updatesSection);
+    m_updatesSection->verticalScrollBar()->setValue(0);
 }
 
 } // namespace ww::gui

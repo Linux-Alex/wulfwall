@@ -304,6 +304,22 @@ QTabBar::tab:hover:!selected {
     color: %%text%%;
     background: %%hover%%;
 }
+QTabWidget#SettingsSections::pane {
+    background: transparent;
+    border: none;
+    top: 0;
+}
+QTabWidget#SettingsSections QTabBar::tab {
+    border: 1px solid transparent;
+    border-radius: 6px;
+    margin-right: 5px;
+    padding: 7px 16px;
+}
+QTabWidget#SettingsSections QTabBar::tab:selected {
+    background: %%selection%%;
+    border-color: %%borderStrong%%;
+    color: %%selectionText%%;
+}
 
 /* --------------------------------------------------------------- tables -- */
 QTableView, QTreeView, QListView {

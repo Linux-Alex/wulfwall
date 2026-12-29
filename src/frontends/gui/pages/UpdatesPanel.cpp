@@ -144,9 +144,12 @@ UpdatesPanel::UpdatesPanel(application::Workspace &workspace, QWidget *parent)
 {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    auto *group = new QGroupBox(tr("Updates"));
-    layout->addWidget(group);
-    auto *form = new QFormLayout(group);
+    layout->setSpacing(14);
+    auto *desktop = new QGroupBox(tr("Desktop updates"));
+    layout->addWidget(desktop);
+    auto *form = new QFormLayout(desktop);
+    form->setContentsMargins(14, 14, 14, 12);
+    form->setVerticalSpacing(9);
     form->addRow(tr("Running desktop"), new QLabel(QCoreApplication::applicationVersion()));
     m_installed = new QLabel(tr("Checking installed package…"));
     form->addRow(tr("Installed package"), m_installed);
@@ -166,6 +169,7 @@ UpdatesPanel::UpdatesPanel(application::Workspace &workspace, QWidget *parent)
     m_download->setEnabled(false);
     auto *releases = new QPushButton(tr("Release notes"));
     auto *desktopRow = new QHBoxLayout;
+    desktopRow->setSpacing(8);
     desktopRow->addWidget(m_checkDesktop);
     desktopRow->addWidget(m_download);
     desktopRow->addWidget(releases);
@@ -179,24 +183,35 @@ UpdatesPanel::UpdatesPanel(application::Workspace &workspace, QWidget *parent)
     connect(m_download, &QPushButton::clicked, this, &UpdatesPanel::downloadRelease);
     connect(releases, &QPushButton::clicked, this, [] { QDesktopServices::openUrl(releasePage); });
 
+    auto *agents = new QGroupBox(tr("Server agents"));
+    layout->addWidget(agents);
+    auto *agentLayout = new QVBoxLayout(agents);
+    agentLayout->setContentsMargins(14, 14, 14, 12);
+    agentLayout->setSpacing(9);
+    auto *agentVersion = new QLabel(tr("Bundled agent %1").arg(transport::privileged::agentVersion()));
+    agentVersion->setProperty("role", "dim");
+    agentLayout->addWidget(agentVersion);
     m_agents = new QTableWidget(0, 2);
     m_agents->setObjectName(QStringLiteral("AgentVersions"));
     m_agents->setHorizontalHeaderLabels({tr("Firewall node"), tr("Installed agent")});
     m_agents->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
     m_agents->setColumnWidth(0, 210);
-    m_agents->setColumnWidth(1, 295);
+    m_agents->horizontalHeader()->setStretchLastSection(true);
     m_agents->verticalHeader()->hide();
     m_agents->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_agents->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_agents->setSelectionMode(QAbstractItemView::SingleSelection);
-    m_agents->setMinimumHeight(126);
-    form->addRow(m_agents);
+    agentLayout->addWidget(m_agents);
     auto *agentRow = new QHBoxLayout;
-    m_checkAgents = new QPushButton(tr("Check agent versions"));
+    agentRow->setSpacing(8);
+    m_checkAgents = new QPushButton(tr("Check versions"));
     m_updateSigned = new QPushButton(tr("Update agent"));
     m_updateSigned->setObjectName(QStringLiteral("UpdateSignedAgentButton"));
     m_updateSigned->setProperty("accent", true);
     m_updateSigned->setToolTip(tr("Install the latest signed release using the selected node’s existing agent connection."));
+    m_reinstallAgent = new QPushButton(tr("Reinstall agent…"));
+    m_reinstallAgent->setObjectName(QStringLiteral("ReinstallAgentButton"));
+    m_reinstallAgent->setToolTip(tr("Replace the selected node’s agent helpers with the bundled version."));
     auto *updateOptions = new QPushButton(tr("Agent options…"));
     auto *updateMenu = new QMenu(updateOptions);
     m_updateAgent = updateMenu->addAction(tr("Update through administrator SSH…"));
@@ -206,6 +221,7 @@ UpdatesPanel::UpdatesPanel(application::Workspace &workspace, QWidget *parent)
     auto *identities = updateMenu->addAction(tr("SSH identities…"));
     auto *setup = updateMenu->addAction(tr("One-click setup guide"));
     agentRow->addWidget(m_updateSigned);
+    agentRow->addWidget(m_reinstallAgent);
     agentRow->addWidget(updateOptions);
     m_signedActivity = new ActivityIndicator;
     m_signedActivity->hide();
@@ -216,20 +232,27 @@ UpdatesPanel::UpdatesPanel(application::Workspace &workspace, QWidget *parent)
     m_agentActivity->hide();
     agentRow->addWidget(m_agentActivity);
     agentRow->addWidget(m_checkAgents);
-    form->addRow(agentRow);
+    agentLayout->addLayout(agentRow);
     m_agentUpdateStatus = new QLabel;
     m_agentUpdateStatus->setWordWrap(true);
     m_agentUpdateStatus->setTextFormat(Qt::PlainText);
-    form->addRow(m_agentUpdateStatus);
-    form->addRow(tr("Bundled agent"), new QLabel(transport::privileged::agentVersion()));
+    agentLayout->addWidget(m_agentUpdateStatus);
+    auto *geography = new QGroupBox(tr("Geographic data"));
+    layout->addWidget(geography);
+    auto *dataLayout = new QHBoxLayout(geography);
+    dataLayout->setContentsMargins(14, 14, 14, 12);
+    auto *source = new QLabel(tr("Country and continent ranges from IPdeny"));
+    source->setWordWrap(true);
+    dataLayout->addWidget(source, 1);
     auto *refreshGeography = new QPushButton(tr("Refresh geographic IP ranges…"));
-    form->addRow(tr("Network objects"), refreshGeography);
+    dataLayout->addWidget(refreshGeography);
     connect(refreshGeography, &QPushButton::clicked, this, [this] {
         showGeographicObjects(this, m_workspace, true);
     });
     connect(m_agents, &QTableWidget::itemSelectionChanged, this, &UpdatesPanel::updateAgentButtons);
     connect(m_checkAgents, &QPushButton::clicked, this, &UpdatesPanel::checkAgents);
-    connect(m_updateAgent, &QAction::triggered, this, &UpdatesPanel::updateAgent);
+    connect(m_updateAgent, &QAction::triggered, this, [this] { updateAgent(false); });
+    connect(m_reinstallAgent, &QPushButton::clicked, this, [this] { updateAgent(true); });
     connect(m_updateSigned, &QPushButton::clicked, this, [this] { updateSignedAgent(false); });
     connect(m_updateSignedFromFile, &QAction::triggered, this, [this] { updateSignedAgent(true); });
     connect(updateOptions, &QPushButton::clicked, this, [updateOptions, updateMenu] {
@@ -474,6 +497,9 @@ void UpdatesPanel::refreshNodes()
     }
     if (m_agents->currentRow() < 0 && m_agents->rowCount() > 0)
         m_agents->selectRow(0);
+    const int visibleRows = qBound(2, m_agents->rowCount(), 6);
+    m_agents->setFixedHeight(m_agents->horizontalHeader()->sizeHint().height()
+                            + visibleRows * m_agents->verticalHeader()->defaultSectionSize() + 4);
     updateAgentButtons();
 }
 
@@ -488,9 +514,10 @@ void UpdatesPanel::updateAgentButtons()
 {
     const auto *node = selectedNode();
     const bool ready = node && !node->address.isEmpty() && !node->hostKeyFingerprint.isEmpty()
-        && !m_updateAgent->property("updating").toBool() && !m_updatingSignedAgent;
+        && !m_adminAgentBusy && !m_updatingSignedAgent;
     m_updateAgent->setEnabled(ready);
     m_updateSigned->setEnabled(ready);
+    m_reinstallAgent->setEnabled(ready);
     m_updateSignedFromFile->setEnabled(ready);
 }
 
@@ -577,7 +604,7 @@ void UpdatesPanel::saveInstaller()
 void UpdatesPanel::updateSignedAgent(bool fromFile)
 {
     const auto *selected = selectedNode();
-    if (!selected || m_updatingSignedAgent || m_updateAgent->property("updating").toBool())
+    if (!selected || m_updatingSignedAgent || m_adminAgentBusy)
         return;
     const auto node = *selected;
     QByteArray bundle;
@@ -717,16 +744,28 @@ void UpdatesPanel::finishSignedAgentUpdate(const QString &message, bool success)
         checkAgents();
 }
 
-void UpdatesPanel::updateAgent()
+void UpdatesPanel::updateAgent(bool reinstall)
 {
     const auto *selected = selectedNode();
-    if (!selected)
+    if (!selected || m_adminAgentBusy || m_updatingSignedAgent)
         return;
     const auto node = *selected;
+    const auto title = reinstall ? tr("Reinstall agent") : tr("Update agent");
     const auto knownHosts = application::NodeBootstrap::knownHostsPathFor(node.id);
     if (!QFileInfo(knownHosts).isFile()) {
-        QMessageBox::warning(this, tr("Update agent"), tr("The selected node has no pinned SSH host key file."));
+        QMessageBox::warning(this, title, tr("The selected node has no pinned SSH host key file."));
         return;
+    }
+    if (reinstall) {
+        QMessageBox confirm(QMessageBox::Question, tr("Reinstall agent on %1").arg(node.displayName),
+            tr("Back up and replace the agent helpers on %1 with %2? The firewall rules and the agent's SSH setup stay in place.")
+                .arg(node.displayName, transport::privileged::agentVersion()), QMessageBox::Cancel, this);
+        confirm.setTextFormat(Qt::PlainText);
+        auto *reinstallButton = confirm.addButton(tr("Reinstall agent"), QMessageBox::AcceptRole);
+        confirm.setDefaultButton(QMessageBox::Cancel);
+        confirm.exec();
+        if (confirm.clickedButton() != reinstallButton)
+            return;
     }
     const auto nodes = m_workspace.nodeList();
     const auto identity = chooseAdministratorSshIdentity(this, nodes, node, true);
@@ -740,39 +779,47 @@ void UpdatesPanel::updateAgent()
         terminal = QStandardPaths::findExecutable(QStringLiteral("x-terminal-emulator"));
     }
     if (terminal.isEmpty()) {
-        QMessageBox::warning(this, tr("Update agent"), tr("Open an SSH terminal manually and use the saved agent installer."));
+        QMessageBox::warning(this, title, tr("Install a terminal emulator to start the administrator SSH session."));
         return;
     }
     const auto directory = std::make_shared<QTemporaryDir>(QStringLiteral("/tmp/wulfwall-agent.XXXXXX"));
     if (!directory->isValid()) {
-        QMessageBox::warning(this, tr("Update agent"), directory->errorString());
+        QMessageBox::warning(this, title, directory->errorString());
         return;
     }
     const auto path = directory->path() + QStringLiteral("/update-via-ssh.sh");
-    const auto installer = transport::privileged::agentUpdateInstaller().toUtf8();
+    const auto mode = reinstall ? transport::privileged::AgentInstallMode::Reinstall
+                                : transport::privileged::AgentInstallMode::Update;
+    const auto installer = transport::privileged::agentUpdateInstaller(mode).toUtf8();
     const auto savedInstaller = core::Paths::writePrivateFile(directory->path() + QStringLiteral("/agent-update.sh"),
                                                               installer, QStringLiteral("agent installer"));
     const auto launcher = agentLauncher(node, identity->user, identity->path, directory->path(), installer);
     const auto savedLauncher = core::Paths::writePrivateFile(path, launcher.toUtf8(), QStringLiteral("agent launcher"));
     if (!savedInstaller || !savedLauncher) {
-        QMessageBox::warning(this, tr("Update agent"), savedInstaller ? savedLauncher.error().toString()
+        QMessageBox::warning(this, title, savedInstaller ? savedLauncher.error().toString()
                                                                       : savedInstaller.error().toString());
         return;
     }
 
     auto *process = new QProcess(this);
-    m_updateAgent->setProperty("updating", true);
+    m_adminAgentBusy = true;
+    m_signedActivity->show();
+    m_agentUpdateStatus->setText(tr("Follow the administrator prompts for %1 in the terminal.").arg(node.displayName));
     updateAgentButtons();
     connect(process, &QProcess::finished, this, [this, process, directory] {
-        m_updateAgent->setProperty("updating", false);
+        m_adminAgentBusy = false;
+        m_signedActivity->hide();
+        m_agentUpdateStatus->setText(tr("Administrator session closed. Checking agent versions."));
         updateAgentButtons();
         checkAgents();
         process->deleteLater();
     });
-    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
+    connect(process, &QProcess::errorOccurred, this, [this, process, title](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
-            QMessageBox::warning(this, tr("Update agent"), process->errorString());
-            m_updateAgent->setProperty("updating", false);
+            QMessageBox::warning(this, title, process->errorString());
+            m_adminAgentBusy = false;
+            m_signedActivity->hide();
+            m_agentUpdateStatus->setText(tr("Could not open the administrator terminal."));
             updateAgentButtons();
             process->deleteLater();
         }

@@ -207,7 +207,7 @@ is approved.
 | Logs | Application log (follow, clear, copy) and the audit trail table |
 | Revisions | Capture a revision, approve or reject it, compare two of them (compiled diff), restore one into the draft; the list shows number, state, summary and author. Approve is enabled only for a `validated` revision, Reject never for a `deployed` one |
 | Deployments | Deployment history with the recorded diff |
-| Settings | Theme, density, database path, backup, deployment-safety note |
+| Settings | **Appearance** for visual preferences, **Updates** for the desktop, agents and geographic data, **Workspace** for database backups and deployment safety |
 
 ## Accessibility and density
 

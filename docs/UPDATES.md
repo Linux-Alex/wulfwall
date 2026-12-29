@@ -34,6 +34,8 @@ Open **Settings → Updates → Agent options → SSH identities** to see routin
 
 Choose **Agent options → Update through administrator SSH**. The identity selector offers saved administrator identities and unassigned local keys. Use **Add key file** for a key kept elsewhere, or select **Use default keys and SSH agent**. Wulfwall remembers the login and identity path for each node. The terminal handles SSH prompts such as a key passphrase, password or one-time code and asks for sudo when it runs the installer. The connection uses the node's pinned host key. After the terminal closes, Settings checks the installed agent versions again.
 
+To repair a bootstrapped agent, open **Settings → Updates**, select the server under **Server agents**, and choose **Reinstall agent**. Confirm the bundled version and open the administrator SSH session. Reinstall backs up existing helpers and replaces them, even if a helper is missing. The existing account, SSH key, host pin, firewall rules and proxy settings stay in place.
+
 For manual transfer, **Save agent installer** generates a script from the running desktop build. Copy it to an already bootstrapped server and run `sudo sh wulfwall-agent-update.sh`. Agent updates back up the old helper files under `/var/lib/wulfwall-agent-updates` before replacing them. The firewall and proxy configuration stay active during installation.
 
 ## Geographic IP ranges

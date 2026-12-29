@@ -16,9 +16,11 @@ All notable changes to Wulfwall are recorded here. The format follows
   existing agent SSH connection with server-side signature and version checks.
 - Browse and refresh IPv4 and IPv6 prefixes for countries and continents. Geographic
   objects can be used in nftables access policy drafts.
+- Reinstall the bundled agent helpers on a selected server through administrator SSH.
 
 ### Changed
 
+- Settings groups appearance, updates and workspace maintenance into separate tabs.
 - The geographic object browser shows saved regions, IP family counts, and whether
   IPdeny has newer data. Select several regions to add them together.
 - Topology opens with a grid of firewall nodes. Open a node to inspect its interfaces
