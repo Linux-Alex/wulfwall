@@ -21,52 +21,83 @@ namespace ww::gui {
 
 void NodesPage::addNode()
 {
+    domain::Node node;
+    node.id = core::newUuid();
+    node.sshUser = QStringLiteral("wulfwall-agent");
+    node.environment = domain::NodeEnvironment::Production;
+    editNodeDetails(node, true);
+}
+
+void NodesPage::editNode()
+{
+    const auto *selected = m_table->item(m_table->currentRow(), 0);
+    if (!selected)
+        return;
+    if (const auto *node = m_workspace.findNode(core::uuidFromStringOrNil(selected->data(Qt::UserRole).toString())))
+        editNodeDetails(*node, false);
+}
+
+void NodesPage::editNodeDetails(domain::Node node, bool creating)
+{
     QDialog dialog(this);
-    dialog.setWindowTitle(tr("Add firewall"));
+    dialog.setWindowTitle(creating ? tr("Add firewall") : tr("Edit firewall"));
     auto *layout = new QFormLayout(&dialog);
-    auto *name = new QLineEdit;
-    auto *address = new QLineEdit;
+    auto *name = new QLineEdit(node.displayName);
+    auto *address = new QLineEdit(node.address);
     auto *port = new QSpinBox;
     port->setRange(1, 65535);
-    port->setValue(22);
+    port->setValue(node.sshPort == 0 ? 22 : node.sshPort);
     auto *environment = new QComboBox;
     for (const auto value : domain::nodeEnvironmentTable.values())
         environment->addItem(domain::nodeEnvironmentTable.labelOf(value), value);
-    environment->setCurrentIndex(environment->findData(static_cast<int>(domain::NodeEnvironment::Production)));
+    environment->setCurrentIndex(environment->findData(static_cast<int>(node.environment)));
     layout->addRow(tr("Name"), name);
-    layout->addRow(tr("SSH host or IP"), address);
-    layout->addRow(tr("SSH port"), port);
+    if (node.isLocal) {
+        address->hide();
+        port->hide();
+    } else {
+        layout->addRow(tr("SSH host or IP"), address);
+        layout->addRow(tr("SSH port"), port);
+    }
     layout->addRow(tr("Environment"), environment);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
     layout->addRow(buttons);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    core::Uuid newNode;
+    const auto original = node;
     connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
-        domain::Node node;
-        node.id = core::newUuid();
         node.displayName = name->text().trimmed();
-        node.address = address->text().trimmed();
-        node.sshPort = static_cast<quint16>(port->value());
-        node.sshUser = QStringLiteral("wulfwall-agent");
+        if (!node.isLocal) {
+            node.address = address->text().trimmed();
+            node.sshPort = static_cast<quint16>(port->value());
+        }
         node.environment = static_cast<domain::NodeEnvironment>(environment->currentData().toInt());
-        if (node.address.isEmpty() || node.displayName.isEmpty()) {
-            QMessageBox::warning(&dialog, tr("Add firewall"), tr("Enter a name and SSH host or IP."));
+        if (node.displayName.isEmpty() || (!node.isLocal && node.address.isEmpty())) {
+            QMessageBox::warning(&dialog, dialog.windowTitle(), tr("Enter a name and a valid target address."));
             return;
         }
-        const auto status = m_workspace.mutate(QStringLiteral("node.add"), node.displayName,
-            [&] { return m_workspace.nodes().insert(node); }, application::WorkspaceChange::Nodes);
+        if (!creating && !node.isLocal && (original.address != node.address || original.sshPort != node.sshPort)) {
+            if (QMessageBox::question(&dialog, tr("Change SSH endpoint"),
+                tr("Reconnect the agent to verify the new endpoint after saving."),
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+                return;
+            node.hostKeyFingerprint.clear();
+            node.connection = domain::ConnectionState::Unknown;
+        }
+        const auto status = m_workspace.mutate(
+            creating ? QStringLiteral("node.add") : QStringLiteral("node.update"), node.displayName,
+            [&] { return creating ? m_workspace.nodes().insert(node) : m_workspace.nodes().update(node); },
+            application::WorkspaceChange::Nodes);
         if (!status) {
-            QMessageBox::warning(&dialog, tr("Add firewall"), status.error().toString());
+            QMessageBox::warning(&dialog, dialog.windowTitle(), status.error().toString());
             return;
         }
-        newNode = node.id;
         dialog.accept();
     });
     if (dialog.exec() != QDialog::Accepted)
         return;
     refresh();
     for (int row = 0; row < m_table->rowCount(); ++row) {
-        if (m_table->item(row, 0)->data(Qt::UserRole).toString() == core::uuidToString(newNode)) {
+        if (m_table->item(row, 0)->data(Qt::UserRole).toString() == core::uuidToString(node.id)) {
             m_table->selectRow(row);
             break;
         }

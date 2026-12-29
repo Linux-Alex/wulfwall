@@ -1,6 +1,7 @@
 // Wulfwall — topology, nodes, discovery and monitoring pages.
 // SPDX-License-Identifier: MIT
 #include "pages/Pages.h"
+#include "pages/ServerOperations.h"
 #include "gui/ComboIndicator.h"
 #include "FirewallReview.h"
 #include "ActivityIndicator.h"
@@ -486,12 +487,15 @@ NodesPage::NodesPage(application::Workspace &workspace, ThemeManager &theme,
 
     auto *buttonRow = new QHBoxLayout;
     auto *add = new QPushButton(tr("Add firewall…"));
+    auto *edit = new QPushButton(tr("Edit firewall…"));
     auto *connectAgent = new QPushButton(tr("Connect agent…"));
     auto *review = new QPushButton(tr("Firewall review…"));
     buttonRow->addWidget(add);
+    buttonRow->addWidget(edit);
     buttonRow->addWidget(connectAgent);
     buttonRow->addWidget(review);
     connect(add, &QPushButton::clicked, this, &NodesPage::addNode);
+    connect(edit, &QPushButton::clicked, this, &NodesPage::editNode);
     connect(connectAgent, &QPushButton::clicked, this, &NodesPage::connectAgent);
     connect(review, &QPushButton::clicked, this, [this] {
         const auto *selected = m_table->item(m_table->currentRow(), 0);
@@ -698,6 +702,21 @@ DiscoveryPage::DiscoveryPage(application::Workspace &workspace, ThemeManager &th
         actions->addStretch();
         layout->addLayout(actions);
         connect(sources, &QPushButton::clicked, this, &DiscoveryPage::manageDiscoverySources);
+    }
+    if (m_section == PageId::Monitoring) {
+        auto *actions = new QHBoxLayout;
+        auto *monitor = new QPushButton(tr("System monitor…"));
+        auto *services = new QPushButton(tr("Services…"));
+        actions->addWidget(monitor);
+        actions->addWidget(services);
+        actions->addStretch();
+        layout->addLayout(actions);
+        connect(monitor, &QPushButton::clicked, this, [this] {
+            showSystemMonitor(m_workspace, m_nodeId, this);
+        });
+        connect(services, &QPushButton::clicked, this, [this] {
+            showServiceManager(m_workspace, m_nodeId, this);
+        });
     }
     if (m_scan) {
         connect(m_scan, &QPushButton::clicked, this, [this] {

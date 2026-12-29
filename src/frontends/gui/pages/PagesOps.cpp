@@ -1,6 +1,7 @@
 // Wulfwall — logs, revisions, deployments and settings pages.
 // SPDX-License-Identifier: MIT
 #include "pages/Pages.h"
+#include "pages/ServerOperations.h"
 #include "gui/ComboIndicator.h"
 #include "pages/UpdatesPanel.h"
 
@@ -84,6 +85,7 @@ LogsPage::LogsPage(application::Workspace &workspace, ThemeManager &theme,
     layout->addWidget(header);
 
     auto *tabs = new QTabWidget;
+    m_tabs = tabs;
 
     auto *logTab = new QWidget;
     auto *logLayout = new QVBoxLayout(logTab);
@@ -139,6 +141,25 @@ LogsPage::LogsPage(application::Workspace &workspace, ThemeManager &theme,
             appendLogEntry(entry);
     }
     refresh();
+}
+
+void LogsPage::setNode(const core::Uuid &nodeId)
+{
+    if (m_serverLogs && m_logNode == nodeId)
+        return;
+    m_logNode = nodeId;
+    const int previousIndex = m_serverLogs ? m_tabs->indexOf(m_serverLogs) : -1;
+    const bool wasSelected = m_tabs->currentIndex() == previousIndex;
+    if (m_serverLogs) {
+        m_tabs->removeTab(previousIndex);
+        m_serverLogs->deleteLater();
+    }
+    m_serverLogs = nodeId.isNull()
+        ? static_cast<QWidget *>(new QLabel(tr("Select a firewall node to read its logs.")))
+        : createServerLogs(m_workspace, nodeId);
+    const int tab = m_tabs->addTab(m_serverLogs, tr("Server logs"));
+    if (wasSelected)
+        m_tabs->setCurrentIndex(tab);
 }
 
 void LogsPage::appendLogEntry(const core::LogEntry &entry)

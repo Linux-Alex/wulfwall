@@ -121,6 +121,8 @@ signals:
 private:
     void updateDetails();
     void addNode();
+    void editNode();
+    void editNodeDetails(domain::Node node, bool creating);
     void connectAgent();
 
     application::Workspace &m_workspace;
@@ -157,6 +159,7 @@ public:
     LogsPage(application::Workspace &workspace, ThemeManager &theme, const IconProvider &icons,
              QWidget *parent = nullptr);
     void refresh();
+    void setNode(const core::Uuid &nodeId);
 
 public slots:
     void appendLogEntry(const ww::core::LogEntry &entry);
@@ -164,6 +167,9 @@ public slots:
 private:
     application::Workspace &m_workspace;
     QPlainTextEdit *m_output{nullptr};
+    QTabWidget *m_tabs{nullptr};
+    QWidget *m_serverLogs{nullptr};
+    core::Uuid m_logNode;
     QTableWidget *m_audit{nullptr};
     bool m_follow{true};
 };
