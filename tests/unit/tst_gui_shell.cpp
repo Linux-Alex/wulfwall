@@ -14,6 +14,8 @@
 #include "gui/Theme.h"
 #include "gui/UndoBridge.h"
 #include "gui/models/ObjectLibraryModel.h"
+#include "gui/GuiSettings.h"
+#include "gui/pages/ServerOperations.h"
 #include "delegates/ObjectChipsDelegate.h"
 #include "dialogs/Dialogs.h"
 #include "gui/models/PolicyTableModel.h"
@@ -35,6 +37,8 @@
 #include <QDialogButtonBox>
 #include <QPushButton>
 #include <QTimer>
+#include <QTemporaryFile>
+#include <QDir>
 #include <QListWidget>
 #include <QMimeData>
 #include <QPlainTextEdit>
@@ -98,6 +102,8 @@ private slots:
     void objectFilterBannerRestoresRules();
     void doubleClickOpensRuleProperties();
     void rulePropertiesPreserveDescriptionBackedComments();
+    void serverLogFilesReadThroughTheSelectedNode();
+    void deletingPolicyRequiresItsName();
     void chipLabelsAreFullyLaidOut();
     void historyPagesShowSelectedRecords();
     void deployDialogGatesTheLiveBackend();
@@ -841,6 +847,82 @@ void TestGuiShell::rulePropertiesPreserveDescriptionBackedComments()
     buttons->button(QDialogButtonBox::Ok)->click();
     QCOMPARE(dialog.result().description, QStringLiteral("Updated note"));
     QVERIFY(dialog.result().comment.isEmpty());
+}
+
+void TestGuiShell::serverLogFilesReadThroughTheSelectedNode()
+{
+    auto &workspace = *m_fixture->workspace();
+    core::Uuid local;
+    for (const auto &node : workspace.nodeList()) {
+        if (node.isLocal)
+            local = node.id;
+    }
+    QVERIFY(!local.isNull());
+    QTemporaryFile log;
+    QVERIFY(log.open());
+    QVERIFY(log.write("test log entry\n") > 0);
+    QVERIFY(log.flush());
+    auto settings = guiSettings();
+    const auto key = QStringLiteral("serverLogs/") + core::uuidToString(local);
+    settings.setValue(key, QStringList{log.fileName()});
+    const std::unique_ptr<QWidget> viewer(createServerLogs(workspace, local));
+    auto *source = viewer->findChild<QComboBox *>();
+    auto *text = viewer->findChild<QPlainTextEdit *>();
+    QVERIFY(source && text);
+    QCOMPARE(source->findData(log.fileName()), 1);
+    source->setCurrentIndex(1);
+    bool read = false;
+    for (auto *button : viewer->findChildren<QPushButton *>()) {
+        if (button->text() == QStringLiteral("Read logs")) {
+            button->click();
+            read = true;
+            break;
+        }
+    }
+    settings.remove(key);
+    QVERIFY(read);
+    QVERIFY(text->toPlainText().contains(QStringLiteral("test log entry")));
+}
+
+void TestGuiShell::deletingPolicyRequiresItsName()
+{
+    ww::test::TempWorkspace fixture(true);
+    QVERIFY(fixture.isValid());
+    auto &workspace = *fixture.workspace();
+    MainWindow window(workspace);
+    auto *navigation = window.findChild<QListWidget *>(QStringLiteral("NavigationList"));
+    for (int i = 0; i < navigation->count(); ++i)
+        if (navigation->item(i)->text() == QStringLiteral("Access policies"))
+            navigation->setCurrentRow(i);
+    auto *editor = window.findChild<PolicyEditorPage *>();
+    const auto id = workspace.policyId();
+    const auto name = workspace.policy().name;
+    QVERIFY(editor && !id.isNull());
+    bool guarded = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dialog)
+            return;
+        auto *phrase = dialog->findChild<QLineEdit *>(QStringLiteral("PolicyDeleteConfirmation"));
+        auto *remove = dialog->findChild<QPushButton *>(QStringLiteral("ConfirmAccessPolicyDelete"));
+        if (!phrase || !remove) {
+            dialog->reject();
+            return;
+        }
+        phrase->setText(name + QLatin1Char('!'));
+        guarded = !remove->isEnabled();
+        phrase->setText(name);
+        if (remove->isEnabled())
+            remove->click();
+        else
+            dialog->reject();
+    });
+    emit editor->deletePolicyRequested();
+    QVERIFY(guarded);
+    QVERIFY(!workspace.policies().load(id));
+    QVERIFY(workspace.policyId() != id);
+    const QDir backups(core::Paths::artifactsDir());
+    QVERIFY(!backups.entryList({QStringLiteral("before-policy-delete-*.wwdb")}, QDir::Files).isEmpty());
 }
 
 void TestGuiShell::chipLabelsAreFullyLaidOut()

@@ -182,7 +182,13 @@ void showSystemMonitor(application::Workspace &workspace, const core::Uuid &node
     auto *summary = new QLabel;
     summary->setTextFormat(Qt::PlainText);
     summary->setWordWrap(true);
-    layout->addWidget(summary);
+    summary->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    auto *summaryRow = new QHBoxLayout;
+    auto *activity = new ActivityIndicator;
+    activity->hide();
+    summaryRow->addWidget(activity, 0, Qt::AlignTop);
+    summaryRow->addWidget(summary, 1);
+    layout->addLayout(summaryRow);
     auto *processes = new QTableWidget(0, 5);
     processes->setHorizontalHeaderLabels({tr("PID"), tr("User"), tr("CPU %"), tr("Memory %"), tr("Process")});
     processes->horizontalHeader()->setStretchLastSection(true);
@@ -203,7 +209,9 @@ void showSystemMonitor(application::Workspace &workspace, const core::Uuid &node
         if (watcher->isRunning())
             return;
         reload->setEnabled(false);
-        summary->setToolTip(tr("Reading current system activity…"));
+        activity->show();
+        if (summary->text().isEmpty())
+            summary->setText(tr("Reading current system activity…"));
         watcher->setFuture(QtConcurrent::run([target] {
             return read(*target, QStringLiteral("sh"), {QStringLiteral("-c"),
                 QStringLiteral("LC_ALL=C; export LC_ALL; uptime; free -h; printf '\n--processes--\n'; "
@@ -212,10 +220,11 @@ void showSystemMonitor(application::Workspace &workspace, const core::Uuid &node
     };
     QObject::connect(watcher, &QFutureWatcher<core::Result<QString>>::finished, &dialog, [=] {
         reload->setEnabled(true);
-        summary->setToolTip(QString());
+        activity->hide();
         const auto data = watcher->result();
         if (!data) {
             summary->setText(data.error().toString());
+            processes->setRowCount(0);
             return;
         }
         const auto marker = QStringLiteral("\n--processes--\n");
@@ -321,7 +330,8 @@ void showServiceManager(application::Workspace &workspace, const core::Uuid &nod
     QObject::connect(filter, &QLineEdit::textChanged, &dialog, applyFilter);
     QObject::connect(reload, &QPushButton::clicked, &dialog, refresh);
     QObject::connect(manage, &QPushButton::clicked, &dialog, [&] {
-        const auto *item = services->item(services->currentRow(), 0);
+        const int row = services->currentRow();
+        const auto *item = row >= 0 && !services->isRowHidden(row) ? services->item(row, 0) : nullptr;
         runServiceAction(&dialog, node, item ? item->text() : QString());
     });
     QTimer::singleShot(0, &dialog, refresh);

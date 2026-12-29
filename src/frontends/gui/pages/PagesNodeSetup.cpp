@@ -43,8 +43,8 @@ void NodesPage::editNodeDetails(domain::Node node, bool creating)
     dialog.setWindowTitle(creating ? tr("Add firewall") : tr("Edit firewall"));
     auto *layout = new QFormLayout(&dialog);
     auto *name = new QLineEdit(node.displayName);
-    auto *address = new QLineEdit(node.address);
-    auto *port = new QSpinBox;
+    auto *address = new QLineEdit(node.address, &dialog);
+    auto *port = new QSpinBox(&dialog);
     port->setRange(1, 65535);
     port->setValue(node.sshPort == 0 ? 22 : node.sshPort);
     auto *environment = new QComboBox;

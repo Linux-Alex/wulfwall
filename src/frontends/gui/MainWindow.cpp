@@ -894,10 +894,12 @@ void MainWindow::deleteAccessPolicy()
     auto *prompt = new QLabel(tr("Type the policy name to confirm."));
     layout->addWidget(prompt);
     auto *confirmation = new QLineEdit;
+    confirmation->setObjectName(QStringLiteral("PolicyDeleteConfirmation"));
     prompt->setBuddy(confirmation);
     layout->addWidget(confirmation);
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
     auto *remove = buttons->addButton(tr("Delete policy"), QDialogButtonBox::DestructiveRole);
+    remove->setObjectName(QStringLiteral("ConfirmAccessPolicyDelete"));
     remove->setAutoDefault(false);
     remove->setEnabled(false);
     layout->addWidget(buttons);
