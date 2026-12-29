@@ -73,7 +73,7 @@ A successful `debug` configure prints a summary worth checking:
 -- Wulfwall core: 106 source files
 -- Wulfwall resources: 86 files
 
--- Wulfwall 0.2.0 - Unified Network Security Management
+-- Wulfwall 0.2.1 - Unified Network Security Management
 --   build type ......... Debug
 --   compiler ........... GNU 15.2.0
 --   Qt ................. 6.10.2

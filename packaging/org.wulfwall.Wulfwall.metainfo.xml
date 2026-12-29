@@ -27,6 +27,12 @@
     <binary>wulfwall</binary>
   </provides>
   <releases>
+    <release version="0.2.1" date="2026-12-29">
+      <description>
+        <p>Adds node onboarding, configurable Caddy and WireGuard discovery, and server monitoring, services, and logs.</p>
+        <p>Improves deployment review, policy editing, and desktop appearance settings.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-28">
       <description>
         <p>Adds firewall-scoped workspaces, Apache site management, and desktop and agent updates.</p>

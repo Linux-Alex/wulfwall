@@ -44,7 +44,7 @@ Use an `ubuntu:26.04` container to exercise the packaged applications.
 
 ```bash
 docker run --rm -v "$PWD/build/release:/pkg:ro" ubuntu:26.04 bash -c '
-    apt-get update -qq && apt-get install -y /pkg/wulfwall_0.2.0_amd64.deb
+    apt-get update -qq && apt-get install -y /pkg/wulfwall_0.2.1_amd64.deb
     wulfwall --version
     WULFWALL_DATA_DIR=/tmp/ww wulfwall status
     QT_QPA_PLATFORM=offscreen wulfwall-gui --capture-pages /tmp/pages

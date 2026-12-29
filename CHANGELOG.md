@@ -6,6 +6,43 @@ All notable changes to Wulfwall are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-29
+
+### Added
+
+- Add and edit firewall nodes from the desktop. Browse remote paths to connect Caddy
+  and WireGuard installations, including Docker bind mounts and custom locations.
+- Discover Caddy sites by hostname and group them by proxy instance. Add, edit, or
+  remove sites in a draft Caddyfile, then validate and export the draft.
+- Monitor node resources and processes with sortable columns, a process tree, full
+  command lines, and guarded terminate and kill actions. Browse system and user
+  systemd units, view terminal-style status, and manage services through an
+  authenticated terminal session.
+- Read the systemd journal and connected server log files in the desktop.
+- Customize interface text size and table font size, alternating rows, and grid lines.
+  The Help menu opens the online documentation.
+
+### Changed
+
+- Review live nftables rules and deployment results in the desktop. Deployment checks
+  that the running rules still match the reviewed state before applying changes.
+- Import and export workspaces from the desktop with a preview of ignored node records
+  and missing policy bindings. Deleting an access policy table requires explicit
+  confirmation and creates a local backup.
+- Access policy toolbars expose undo and redo. Object group editing makes members easier
+  to find and shows which groups reference the selected object. Network object categories
+  can be expanded or collapsed together.
+- Revision actions have their own toolbar. Remote requests show activity while they run.
+  The demo workspace has more complete policy, discovery, and deployment examples.
+
+### Fixed
+
+- Double-clicking a rule name opens Rule Properties without starting a second inline
+  name editor. Rule Properties shows comments saved by older versions.
+- Systemd inventory handles whitespace-delimited output, and WireGuard peer metrics
+  stay associated with the interface that reported them.
+- Checkbox ticks render clearly, and policy object chips honor table row colors.
+
 ## [0.2.0] - 2026-12-28
 
 ### Added

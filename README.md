@@ -100,7 +100,7 @@ ctest --preset debug          # 18 test entries
 ./build/debug/src/frontends/gui/wulfwall-gui           # desktop application
 ./build/debug/src/frontends/cli/wulfwall status        # command line
 
-bash scripts/build-deb.sh     # ./build/release/wulfwall_0.2.0_amd64.deb
+bash scripts/build-deb.sh     # ./build/release/wulfwall_0.2.1_amd64.deb
 ```
 
 A fresh database is seeded with a demonstration environment built from documentation

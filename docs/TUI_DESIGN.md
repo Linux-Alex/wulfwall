@@ -2,7 +2,7 @@
 
 ## Status
 
-The terminal frontend is **not included** in the 0.2.0 Debian package.
+The terminal frontend is **not included** in the Debian package.
 
 `WULFWALL_BUILD_TUI` defaults to `OFF`, and the reference system does not have
 FTXUI installed (`libftxui-dev` 5.0.0 exists in the distribution repository but
