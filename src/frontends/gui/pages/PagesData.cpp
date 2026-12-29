@@ -184,10 +184,10 @@ private:
 /// A topology box that can be dragged, selected and exported.
 class TopologyItem : public QGraphicsItem {
 public:
-    TopologyItem(QString title, QString subtitle, QString detail, QColor accent, const ThemeTokens &tokens,
+    TopologyItem(QString title, QString subtitle, QString detail, const ThemeTokens &tokens,
                  QSizeF size, QIcon icon, bool discovered)
         : m_title(std::move(title)), m_subtitle(std::move(subtitle)), m_detail(std::move(detail)),
-          m_accent(std::move(accent)), m_tokens(tokens), m_icon(std::move(icon)), m_discovered(discovered),
+          m_tokens(tokens), m_icon(std::move(icon)), m_discovered(discovered),
           m_rect(QPointF{}, size)
     {
         setFlag(QGraphicsItem::ItemIsMovable, true);
@@ -218,7 +218,7 @@ public:
         painter->setBrush(m_tokens.surfaceAlt);
         painter->drawRoundedRect(QRectF(13, center - 16, 32, 32), 7, 7);
         m_icon.paint(painter, QRect(19, center - 10, 20, 20));
-        painter->setBrush(m_accent);
+        painter->setBrush(m_discovered ? m_tokens.accent : m_tokens.textFaint);
         painter->drawEllipse(QPointF(m_rect.width() - 13, 13), 3.5, 3.5);
         QFont titleFont = painter->font();
         titleFont.setBold(true);
@@ -228,7 +228,10 @@ public:
         painter->drawText(QRect(55, center - 21, textWidth, 22), Qt::AlignLeft | Qt::AlignVCenter,
                           painter->fontMetrics().elidedText(m_title, Qt::ElideRight, textWidth));
         titleFont.setBold(false);
-        titleFont.setPointSizeF(std::max(6.5, titleFont.pointSizeF() - 1.5));
+        if (titleFont.pixelSize() > 0)
+            titleFont.setPixelSize(std::max(11, titleFont.pixelSize() - 1));
+        else
+            titleFont.setPointSizeF(std::max(8.5, titleFont.pointSizeF() - 1.0));
         painter->setFont(titleFont);
         painter->setPen(isSelected() ? m_tokens.selectionText : m_tokens.textDim);
         painter->drawText(QRect(55, center + 1, textWidth, 19), Qt::AlignLeft | Qt::AlignVCenter,
@@ -260,7 +263,6 @@ private:
     QString m_title;
     QString m_subtitle;
     QString m_detail;
-    QColor m_accent;
     ThemeTokens m_tokens;
     QIcon m_icon;
     bool m_discovered{true};
@@ -400,7 +402,7 @@ void TopologyPage::rebuildScene(bool resetLayout)
     const auto addCard = [&](const QString &key, const QString &title, const QString &subtitle,
                              const QString &detail, const QString &icon, const QColor &accent,
                              QPointF position, QSizeF size, bool discovered = true) {
-        auto *item = new TopologyItem(title, subtitle, detail, accent, tokens, size,
+        auto *item = new TopologyItem(title, subtitle, detail, tokens, size,
                                       m_icons.icon(icon, accent, 20), discovered);
         item->setData(0, key);
         item->setPos(positions.value(key, position));
