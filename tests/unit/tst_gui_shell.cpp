@@ -21,6 +21,7 @@
 #include "gui/models/PolicyTableModel.h"
 #include "pages/Pages.h"
 #include "pages/PolicyEditorPage.h"
+#include "pages/SshIdentities.h"
 #include "pages/UpdatesPanel.h"
 
 #include <QAbstractButton>
@@ -90,6 +91,7 @@ private slots:
     void lightThemeStaysLegible();
     void tableDisplayPreferencesUpdateWorkspace();
     void desktopStartupUpdatePreferencePersists();
+    void sshIdentitiesShowNodeAndPurpose();
     void dockTitleButtonsAreClickable();
     void objectLibraryOffersSearch();
     void objectLibraryShowsIcons();
@@ -408,6 +410,58 @@ void TestGuiShell::desktopStartupUpdatePreferencePersists()
     auto *reenabledCheck = reenabled.findChild<QCheckBox *>(name);
     QVERIFY(reenabledCheck);
     QVERIFY(reenabledCheck->isChecked());
+}
+
+void TestGuiShell::sshIdentitiesShowNodeAndPurpose()
+{
+    QTemporaryFile routine;
+    QTemporaryFile administrator;
+    QVERIFY(routine.open());
+    QVERIFY(administrator.open());
+    domain::Node node;
+    node.id = core::newUuid();
+    node.displayName = QStringLiteral("Test firewall");
+    node.sshUser = QStringLiteral("wulfwall-agent");
+    node.identityFile = routine.fileName();
+    auto settings = guiSettings();
+    const auto group = QStringLiteral("updates/agent/") + core::uuidToString(node.id);
+    settings.setValue(group + QStringLiteral("/user"), QStringLiteral("operator"));
+    settings.setValue(group + QStringLiteral("/identityFile"), administrator.fileName());
+    settings.sync();
+
+    QStringList managementRow;
+    QStringList administratorRow;
+    QTimer::singleShot(0, m_window.get(), [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (auto *table = dialog->findChild<QTableWidget *>(QStringLiteral("SshIdentityLibrary"));
+            table && table->rowCount() >= 2) {
+            for (int column = 0; column < 4; ++column) {
+                managementRow << table->item(0, column)->text();
+                administratorRow << table->item(1, column)->text();
+            }
+        }
+        dialog->reject();
+    });
+    showSshIdentities(m_window.get(), {node}, &node);
+    QCOMPARE(managementRow, (QStringList{node.displayName, QStringLiteral("Routine management"),
+                                       node.sshUser, QFileInfo(routine.fileName()).fileName()}));
+    QCOMPARE(administratorRow, (QStringList{node.displayName, QStringLiteral("Agent updates"),
+                                           QStringLiteral("operator"), QFileInfo(administrator.fileName()).fileName()}));
+
+    QString selectedIdentity;
+    int routineIndex = 0;
+    QTimer::singleShot(0, m_window.get(), [&] {
+        auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (auto *choices = dialog->findChild<QComboBox *>(QStringLiteral("AdministratorIdentityChoices"))) {
+            selectedIdentity = choices->currentData().toString();
+            routineIndex = choices->findData(routine.fileName());
+        }
+        dialog->reject();
+    });
+    QVERIFY(!chooseAdministratorSshIdentity(m_window.get(), {node}, node, true));
+    QCOMPARE(selectedIdentity, administrator.fileName());
+    QCOMPARE(routineIndex, -1);
+    settings.remove(group);
 }
 
 void TestGuiShell::dockTitleButtonsAreClickable()

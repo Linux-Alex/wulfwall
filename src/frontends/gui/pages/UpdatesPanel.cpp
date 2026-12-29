@@ -1,6 +1,7 @@
 // Wulfwall — desktop releases and node agent versions.
 // SPDX-License-Identifier: MIT
 #include "pages/UpdatesPanel.h"
+#include "pages/SshIdentities.h"
 
 #include "application/NodeBootstrap.h"
 #include "core/Paths.h"
@@ -13,9 +14,6 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDesktopServices>
-#include <QDialog>
-#include <QDialogButtonBox>
-#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -26,7 +24,6 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
-#include <QLineEdit>
 #include <QMessageBox>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -182,6 +179,7 @@ UpdatesPanel::UpdatesPanel(application::Workspace &workspace, QWidget *parent)
     auto *agentRow = new QHBoxLayout;
     m_checkAgents = new QPushButton(tr("Check agent versions"));
     m_updateAgent = new QPushButton(tr("Update selected agent via SSH…"));
+    auto *identities = new QPushButton(tr("SSH identities…"));
     auto *exportAgent = new QPushButton(tr("Save agent installer…"));
     agentRow->addWidget(m_checkAgents);
     m_agentActivity = new ActivityIndicator;
@@ -189,6 +187,7 @@ UpdatesPanel::UpdatesPanel(application::Workspace &workspace, QWidget *parent)
     m_agentActivity->hide();
     agentRow->addWidget(m_agentActivity);
     agentRow->addWidget(m_updateAgent);
+    agentRow->addWidget(identities);
     agentRow->addWidget(exportAgent);
     agentRow->addStretch();
     form->addRow(agentRow);
@@ -196,6 +195,12 @@ UpdatesPanel::UpdatesPanel(application::Workspace &workspace, QWidget *parent)
     connect(m_agents, &QTableWidget::itemSelectionChanged, this, &UpdatesPanel::updateAgentButtons);
     connect(m_checkAgents, &QPushButton::clicked, this, &UpdatesPanel::checkAgents);
     connect(m_updateAgent, &QPushButton::clicked, this, &UpdatesPanel::updateAgent);
+    connect(identities, &QPushButton::clicked, this, [this] {
+        const auto *selected = selectedNode();
+        const auto target = selected ? std::optional(*selected) : std::nullopt;
+        const auto nodes = m_workspace.nodeList();
+        showSshIdentities(this, nodes, target ? &*target : nullptr);
+    });
     connect(exportAgent, &QPushButton::clicked, this, &UpdatesPanel::saveInstaller);
     refreshNodes();
 
@@ -539,60 +544,10 @@ void UpdatesPanel::updateAgent()
         QMessageBox::warning(this, tr("Update agent"), tr("The selected node has no pinned SSH host key file."));
         return;
     }
-    auto settings = guiSettings();
-    settings.beginGroup(QStringLiteral("updates/agent/") + core::uuidToString(node.id));
-    QDialog credentials(this);
-    credentials.setWindowTitle(tr("Update agent on %1").arg(node.displayName));
-    credentials.setMinimumWidth(440);
-    auto *form = new QFormLayout(&credentials);
-    auto *login = new QLineEdit(settings.value(QStringLiteral("user"), qEnvironmentVariable("USER")).toString());
-    form->addRow(tr("SSH administrator"), login);
-    auto *key = new QLineEdit(settings.value(QStringLiteral("identityFile")).toString());
-    key->setPlaceholderText(tr("Default keys and SSH agent"));
-    auto *browse = new QPushButton(tr("Browse…"));
-    auto *keyRow = new QHBoxLayout;
-    keyRow->addWidget(key, 1);
-    keyRow->addWidget(browse);
-    form->addRow(tr("SSH identity (optional)"), keyRow);
-    connect(browse, &QPushButton::clicked, &credentials, [&credentials, key] {
-        const auto selectedPath = QFileDialog::getOpenFileName(&credentials, tr("Select administrator SSH identity"),
-            key->text().isEmpty() ? QDir::home().filePath(QStringLiteral(".ssh")) : key->text());
-        if (!selectedPath.isEmpty())
-            key->setText(selectedPath);
-    });
-    auto *hint = new QLabel(tr("Use a key authorized for the administrator account. The terminal handles any SSH and sudo prompts."));
-    hint->setWordWrap(true);
-    form->addRow(hint);
-    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    buttons->button(QDialogButtonBox::Ok)->setText(tr("Connect"));
-    form->addRow(buttons);
-    QString user;
-    QString identityFile;
-    connect(buttons, &QDialogButtonBox::accepted, &credentials, [&] {
-        user = login->text().trimmed();
-        static const QRegularExpression validLogin(QStringLiteral(R"(^[A-Za-z_][A-Za-z0-9_.-]*$)"));
-        if (!validLogin.match(user).hasMatch()) {
-            QMessageBox::warning(&credentials, tr("Update agent"), tr("Enter a valid SSH login name."));
-            return;
-        }
-        identityFile = key->text().trimmed();
-        if (identityFile.startsWith(QStringLiteral("~/")))
-            identityFile = QDir::home().filePath(identityFile.sliced(2));
-        if (!identityFile.isEmpty()) {
-            const QFileInfo file(identityFile);
-            if (!file.isFile() || !file.isReadable()) {
-                QMessageBox::warning(&credentials, tr("Update agent"), tr("Choose a readable SSH identity file."));
-                return;
-            }
-            identityFile = file.absoluteFilePath();
-        }
-        credentials.accept();
-    });
-    connect(buttons, &QDialogButtonBox::rejected, &credentials, &QDialog::reject);
-    if (credentials.exec() != QDialog::Accepted)
+    const auto nodes = m_workspace.nodeList();
+    const auto identity = chooseAdministratorSshIdentity(this, nodes, node, true);
+    if (!identity)
         return;
-    settings.setValue(QStringLiteral("user"), user);
-    settings.setValue(QStringLiteral("identityFile"), identityFile);
     auto terminal = QStandardPaths::findExecutable(QStringLiteral("konsole"));
     QStringList options;
     if (!terminal.isEmpty()) {
@@ -613,7 +568,7 @@ void UpdatesPanel::updateAgent()
     const auto installer = transport::privileged::agentUpdateInstaller().toUtf8();
     const auto savedInstaller = core::Paths::writePrivateFile(directory->path() + QStringLiteral("/agent-update.sh"),
                                                               installer, QStringLiteral("agent installer"));
-    const auto launcher = agentLauncher(node, user, identityFile, directory->path(), installer);
+    const auto launcher = agentLauncher(node, identity->user, identity->path, directory->path(), installer);
     const auto savedLauncher = core::Paths::writePrivateFile(path, launcher.toUtf8(), QStringLiteral("agent launcher"));
     if (!savedInstaller || !savedLauncher) {
         QMessageBox::warning(this, tr("Update agent"), savedInstaller ? savedLauncher.error().toString()
