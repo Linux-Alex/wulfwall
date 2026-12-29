@@ -10,8 +10,26 @@ Choose **Install update and restart** to download the matching package from the 
 
 ## Agent
 
+After one-time setup, select a node and choose **Update selected agent** to fetch and install the latest signed bundle over its existing agent SSH connection. The server verifies the release signature against its configured public key and rejects downgrades. The update menu also has **Install signed bundle from file** for testing or offline transfer.
+
+An administrator enables this on each bootstrapped Debian or Ubuntu node once. Copy `enable-signed-agent-updates.sh`, `wulfwall-agent-updater.sh`, and the trusted release **public** key to the server together, then run `sudo sh enable-signed-agent-updates.sh release.pub`. The scripts are in `scripts/` in the repository and `/usr/share/wulfwall/agent-updates/` in the Debian package. Use the existing administrator SSH session to do this. Keep the signing private key on the release-signing workstation.
+
+### Build a signed bundle
+
+Use the CLI from the build you want to test or release. The target agent needs an older reported version. Use a disposable signing key and a test node for trial runs.
+
+```bash
+ssh-keygen -t ed25519 -f release-signing
+wulfwall agent-update-installer > wulfwall-agent-update.sh
+scripts/sign-agent-update.sh release-signing wulfwall-agent-update.sh
+```
+
+Use `release-signing.pub` in the one-time setup. Select the resulting `wulfwall-agent-v<version>.signed` in the update menu. For one-click downloads, publish that file with the matching stable GitHub release. The release signature uses OpenSSH's file-signing tools. [OpenSSH signing and verification](https://man.openbsd.org/ssh-keygen#-Y)
+
+### Administrator SSH and manual installation
+
 Open **Settings → Updates → SSH identities** to see routine management and agent update identities by firewall node and login. Local keys without a Wulfwall assignment are shown as **Unassigned**. Select a firewall node row and choose **Set administrator identity** to save an update identity for that node.
 
-Select a server and choose **Update selected agent via SSH**. The identity selector offers saved administrator identities and unassigned local keys. Use **Add key file** for a key kept elsewhere, or select **Use default keys and SSH agent**. Wulfwall remembers the login and identity path for each node. The terminal handles SSH prompts such as a key passphrase, password or one-time code and asks for sudo when it runs the installer. The connection uses the node's pinned host key. After the terminal closes, Settings checks the installed agent versions again.
+Choose **Update selected agent via administrator SSH** from the update menu. The identity selector offers saved administrator identities and unassigned local keys. Use **Add key file** for a key kept elsewhere, or select **Use default keys and SSH agent**. Wulfwall remembers the login and identity path for each node. The terminal handles SSH prompts such as a key passphrase, password or one-time code and asks for sudo when it runs the installer. The connection uses the node's pinned host key. After the terminal closes, Settings checks the installed agent versions again.
 
-For manual transfer, **Save agent installer** generates a script from the running desktop build. Copy it to an already bootstrapped server and run `sudo sh wulfwall-agent-update.sh`. The update backs up the old helper files under `/var/lib/wulfwall/agent-updates` and replaces the helper scripts. It does not apply or reload firewall or proxy rules. Existing agent accounts, keys, access policies and Apache opt-in remain in place.
+For manual transfer, **Save agent installer** generates a script from the running desktop build. Copy it to an already bootstrapped server and run `sudo sh wulfwall-agent-update.sh`. Agent updates back up the old helper files under `/var/lib/wulfwall-agent-updates` before replacing them. The firewall and proxy configuration stay active during installation.

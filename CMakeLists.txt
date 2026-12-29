@@ -96,6 +96,8 @@ set(CMAKE_INSTALL_DOCDIR "share/doc/wulfwall")
 
 install(FILES README.md LICENSE CHANGELOG.md
         DESTINATION ${CMAKE_INSTALL_DOCDIR})
+install(PROGRAMS scripts/enable-signed-agent-updates.sh scripts/wulfwall-agent-updater.sh
+        scripts/sign-agent-update.sh DESTINATION ${CMAKE_INSTALL_DATADIR}/wulfwall/agent-updates)
 install(DIRECTORY docs/
         DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs
         FILES_MATCHING PATTERN "*.md")

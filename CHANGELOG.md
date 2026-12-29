@@ -12,6 +12,13 @@ All notable changes to Wulfwall are recorded here. The format follows
   Debian update through the system administrator prompt and reopen the same workspace.
 - The SSH identities library shows routine management and agent update identities by
   node and login. Agent updates can reuse a saved administrator identity.
+- After one-time administrator setup, signed agent releases can be installed over the
+  existing agent SSH connection with server-side signature and version checks.
+
+### Changed
+
+- Topology opens with a grid of firewall nodes. Open a node to inspect its interfaces
+  and containers in separate columns.
 
 ## [0.2.1] - 2026-12-29
 

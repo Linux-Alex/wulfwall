@@ -10,6 +10,7 @@
 #include <memory>
 
 class QLabel;
+class QAction;
 class QNetworkAccessManager;
 class QPushButton;
 class QTableWidget;
@@ -37,6 +38,9 @@ private:
     void setDesktopBusy(bool busy);
     void checkAgents();
     void updateAgent();
+    void updateSignedAgent(bool fromFile);
+    void sendSignedAgentUpdate(const domain::Node &node, const QByteArray &bundle);
+    void finishSignedAgentUpdate(const QString &message, bool success);
     void saveInstaller();
     void updateAgentButtons();
     [[nodiscard]] const domain::Node *selectedNode() const;
@@ -51,7 +55,11 @@ private:
     QTableWidget *m_agents;
     QPushButton *m_checkAgents;
     QWidget *m_agentActivity;
-    QPushButton *m_updateAgent;
+    QAction *m_updateAgent;
+    QAction *m_updateSigned;
+    QAction *m_updateSignedFromFile;
+    QWidget *m_signedActivity;
+    QLabel *m_agentUpdateStatus;
     QString m_installedVersion;
     QString m_assetName;
     QString m_releaseVersion;
@@ -61,6 +69,7 @@ private:
     bool m_checkedAgents{false};
     bool m_startupCheckPending{false};
     bool m_installingDesktop{false};
+    bool m_updatingSignedAgent{false};
 };
 
 } // namespace ww::gui

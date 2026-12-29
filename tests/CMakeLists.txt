@@ -102,6 +102,10 @@ set_tests_properties(integration_nftables_namespace PROPERTIES
 # The SSH integration test needs a disposable Ubuntu container: it drives the real CLI
 # against a real sshd. Exit code 77 means Docker is unavailable, and the test is skipped.
 if(WULFWALL_BUILD_CLI)
+    add_test(NAME integration_signed_agent_updates
+             COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/integration/signed_agent_updates.sh
+                     $<TARGET_FILE:wulfwall>)
+    set_tests_properties(integration_signed_agent_updates PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
     add_test(NAME integration_ssh_remote
              COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/integration/ssh_remote.sh
                      $<TARGET_FILE:wulfwall>)
