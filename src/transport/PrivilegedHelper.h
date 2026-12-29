@@ -275,24 +275,40 @@ esac
     return script;
 }
 
-[[nodiscard]] inline QString agentUpdateInstaller()
+enum class AgentInstallMode { Update, Reinstall };
+
+[[nodiscard]] inline QString agentUpdateInstaller(AgentInstallMode mode = AgentInstallMode::Update)
 {
     const auto ctl = ctlScript(tools());
     const auto apache = apacheHelperScript();
+    const bool reinstall = mode == AgentInstallMode::Reinstall;
+    const auto releaseHeader = reinstall ? QStringLiteral("# Wulfwall agent reinstall %1")
+                                         : QStringLiteral("# Wulfwall agent release %1");
+    const auto prerequisite = reinstall ? QStringLiteral(R"SH([ -f /etc/sudoers.d/wulfwall-agent ] || {
+    echo "Bootstrap the Wulfwall agent before reinstalling its helpers." >&2
+    exit 66
+}
+[ -d "$dir" ] || install -d -m 0755 "$dir"
+)SH") : QStringLiteral(R"SH([ -f "$dir/ctl" ] || {
+    echo "Bootstrap a Wulfwall agent on this node before updating it." >&2
+    exit 66
+}
+)SH");
     return QStringLiteral(R"SH(#!/bin/sh
-# Wulfwall agent release %3
+%3
 set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 [ "$(id -u)" -eq 0 ] || { echo "Run this installer as root." >&2; exit 64; }
 dir=/usr/local/lib/wulfwall
-[ -f "$dir/ctl" ] && [ ! -L "$dir/ctl" ] || {
-    echo "Bootstrap a Wulfwall agent on this node before updating it." >&2
-    exit 66
-}
 umask 077
 exec 9>/run/wulfwall-agent-update.lock
 flock -n 9 || { echo "A Wulfwall agent update is already running." >&2; exit 75; }
+[ ! -L "$dir" ] && [ ! -L "$dir/ctl" ] && [ ! -L "$dir/apache-manage" ] || {
+    echo "The agent directory or helper is a symbolic link. Check the installation on the node." >&2
+    exit 65
+}
+%4
 stage=$(mktemp -d "$dir/.update.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 
@@ -309,7 +325,9 @@ fi
 
 install -d -m 0700 /var/lib/wulfwall-agent-updates
 backup=$(mktemp -d /var/lib/wulfwall-agent-updates/backup.XXXXXXXX)
-cp -p -- "$dir/ctl" "$backup/ctl"
+if [ -f "$dir/ctl" ]; then
+    cp -p -- "$dir/ctl" "$backup/ctl"
+fi
 if [ -f "$dir/apache-manage" ]; then
     cp -p -- "$dir/apache-manage" "$backup/apache-manage"
 fi
@@ -324,8 +342,9 @@ if ! mv -f -- "$stage/ctl" "$dir/ctl"; then
     fi
     exit 1
 fi
-printf 'Wulfwall agent updated to %s\nBackup: %s\n' "$("$dir/ctl" version)" "$backup"
-)SH").arg(ctl.trimmed(), apache.trimmed(), QStringLiteral(WULFWALL_VERSION));
+printf 'Wulfwall agent %5 %s\nBackup: %s\n' "$("$dir/ctl" version)" "$backup"
+)SH").arg(ctl.trimmed(), apache.trimmed(), releaseHeader.arg(QStringLiteral(WULFWALL_VERSION)),
+           prerequisite.trimmed(), reinstall ? QStringLiteral("reinstalled at") : QStringLiteral("updated to"));
 }
 
 } // namespace ww::transport::privileged

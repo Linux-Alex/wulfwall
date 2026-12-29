@@ -323,6 +323,13 @@ void TestSshTransport::bootstrapScriptIsSelfContained()
     file.close();
     checked = transport::ProcessRunner::run(QStringLiteral("sh"), {QStringLiteral("-n"), path});
     QVERIFY(checked && checked->succeeded());
+    const auto reinstall = transport::privileged::agentUpdateInstaller(transport::privileged::AgentInstallMode::Reinstall);
+    QVERIFY(reinstall.startsWith(QStringLiteral("#!/bin/sh\n# Wulfwall agent reinstall ")));
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(reinstall.toUtf8());
+    file.close();
+    checked = transport::ProcessRunner::run(QStringLiteral("sh"), {QStringLiteral("-n"), path});
+    QVERIFY(checked && checked->succeeded());
     QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
     file.write(transport::privileged::ctlScript(transport::privileged::tools()).toUtf8());
     file.close();
