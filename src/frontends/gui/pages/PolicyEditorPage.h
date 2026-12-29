@@ -100,6 +100,7 @@ signals:
     /// The operator asked for a new policy.
     void newPolicyRequested();
     void assignPolicyRequested();
+    void deletePolicyRequested();
     void validateRequested();
     void deployRequested();
 

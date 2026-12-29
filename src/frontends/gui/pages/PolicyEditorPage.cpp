@@ -595,7 +595,11 @@ void PolicyEditorPage::buildToolBar()
                           QStringLiteral("Review deployment to the assigned node"), true);
     connect(deploy, &QAction::triggered, this, &PolicyEditorPage::deployRequested);
 
-    m_policyActions = {assign, preview, validate, deploy};
+    policyMenu->addSeparator();
+    auto *deletePolicy = add(QStringLiteral("action-delete"), tr("Delete access policy…"),
+                             tr("Delete the selected policy from this workspace"), true);
+    connect(deletePolicy, &QAction::triggered, this, &PolicyEditorPage::deletePolicyRequested);
+    m_policyActions = {assign, preview, validate, deploy, deletePolicy};
     for (QAction *action : m_toolBar->actions()) {
         if (!action->isSeparator() && !qobject_cast<QComboBox *>(m_toolBar->widgetForAction(action))) {
             m_policyActions.append(action);

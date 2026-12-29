@@ -637,12 +637,19 @@ RulePropertiesDialog::RulePropertiesDialog(application::Workspace &workspace,
                                           domain::Rule rule, QWidget *parent)
     : QDialog(parent), m_workspace(workspace), m_rule(std::move(rule))
 {
-    Q_UNUSED(theme);
-    Q_UNUSED(icons);
-    setWindowTitle(QStringLiteral("Rule properties"));
-    resize(620, 620);
+    setWindowTitle(tr("Rule properties"));
+    resize(740, 560);
 
     auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(18, 14, 18, 14);
+    auto *heading = new QLabel(m_rule.name.isEmpty() ? tr("Rule properties") : m_rule.name);
+    heading->setTextFormat(Qt::PlainText);
+    heading->setProperty("role", "pageTitle");
+    layout->addWidget(heading);
+    auto *tabs = new QTabWidget;
+    layout->addWidget(tabs, 1);
+    auto *details = new QWidget;
+    auto *detailsLayout = new QVBoxLayout(details);
     auto *form = new QFormLayout;
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
 
@@ -676,39 +683,43 @@ RulePropertiesDialog::RulePropertiesDialog(application::Workspace &workspace,
     auto *tagsEdit = new QLineEdit(m_rule.tags.join(QStringLiteral(", ")));
     form->addRow(QStringLiteral("Tags"), tagsEdit);
 
-    auto *commentEdit = new QPlainTextEdit(m_rule.comment);
+    const bool usesDescription = m_rule.comment.isEmpty() && !m_rule.description.isEmpty();
+    auto *commentEdit = new QPlainTextEdit(usesDescription ? m_rule.description : m_rule.comment);
+    commentEdit->setObjectName(QStringLiteral("RuleComment"));
     commentEdit->setFixedHeight(80);
     form->addRow(QStringLiteral("Comment"), commentEdit);
-    layout->addLayout(form);
+    detailsLayout->addLayout(form);
+    detailsLayout->addStretch();
+    tabs->addTab(details, tr("Details"));
 
-    auto *columnsGroup = new QGroupBox(QStringLiteral("Traffic definition"));
-    auto *columnsLayout = new QFormLayout(columnsGroup);
+    auto *trafficPage = new QWidget;
+    auto *trafficLayout = new QVBoxLayout(trafficPage);
+    auto *columnsLayout = new QFormLayout;
     columnsLayout->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
     m_columns = {{0, m_rule.sources}, {1, m_rule.destinations}, {2, m_rule.services},
                  {3, m_rule.zones}};
-    QList<QLabel *> labels;
     for (int index = 0; index < m_columns.size(); ++index) {
         auto *row = new QWidget;
         auto *rowLayout = new QHBoxLayout(row);
         rowLayout->setContentsMargins(0, 0, 0, 0);
         auto *valueLabel = new QLabel;
         valueLabel->setWordWrap(true);
-        labels.append(valueLabel);
-        auto *pick = new QPushButton(QStringLiteral("Change..."));
-        auto *clear = new QPushButton(QStringLiteral("Any"));
+        valueLabel->setTextFormat(Qt::PlainText);
+        auto *pick = new QPushButton(tr("Choose…"));
+        auto *clear = new QPushButton(tr("Set Any"));
         rowLayout->addWidget(valueLabel, 1);
         rowLayout->addWidget(pick);
         rowLayout->addWidget(clear);
         columnsLayout->addRow(domain::ruleFieldLabel(static_cast<domain::RuleField>(index)), row);
 
-        connect(pick, &QPushButton::clicked, this, [this, index, labels] {
+        connect(pick, &QPushButton::clicked, this, [this, index, valueLabel, &theme, &icons] {
             QList<domain::ObjectType> allowed;
             if (index == 3) {
                 allowed = {domain::ObjectType::Interface, domain::ObjectType::SecurityZone,
                            domain::ObjectType::VpnNetwork, domain::ObjectType::DockerNetwork,
                            domain::ObjectType::GroupStatic, domain::ObjectType::GroupDynamic};
             }
-            ObjectPickerDialog picker(m_workspace, ThemeManager{}, IconProvider{}, allowed, this,
+            ObjectPickerDialog picker(m_workspace, theme, icons, allowed, this,
                                       m_workspace.policy().nodeId);
             if (picker.exec() != QDialog::Accepted)
                 return;
@@ -716,23 +727,25 @@ RulePropertiesDialog::RulePropertiesDialog(application::Workspace &workspace,
             if (selected.isEmpty())
                 return;
             m_columns[index].second = selected;
-            labels.at(index)->setText(joinNames(m_workspace, selected));
+            valueLabel->setText(joinNames(m_workspace, selected));
         });
-        connect(clear, &QPushButton::clicked, this, [this, index, labels] {
+        connect(clear, &QPushButton::clicked, this, [this, index, valueLabel] {
             m_columns[index].second = {domain::anyObjectId()};
-            labels.at(index)->setText(QStringLiteral("Any"));
+            valueLabel->setText(QStringLiteral("Any"));
         });
         valueLabel->setText(joinNames(m_workspace, m_columns.at(index).second));
     }
-    layout->addWidget(columnsGroup);
-    layout->addStretch(1);
+    trafficLayout->addLayout(columnsLayout);
+    trafficLayout->addStretch();
+    tabs->addTab(trafficPage, tr("Traffic match"));
 
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("Save rule"));
     buttons->button(QDialogButtonBox::Ok)->setProperty("accent", true);
     layout->addWidget(buttons);
 
     connect(buttons, &QDialogButtonBox::accepted, this,
-            [this, nameEdit, actionCombo, logCombo, scheduleCombo, tagsEdit, commentEdit] {
+            [this, nameEdit, actionCombo, logCombo, scheduleCombo, tagsEdit, commentEdit, usesDescription] {
                 m_rule.name = nameEdit->text().trimmed();
                 m_rule.action = static_cast<domain::RuleAction>(actionCombo->currentData().toInt());
                 m_rule.logging = static_cast<domain::LogMode>(logCombo->currentData().toInt());
@@ -744,7 +757,8 @@ RulePropertiesDialog::RulePropertiesDialog(application::Workspace &workspace,
                         tags.append(tag.trimmed());
                 }
                 m_rule.tags = tags;
-                m_rule.comment = commentEdit->toPlainText().trimmed();
+                auto &note = usesDescription ? m_rule.description : m_rule.comment;
+                note = commentEdit->toPlainText().trimmed();
                 m_rule.sources = m_columns.at(0).second;
                 m_rule.destinations = m_columns.at(1).second;
                 m_rule.services = m_columns.at(2).second;

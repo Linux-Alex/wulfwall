@@ -355,6 +355,8 @@ void MainWindow::buildPages()
         refreshAllPages();
     });
     connect(m_policyEditor, &PolicyEditorPage::deployRequested, this, &MainWindow::deploySelectedPolicy);
+    connect(m_policyEditor, &PolicyEditorPage::deletePolicyRequested,
+            this, &MainWindow::deleteAccessPolicy);
     m_pageIndices.insert(static_cast<int>(PageId::AccessPolicies), m_pages->addWidget(m_policyEditor));
 
     m_natPage = new NatPage(m_workspace, m_theme, m_icons, m_undo);
@@ -774,8 +776,11 @@ void MainWindow::selectNode(const core::Uuid &nodeId)
 void MainWindow::selectAccessPolicyForNode()
 {
     const auto &active = m_workspace.policy();
-    if (!active.id.isNull() && active.kind == domain::PolicyKind::Access && active.nodeId == m_nodeId)
-        return;
+    if (!active.id.isNull() && active.kind == domain::PolicyKind::Access && active.nodeId == m_nodeId) {
+        for (const auto &summary : m_workspace.policySummaries())
+            if (summary.id == active.id)
+                return;
+    }
 
     core::Uuid id;
     const core::Uuid preferred = m_accessByNode.value(m_nodeId);
@@ -832,6 +837,56 @@ void MainWindow::createPolicy(domain::PolicyKind kind)
             handleFailure(selected.error());
         m_undo.clear();
     }
+}
+
+void MainWindow::deleteAccessPolicy()
+{
+    const auto policy = m_workspace.policy();
+    if (policy.id.isNull() || policy.kind != domain::PolicyKind::Access)
+        return;
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Delete access policy"));
+    auto *layout = new QVBoxLayout(&dialog);
+    auto *notice = new QLabel(tr("Delete “%1” and its local rules and revisions? Wulfwall saves "
+                                 "a database backup first. Running firewall rules stay in place.")
+                                  .arg(policy.name));
+    notice->setTextFormat(Qt::PlainText);
+    notice->setWordWrap(true);
+    layout->addWidget(notice);
+    auto *prompt = new QLabel(tr("Type the policy name to confirm."));
+    layout->addWidget(prompt);
+    auto *confirmation = new QLineEdit;
+    prompt->setBuddy(confirmation);
+    layout->addWidget(confirmation);
+    auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+    auto *remove = buttons->addButton(tr("Delete policy"), QDialogButtonBox::DestructiveRole);
+    remove->setAutoDefault(false);
+    remove->setEnabled(false);
+    layout->addWidget(buttons);
+    connect(confirmation, &QLineEdit::textChanged, &dialog, [remove, policy](const QString &text) {
+        remove->setEnabled(text == policy.name);
+    });
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(remove, &QPushButton::clicked, &dialog, &QDialog::accept);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    const auto path = core::Paths::artifactsDir() + QStringLiteral("/before-policy-delete-")
+        + core::uuidToString(core::newUuid()) + QStringLiteral(".wwdb");
+    if (const auto backup = m_workspace.database().backupTo(path); !backup) {
+        handleFailure(backup.error());
+        return;
+    }
+    const auto status = m_workspace.mutate(QStringLiteral("policy.delete"), policy.name,
+        [this, &policy] { return m_workspace.policies().deletePolicy(policy.id); },
+        application::WorkspaceChange::PolicyList);
+    if (!status) {
+        handleFailure(status.error());
+        return;
+    }
+    m_undo.clear();
+    statusBar()->showMessage(tr("Policy deleted. Backup saved to %1").arg(path), 9000);
 }
 
 void MainWindow::assignPolicy(const core::Uuid &policyId)
