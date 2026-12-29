@@ -3,23 +3,26 @@
 
 #include "application/Workspace.h"
 #include "core/Paths.h"
+#include "gui/ComboIndicator.h"
 
 #include <archive.h>
 #include <archive_entry.h>
 
 #include <QComboBox>
+#include <QCheckBox>
 #include <QCoreApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFile>
+#include <QFontDatabase>
 #include <QFutureWatcher>
+#include <QHeaderView>
 #include <QHBoxLayout>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
-#include <QListWidget>
 #include <QLocale>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -27,18 +30,63 @@
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSignalBlocker>
 #include <QSplitter>
+#include <QTableWidget>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 
+#include <algorithm>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace ww::gui {
 namespace {
 
 constexpr qint64 maxArchiveBytes = 4 * 1024 * 1024;
 constexpr qint64 maxCatalogBytes = 24 * 1024 * 1024;
+const QUrl ipv4Archive(QStringLiteral("https://www.ipdeny.com/ipblocks/data/aggregated/all-zones-aggregated.tar.gz"));
+const QUrl ipv6Archive(QStringLiteral("https://www.ipdeny.com/ipv6/ipaddresses/aggregated/ipv6-all-zones-aggregated.tar.gz"));
+
+struct ArchiveVersion {
+    QString etag;
+    QDateTime modifiedAt;
+
+    [[nodiscard]] bool available() const { return !etag.isEmpty() || modifiedAt.isValid(); }
+
+    // Both tags and timestamps describe the last published representation.
+    [[nodiscard]] std::optional<bool> matches(const ArchiveVersion &remote) const
+    {
+        if (!etag.isEmpty() && !remote.etag.isEmpty())
+            return etag == remote.etag;
+        if (modifiedAt.isValid() && remote.modifiedAt.isValid())
+            return modifiedAt == remote.modifiedAt;
+        return std::nullopt;
+    }
+
+    [[nodiscard]] QJsonObject toJson() const
+    {
+        return {{QStringLiteral("etag"), etag}, {QStringLiteral("modifiedAt"), modifiedAt.toString(Qt::ISODate)}};
+    }
+
+    static ArchiveVersion fromJson(const QJsonObject &json)
+    {
+        return {json.value(QStringLiteral("etag")).toString(),
+                QDateTime::fromString(json.value(QStringLiteral("modifiedAt")).toString(), Qt::ISODate)};
+    }
+
+    static ArchiveVersion fromReply(const QNetworkReply &reply)
+    {
+        return {QString::fromLatin1(reply.rawHeader("ETag")),
+                reply.header(QNetworkRequest::LastModifiedHeader).toDateTime()};
+    }
+};
+
+struct DownloadedArchive {
+    QByteArray bytes;
+    ArchiveVersion version;
+};
 
 struct Continent {
     QString code;
@@ -61,6 +109,8 @@ const QList<Continent> continents{
 struct Catalog {
     QHash<QString, QStringList> countries;
     QDateTime refreshedAt;
+    ArchiveVersion ipv4Version;
+    ArchiveVersion ipv6Version;
 
     [[nodiscard]] QStringList ranges(bool byContinent, const QString &code) const
     {
@@ -91,6 +141,8 @@ Catalog loadCatalog()
     const auto json = QJsonDocument::fromJson(file.readAll()).object();
     Catalog result;
     result.refreshedAt = QDateTime::fromString(json.value(QStringLiteral("refreshedAt")).toString(), Qt::ISODate);
+    result.ipv4Version = ArchiveVersion::fromJson(json.value(QStringLiteral("ipv4Version")).toObject());
+    result.ipv6Version = ArchiveVersion::fromJson(json.value(QStringLiteral("ipv6Version")).toObject());
     const auto countries = json.value(QStringLiteral("countries")).toObject();
     for (auto it = countries.constBegin(); it != countries.constEnd(); ++it) {
         QStringList prefixes;
@@ -156,18 +208,22 @@ core::Status readArchive(Catalog &catalog, const QByteArray &bytes, core::IpFami
     return status == ARCHIVE_EOF && decoded.size() >= 150 ? core::okStatus() : invalid();
 }
 
-core::Result<Catalog> cacheArchives(const QByteArray &v4, const QByteArray &v6)
+core::Result<Catalog> cacheArchives(const DownloadedArchive &v4, const DownloadedArchive &v6)
 {
     Catalog catalog;
-    if (const auto status = readArchive(catalog, v4, core::IpFamily::V4); !status)
+    if (const auto status = readArchive(catalog, v4.bytes, core::IpFamily::V4); !status)
         return std::unexpected(status.error());
-    if (const auto status = readArchive(catalog, v6, core::IpFamily::V6); !status)
+    if (const auto status = readArchive(catalog, v6.bytes, core::IpFamily::V6); !status)
         return std::unexpected(status.error());
     catalog.refreshedAt = QDateTime::currentDateTimeUtc();
+    catalog.ipv4Version = v4.version;
+    catalog.ipv6Version = v6.version;
     QJsonObject countries;
     for (auto it = catalog.countries.cbegin(); it != catalog.countries.cend(); ++it)
         countries.insert(it.key(), QJsonArray::fromStringList(it.value()));
     const auto data = QJsonDocument(QJsonObject{{QStringLiteral("refreshedAt"), catalog.refreshedAt.toString(Qt::ISODate)},
+                                               {QStringLiteral("ipv4Version"), catalog.ipv4Version.toJson()},
+                                               {QStringLiteral("ipv6Version"), catalog.ipv6Version.toJson()},
                                                {QStringLiteral("countries"), countries}}).toJson(QJsonDocument::Compact);
     QSaveFile cache(cachePath());
     if (data.size() > maxCatalogBytes || !QDir().mkpath(core::Paths::dataDir())
@@ -187,77 +243,242 @@ public:
     GeographicDialog(QWidget *parent, application::Workspace &workspace)
         : QDialog(parent), m_workspace(workspace), m_catalog(loadCatalog())
     {
-        setWindowTitle(tr("Geographic network objects"));
-        resize(820, 560);
+        setWindowTitle(tr("Countries and continents"));
+        resize(1020, 620);
         auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(16, 14, 16, 14);
+        layout->setSpacing(12);
+
+        auto *sourceRow = new QHBoxLayout;
+        auto *sourceText = new QVBoxLayout;
+        sourceText->setSpacing(3);
+        m_freshness = new QLabel;
+        QFont titleFont = m_freshness->font();
+        titleFont.setBold(true);
+        m_freshness->setFont(titleFont);
+        m_freshness->setWordWrap(true);
+        m_dates = new QLabel;
+        m_dates->setProperty("role", "dim");
+        m_dates->setWordWrap(true);
+        sourceText->addWidget(m_freshness);
+        sourceText->addWidget(m_dates);
+        sourceRow->addLayout(sourceText, 1);
+        m_check = new QPushButton(tr("Check for updates"));
+        m_refresh = new QPushButton(tr("Refresh ranges"));
+        m_check->setAutoDefault(false);
+        m_refresh->setAutoDefault(false);
+        m_refresh->setProperty("accent", true);
+        sourceRow->addWidget(m_check);
+        sourceRow->addWidget(m_refresh);
+        layout->addLayout(sourceRow);
+
         auto *controls = new QHBoxLayout;
         m_kind = new QComboBox;
         m_kind->addItems({tr("Countries"), tr("Continents")});
         m_kind->setAccessibleName(tr("Geographic category"));
+        addComboIndicator(m_kind);
         controls->addWidget(m_kind);
         m_search = new QLineEdit;
         m_search->setPlaceholderText(tr("Search by name or code"));
         m_search->setClearButtonEnabled(true);
         controls->addWidget(m_search, 1);
-        m_refresh = new QPushButton(tr("Refresh IP ranges"));
-        controls->addWidget(m_refresh);
+        m_savedOnly = new QCheckBox(tr("Saved only"));
+        controls->addWidget(m_savedOnly);
         layout->addLayout(controls);
+
         auto *split = new QSplitter;
-        m_regions = new QListWidget;
+        m_regions = new QTableWidget(0, ColumnCount);
+        m_regions->setObjectName(QStringLiteral("GeographicRegions"));
+        m_regions->setHorizontalHeaderLabels({tr("Region"), tr("Code"), tr("Workspace")});
+        m_regions->verticalHeader()->hide();
+        m_regions->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        m_regions->setSelectionBehavior(QAbstractItemView::SelectRows);
+        m_regions->setSelectionMode(QAbstractItemView::ExtendedSelection);
+        m_regions->setToolTip(tr("Hold Ctrl to select several regions."));
+        m_regions->setAlternatingRowColors(true);
+        m_regions->horizontalHeader()->setSectionResizeMode(Name, QHeaderView::Stretch);
+        m_regions->horizontalHeader()->setSectionResizeMode(Code, QHeaderView::ResizeToContents);
+        m_regions->horizontalHeader()->setSectionResizeMode(WorkspaceStatus, QHeaderView::ResizeToContents);
+        split->addWidget(m_regions);
+
+        auto *detailPane = new QWidget;
+        auto *detailLayout = new QVBoxLayout(detailPane);
+        detailLayout->setContentsMargins(5, 0, 0, 0);
+        m_regionName = new QLabel;
+        m_regionName->setProperty("role", "pageTitle");
+        m_regionName->setTextFormat(Qt::PlainText);
+        detailLayout->addWidget(m_regionName);
+        m_savedDetails = new QLabel;
+        m_savedDetails->setWordWrap(true);
+        m_savedDetails->setTextFormat(Qt::PlainText);
+        detailLayout->addWidget(m_savedDetails);
+        auto *rangeControls = new QHBoxLayout;
+        m_rangeCounts = new QLabel;
+        m_rangeCounts->setProperty("role", "dim");
+        rangeControls->addWidget(m_rangeCounts, 1);
+        m_family = new QComboBox;
+        m_family->addItems({tr("All prefixes"), tr("IPv4"), tr("IPv6")});
+        m_family->setAccessibleName(tr("Displayed IP family"));
+        addComboIndicator(m_family);
+        rangeControls->addWidget(m_family);
+        detailLayout->addLayout(rangeControls);
         m_prefixes = new QPlainTextEdit;
         m_prefixes->setReadOnly(true);
         m_prefixes->setLineWrapMode(QPlainTextEdit::NoWrap);
-        m_prefixes->setPlaceholderText(tr("Select a country or continent to see its IPv4 and IPv6 prefixes."));
-        split->addWidget(m_regions);
-        split->addWidget(m_prefixes);
+        m_prefixes->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+        detailLayout->addWidget(m_prefixes, 1);
+        m_add = new QPushButton(tr("Add to workspace"));
+        m_add->setAutoDefault(false);
+        m_add->setProperty("accent", true);
+        detailLayout->addWidget(m_add, 0, Qt::AlignLeft);
+        split->addWidget(detailPane);
         split->setStretchFactor(1, 1);
-        split->setSizes({290, 490});
+        split->setSizes({430, 550});
         layout->addWidget(split, 1);
+
+        auto *bottom = new QHBoxLayout;
         m_status = new QLabel;
         m_status->setWordWrap(true);
         m_status->setTextFormat(Qt::PlainText);
-        layout->addWidget(m_status);
+        bottom->addWidget(m_status, 1);
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
-        m_add = buttons->addButton(tr("Add to network objects"), QDialogButtonBox::ActionRole);
-        layout->addWidget(buttons);
+        buttons->button(QDialogButtonBox::Close)->setAutoDefault(false);
+        bottom->addWidget(buttons);
+        layout->addLayout(bottom);
+
         connect(m_search, &QLineEdit::textChanged, this, [this] { filterRegions(); });
+        connect(m_savedOnly, &QCheckBox::toggled, this, [this] { filterRegions(); });
         connect(m_kind, &QComboBox::currentIndexChanged, this, [this] { rebuild(); });
-        connect(m_regions, &QListWidget::currentItemChanged, this, [this] { showRanges(); });
-        connect(m_refresh, &QPushButton::clicked, this, [this] { refreshCatalog(); });
-        connect(m_add, &QPushButton::clicked, this, [this] { addObject(); });
+        connect(m_regions, &QTableWidget::currentCellChanged, this, [this] { showRegion(); });
+        connect(m_regions, &QTableWidget::itemSelectionChanged, this, [this] { updateAddButton(); });
+        connect(m_family, &QComboBox::currentIndexChanged, this, [this] { showRanges(); });
+        connect(m_check, &QPushButton::clicked, this, [this] { checkFreshness(); });
+        connect(m_refresh, &QPushButton::clicked, this, [this] { refreshCatalog(true); });
+        connect(m_add, &QPushButton::clicked, this, [this] { addObjects(); });
         connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+        connect(&m_workspace, &application::Workspace::changed, this, [this](application::WorkspaceChange change) {
+            if (change == application::WorkspaceChange::Objects)
+                rebuild();
+        });
         rebuild();
-        m_status->setText(m_catalog.refreshedAt.isValid()
-            ? tr("IPdeny data refreshed %1").arg(QLocale().toString(m_catalog.refreshedAt.toLocalTime(), QLocale::ShortFormat))
-            : tr("Refresh IP ranges to download the free IPv4 and IPv6 lists from IPdeny."));
+        setBusy(false);
+        if (m_catalog.countries.isEmpty())
+            m_freshness->setText(tr("IPdeny ranges have not been downloaded yet"));
+        else if (canCheckFreshness())
+            m_freshness->setText(tr("Check IPdeny for newer ranges"));
+        else
+            m_freshness->setText(tr("Refresh once to enable update checks for this saved download"));
+        showDates();
     }
 
     void refreshOnOpen(bool force)
     {
         if (force || m_catalog.countries.isEmpty())
-            refreshCatalog();
+            refreshCatalog(force);
     }
 
 private:
-    void refreshCatalog()
+    enum RegionColumn { Name, Code, WorkspaceStatus, ColumnCount };
+    enum RegionRole { SavedRole = Qt::UserRole + 1, AddableRole, StaleRole };
+
+    bool canCheckFreshness() const
     {
-        m_refresh->setEnabled(false);
-        m_status->setText(tr("Downloading IPv4 and IPv6 ranges from IPdeny…"));
-        download(QStringLiteral("https://www.ipdeny.com/ipblocks/data/aggregated/all-zones-aggregated.tar.gz"),
-                 [this](const QByteArray &v4) {
-            download(QStringLiteral("https://www.ipdeny.com/ipv6/ipaddresses/aggregated/ipv6-all-zones-aggregated.tar.gz"),
-                     [this, v4](const QByteArray &v6) {
+        return !m_catalog.countries.isEmpty() && m_catalog.ipv4Version.available() && m_catalog.ipv6Version.available();
+    }
+
+    void setBusy(bool busy)
+    {
+        m_check->setEnabled(!busy && canCheckFreshness());
+        m_refresh->setEnabled(!busy);
+    }
+
+    void showDates()
+    {
+        const auto format = [](const QDateTime &date) {
+            return QLocale().toString(date.toLocalTime(), QLocale::ShortFormat);
+        };
+        QStringList dates;
+        if (m_catalog.refreshedAt.isValid())
+            dates.append(tr("Downloaded %1").arg(format(m_catalog.refreshedAt)));
+        if (m_checkedAt.isValid())
+            dates.append(tr("Checked %1").arg(format(m_checkedAt)));
+        m_dates->setText(dates.join(QStringLiteral(" · ")));
+        m_dates->setVisible(!dates.isEmpty());
+    }
+
+    static QNetworkRequest archiveRequest(const QUrl &url)
+    {
+        QNetworkRequest request(url);
+        request.setTransferTimeout(25000);
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
+        request.setRawHeader("User-Agent", QByteArrayLiteral("Wulfwall/") + WULFWALL_VERSION);
+        return request;
+    }
+
+    void checkFreshness()
+    {
+        if (!canCheckFreshness())
+            return;
+        setBusy(true);
+        m_freshness->setText(tr("Checking IPdeny for newer ranges…"));
+        checkArchive(ipv4Archive, [this](const ArchiveVersion &v4) {
+            checkArchive(ipv6Archive, [this, v4](const ArchiveVersion &v6) {
+                const auto sameV4 = m_catalog.ipv4Version.matches(v4);
+                const auto sameV6 = m_catalog.ipv6Version.matches(v6);
+                if (sameV4 == false || sameV6 == false) {
+                    m_freshness->setText(tr("New IPdeny ranges available"));
+                } else if (sameV4 == true && sameV6 == true) {
+                    m_freshness->setText(tr("IPdeny ranges are up to date"));
+                } else {
+                    m_freshness->setText(tr("IPdeny did not report enough information to check both archives"));
+                }
+                m_checkedAt = QDateTime::currentDateTimeUtc();
+                showDates();
+                setBusy(false);
+            });
+        });
+    }
+
+    void checkArchive(const QUrl &url, const std::function<void(const ArchiveVersion &)> &done)
+    {
+        auto *reply = m_network.head(archiveRequest(url));
+        connect(reply, &QNetworkReply::finished, this, [this, reply, done] {
+            reply->deleteLater();
+            if (reply->error() != QNetworkReply::NoError) {
+                m_freshness->setText(tr("Could not check for newer IPdeny ranges"));
+                m_status->setText(reply->errorString());
+                setBusy(false);
+                return;
+            }
+            m_status->clear();
+            done(ArchiveVersion::fromReply(*reply));
+        });
+    }
+
+    void refreshCatalog(bool updateSaved)
+    {
+        setBusy(true);
+        m_freshness->setText(tr("Downloading IPv4 and IPv6 ranges from IPdeny…"));
+        m_status->clear();
+        download(ipv4Archive, [this, updateSaved](const DownloadedArchive &v4) {
+            download(ipv6Archive, [this, v4, updateSaved](const DownloadedArchive &v6) {
                 auto *watcher = new QFutureWatcher<core::Result<Catalog>>(this);
-                connect(watcher, &QFutureWatcher<core::Result<Catalog>>::finished, this, [this, watcher] {
+                connect(watcher, &QFutureWatcher<core::Result<Catalog>>::finished, this, [this, watcher, updateSaved] {
                     const auto result = watcher->result();
                     watcher->deleteLater();
-                    m_refresh->setEnabled(true);
                     if (!result) {
+                        m_freshness->setText(tr("Could not refresh IPdeny ranges"));
                         m_status->setText(result.error().toString());
+                        setBusy(false);
                         return;
                     }
                     m_catalog = *result;
-                    refreshSavedObjects();
+                    m_checkedAt = m_catalog.refreshedAt;
+                    showDates();
+                    m_freshness->setText(tr("IPdeny ranges are up to date"));
+                    setBusy(false);
+                    if (updateSaved)
+                        refreshSavedObjects();
                     rebuild();
                 });
                 watcher->setFuture(QtConcurrent::run([v4, v6] { return cacheArchives(v4, v6); }));
@@ -265,13 +486,9 @@ private:
         });
     }
 
-    void download(const QString &url, const std::function<void(const QByteArray &)> &done)
+    void download(const QUrl &url, const std::function<void(const DownloadedArchive &)> &done)
     {
-        QNetworkRequest request{QUrl(url)};
-        request.setTransferTimeout(25000);
-        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::SameOriginRedirectPolicy);
-        request.setRawHeader("User-Agent", QByteArrayLiteral("Wulfwall/") + WULFWALL_VERSION);
-        auto *reply = m_network.get(request);
+        auto *reply = m_network.get(archiveRequest(url));
         connect(reply, &QIODevice::readyRead, this, [reply] {
             if (reply->bytesAvailable() > maxArchiveBytes)
                 reply->abort();
@@ -280,99 +497,225 @@ private:
             const auto bytes = reply->readAll();
             reply->deleteLater();
             if (reply->error() != QNetworkReply::NoError || bytes.isEmpty() || bytes.size() > maxArchiveBytes) {
-                m_status->setText(tr("Could not refresh IPdeny data. %1").arg(reply->errorString()));
-                m_refresh->setEnabled(true);
+                m_freshness->setText(tr("Could not refresh IPdeny ranges"));
+                m_status->setText(reply->errorString());
+                setBusy(false);
                 return;
             }
-            done(bytes);
+            done({bytes, ArchiveVersion::fromReply(*reply)});
         });
     }
 
     bool byContinent() const { return m_kind->currentIndex() == 1; }
     domain::ObjectType type() const { return byContinent() ? domain::ObjectType::GeoContinent : domain::ObjectType::GeoCountry; }
 
+    QString rowCode(int row) const
+    {
+        const auto *cell = m_regions->item(row, Code);
+        return cell ? cell->text() : QString{};
+    }
+
     void rebuild()
     {
-        const auto code = m_regions->currentItem() ? m_regions->currentItem()->data(Qt::UserRole).toString() : QString();
-        m_regions->clear();
-        const auto add = [this](const QString &name, const QString &regionCode) {
-            auto *item = new QListWidgetItem(tr("%1 (%2)").arg(name, regionCode), m_regions);
-            item->setData(Qt::UserRole, regionCode);
-            item->setData(Qt::UserRole + 1, name);
-        };
-        if (byContinent()) {
-            for (const auto &continent : continents)
-                add(QCoreApplication::translate("GeographicObjects", continent.name), continent.code);
-        } else {
-            for (auto it = m_catalog.countries.cbegin(); it != m_catalog.countries.cend(); ++it) {
-                const auto territory = QLocale::codeToTerritory(it.key());
-                add(territory == QLocale::AnyTerritory ? it.key() : QLocale::territoryToString(territory), it.key());
+        const auto selectedCode = rowCode(m_regions->currentRow());
+        m_saved.clear();
+        for (const auto &object : m_workspace.objectList()) {
+            if (object.type == type())
+                m_saved[object.value.section(QLatin1Char('\n'), 0, 0)].append(object);
+        }
+        {
+            const QSignalBlocker blocker(m_regions);
+            m_regions->setRowCount(0);
+            const auto add = [this](const QString &name, const QString &code, bool haveRanges) {
+                const auto saved = m_saved.value(code);
+                const bool shared = std::ranges::any_of(saved, [](const auto &object) { return !object.isNodeSpecific(); });
+                bool stale = false;
+                if (haveRanges && !saved.isEmpty()) {
+                    const auto latest = snapshot(code, m_catalog.ranges(byContinent(), code));
+                    stale = std::ranges::any_of(saved, [&latest](const auto &object) { return object.value != latest; });
+                }
+                const int row = m_regions->rowCount();
+                m_regions->insertRow(row);
+                auto *cell = new QTableWidgetItem(name);
+                cell->setData(SavedRole, !saved.isEmpty());
+                cell->setData(AddableRole, haveRanges && !shared);
+                cell->setData(StaleRole, stale);
+                m_regions->setItem(row, Name, cell);
+                m_regions->setItem(row, Code, new QTableWidgetItem(code));
+                const auto text = stale ? tr("Saved · refresh needed") : shared ? tr("Saved") : !saved.isEmpty() ? tr("Saved on node")
+                    : haveRanges ? tr("Available") : tr("Ranges unavailable");
+                auto *status = new QTableWidgetItem(text);
+                auto font = status->font();
+                font.setBold(!saved.isEmpty());
+                status->setFont(font);
+                m_regions->setItem(row, WorkspaceStatus, status);
+            };
+            if (byContinent()) {
+                for (const auto &continent : continents) {
+                    const auto codes = continent.countries.split(QLatin1Char(' '));
+                    const bool haveRanges = std::ranges::any_of(codes, [this](const auto &country) {
+                        return m_catalog.countries.contains(country);
+                    });
+                    add(QCoreApplication::translate("GeographicObjects", continent.name), continent.code, haveRanges);
+                }
+            } else {
+                QSet<QString> codes;
+                for (const auto &code : m_catalog.countries.keys())
+                    codes.insert(code);
+                for (const auto &code : m_saved.keys())
+                    codes.insert(code);
+                for (const auto &code : codes) {
+                    const auto territory = QLocale::codeToTerritory(code);
+                    add(territory == QLocale::AnyTerritory ? code : QLocale::territoryToString(territory),
+                        code, m_catalog.countries.contains(code));
+                }
+            }
+            m_regions->sortItems(Name);
+            filterRegions();
+            for (int row = 0; row < m_regions->rowCount(); ++row) {
+                if (!m_regions->isRowHidden(row) && rowCode(row) == selectedCode) {
+                    m_regions->setCurrentCell(row, Name);
+                    m_regions->scrollToItem(m_regions->item(row, Name));
+                    break;
+                }
             }
         }
-        m_regions->sortItems();
-        filterRegions();
-        for (int row = 0; row < m_regions->count(); ++row) {
-            if (!m_regions->item(row)->isHidden() && m_regions->item(row)->data(Qt::UserRole).toString() == code) {
-                m_regions->setCurrentRow(row);
-                break;
-            }
-        }
-        showRanges();
+        showRegion();
     }
 
     void filterRegions()
     {
         const auto query = m_search->text().trimmed();
-        for (int row = 0; row < m_regions->count(); ++row) {
-            auto *item = m_regions->item(row);
-            item->setHidden(!item->text().contains(query, Qt::CaseInsensitive));
-            if (item->isHidden() && item == m_regions->currentItem())
-                m_regions->setCurrentRow(-1);
+        for (int row = 0; row < m_regions->rowCount(); ++row) {
+            const auto *name = m_regions->item(row, Name);
+            const bool matches = (name->text().contains(query, Qt::CaseInsensitive)
+                                   || rowCode(row).contains(query, Qt::CaseInsensitive))
+                && (!m_savedOnly->isChecked() || name->data(SavedRole).toBool());
+            m_regions->setRowHidden(row, !matches);
         }
+        if (m_regions->currentRow() >= 0 && m_regions->isRowHidden(m_regions->currentRow())) {
+            m_regions->clearSelection();
+            m_regions->setCurrentCell(-1, -1);
+        } else if (const auto *current = m_regions->currentItem()) {
+            m_regions->scrollToItem(current);
+        }
+        updateAddButton();
+    }
+
+    void showRegion()
+    {
+        const int row = m_regions->currentRow();
+        const auto *region = m_regions->item(row, Name);
+        const auto code = rowCode(row);
+        const auto saved = m_saved.value(code);
+        m_current = region ? m_catalog.ranges(byContinent(), code) : QStringList{};
+        if (m_current.isEmpty() && !saved.isEmpty())
+            m_current = saved.first().value.section(QLatin1Char('\n'), 1).split(QLatin1Char('\n'));
+        m_regionName->setText(region ? tr("%1 (%2)").arg(region->text(), code) : tr("Select a region"));
+        QStringList savedNames;
+        for (const auto &object : saved) {
+            const auto *node = m_workspace.findNode(object.nodeId);
+            const auto scope = node ? node->displayName : object.isNodeSpecific() ? tr("Node-specific") : tr("Shared");
+            savedNames.append(tr("%1 · %2").arg(object.name, scope));
+        }
+        if (!savedNames.isEmpty()) {
+            auto description = tr("Saved in workspace\n%1").arg(savedNames.join(QLatin1Char('\n')));
+            if (region->data(StaleRole).toBool())
+                description += QLatin1Char('\n') + tr("Saved ranges differ from the downloaded list. Use Refresh ranges to update them.");
+            m_savedDetails->setText(description);
+        } else if (region) {
+            m_savedDetails->setText(m_current.isEmpty() ? tr("Ranges are unavailable for this region.")
+                                                       : tr("Available as a shared object for access policies"));
+        } else {
+            m_savedDetails->setText(tr("Select rows to view or add their ranges."));
+        }
+        m_prefixes->setPlaceholderText(region ? tr("No prefixes available for this region.") : QString());
+        qsizetype v6 = 0;
+        for (const auto &prefix : m_current)
+            v6 += prefix.contains(QLatin1Char(':')) ? 1 : 0;
+        m_rangeCounts->setText(region ? tr("%1 IPv4 · %2 IPv6").arg(QLocale().toString(m_current.size() - v6), QLocale().toString(v6)) : QString());
+        m_family->setEnabled(!m_current.isEmpty());
+        showRanges();
+        updateAddButton();
     }
 
     void showRanges()
     {
-        const auto *item = m_regions->currentItem();
-        m_current = item ? m_catalog.ranges(byContinent(), item->data(Qt::UserRole).toString()) : QStringList{};
-        m_prefixes->setPlainText(m_current.join(QLatin1Char('\n')));
-        m_add->setEnabled(!m_current.isEmpty());
+        const int family = m_family->currentIndex();
+        if (family == 0) {
+            m_prefixes->setPlainText(m_current.join(QLatin1Char('\n')));
+            return;
+        }
+        QStringList list;
+        for (const auto &prefix : m_current) {
+            if (prefix.contains(QLatin1Char(':')) == (family == 2))
+                list.append(prefix);
+        }
+        m_prefixes->setPlainText(list.join(QLatin1Char('\n')));
     }
 
-    void addObject()
+    QList<int> rowsToAdd() const
     {
-        const auto *item = m_regions->currentItem();
-        if (!item || m_current.isEmpty())
-            return;
-        const auto code = item->data(Qt::UserRole).toString();
-        const auto objectType = type();
-        for (const auto &object : m_workspace.objectList()) {
-            if (object.type == objectType && !object.isNodeSpecific()
-                && object.value.section(QLatin1Char('\n'), 0, 0) == code) {
-                m_status->setText(tr("%1 is already in your network objects.").arg(object.name));
-                return;
-            }
+        QList<int> rows;
+        for (const auto &index : m_regions->selectionModel()->selectedRows(Name)) {
+            if (!m_regions->isRowHidden(index.row()) && index.data(AddableRole).toBool())
+                rows.append(index.row());
         }
-        domain::NetworkObject object;
-        object.id = core::newUuid();
-        object.type = objectType;
-        object.name = item->data(Qt::UserRole + 1).toString() + QStringLiteral(" (") + code + QLatin1Char(')');
-        object.value = snapshot(code, m_current);
-        const auto status = m_workspace.mutate(QStringLiteral("geo.object.add"), object.name,
-            [&] { return m_workspace.objects().insert(object); }, application::WorkspaceChange::Objects);
-        m_status->setText(status ? tr("Added %1 to network objects.").arg(object.name) : status.error().toString());
+        return rows;
+    }
+
+    void updateAddButton()
+    {
+        const auto count = rowsToAdd().size();
+        m_add->setEnabled(count > 0);
+        m_add->setText(count > 1 ? tr("Add %1 to workspace").arg(count) : tr("Add to workspace"));
+    }
+
+    void addObjects()
+    {
+        QList<domain::NetworkObject> objects;
+        for (const auto row : rowsToAdd()) {
+            const auto code = rowCode(row);
+            const auto prefixes = m_catalog.ranges(byContinent(), code);
+            if (prefixes.isEmpty())
+                continue;
+            domain::NetworkObject object;
+            object.id = core::newUuid();
+            object.type = type();
+            object.name = tr("%1 (%2)").arg(m_regions->item(row, Name)->text(), code);
+            object.value = snapshot(code, prefixes);
+            objects.append(std::move(object));
+        }
+        if (objects.isEmpty())
+            return;
+        const auto result = m_workspace.mutate(QStringLiteral("geo.object.add"), QStringLiteral("IPdeny"), [&] {
+            for (const auto &object : objects) {
+                if (const auto status = m_workspace.objects().insert(object); !status)
+                    return status;
+            }
+            return core::okStatus();
+        }, application::WorkspaceChange::Objects);
+        if (!result)
+            m_status->setText(result.error().toString());
+        else if (objects.size() == 1)
+            m_status->setText(tr("Added %1 to the workspace.").arg(objects.first().name));
+        else
+            m_status->setText(tr("Added %1 geographic objects to the workspace.").arg(objects.size()));
     }
 
     void refreshSavedObjects()
     {
         QList<domain::NetworkObject> changed;
+        qsizetype missing = 0;
         for (const auto &object : m_workspace.objectList()) {
             if (!domain::isGeographicType(object.type))
                 continue;
             const auto code = object.value.section(QLatin1Char('\n'), 0, 0);
             const auto prefixes = m_catalog.ranges(object.type == domain::ObjectType::GeoContinent, code);
-            if (prefixes.isEmpty())
+            if (prefixes.isEmpty()) {
+                ++missing;
                 continue;
+            }
             const auto value = snapshot(code, prefixes);
             if (value != object.value) {
                 auto copy = object;
@@ -393,19 +736,35 @@ private:
                 return;
             }
         }
-        m_status->setText(tr("Refreshed IPdeny data for %1 countries and territories. Updated %2 draft objects.")
-                              .arg(m_catalog.countries.size()).arg(changed.size()));
+        auto summary = changed.isEmpty() ? tr("Saved objects are unchanged.")
+            : changed.size() == 1 ? tr("Updated %1.").arg(changed.first().name)
+                                  : tr("Updated %1 saved geographic objects.").arg(changed.size());
+        if (missing == 1)
+            summary += QLatin1Char(' ') + tr("Kept the saved ranges for one object missing from IPdeny.");
+        else if (missing > 1)
+            summary += QLatin1Char(' ') + tr("Kept the saved ranges for %1 objects missing from IPdeny.").arg(missing);
+        m_status->setText(summary);
     }
 
     application::Workspace &m_workspace;
     Catalog m_catalog;
+    QHash<QString, QList<domain::NetworkObject>> m_saved;
+    QDateTime m_checkedAt;
     QNetworkAccessManager m_network;
     QComboBox *m_kind;
     QLineEdit *m_search;
-    QListWidget *m_regions;
+    QCheckBox *m_savedOnly;
+    QTableWidget *m_regions;
+    QLabel *m_regionName;
+    QLabel *m_savedDetails;
+    QLabel *m_rangeCounts;
+    QComboBox *m_family;
     QPlainTextEdit *m_prefixes;
+    QPushButton *m_check;
     QPushButton *m_refresh;
     QPushButton *m_add;
+    QLabel *m_freshness;
+    QLabel *m_dates;
     QLabel *m_status;
     QStringList m_current;
 };

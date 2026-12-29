@@ -66,6 +66,8 @@ Schedule, Interface/Zone, Target, Comment, Check, Hits. There is no separate
 *enabled* column: a disabled rule is struck through across the whole row, and its
 state is toggled from the context menu or the rule dialog.
 
+**Source** and **Destination** match the IP addresses in the packet. **Interface/Zone** adds an optional match on the firewall interface where the packet arrived. For example, an SSH rule with Source `10.8.0.0/24`, Destination `10.8.0.1`, and Interface `wg0` matches the specified VPN addresses on the WireGuard interface. Leave the column empty for a rule with no additional interface restriction. A policy-wide interface restriction still applies if one is configured. The compiler resolves Interface objects to Linux interface names. A named Security Zone by itself supplies no interface match.
+
 Interaction model:
 
 | Action | How |

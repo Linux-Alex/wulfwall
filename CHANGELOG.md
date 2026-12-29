@@ -19,6 +19,8 @@ All notable changes to Wulfwall are recorded here. The format follows
 
 ### Changed
 
+- The geographic object browser shows saved regions, IP family counts, and whether
+  IPdeny has newer data. Select several regions to add them together.
 - Topology opens with a grid of firewall nodes. Open a node to inspect its interfaces
   and containers in separate columns.
 
