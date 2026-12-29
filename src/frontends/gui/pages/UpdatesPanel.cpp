@@ -21,7 +21,6 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QFutureWatcher>
-#include <QGroupBox>
 #include <QHeaderView>
 #include <QHBoxLayout>
 #include <QJsonArray>
@@ -144,12 +143,17 @@ UpdatesPanel::UpdatesPanel(application::Workspace &workspace, QWidget *parent)
 {
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(14);
-    auto *desktop = new QGroupBox(tr("Desktop updates"));
-    layout->addWidget(desktop);
-    auto *form = new QFormLayout(desktop);
-    form->setContentsMargins(14, 14, 14, 12);
-    form->setVerticalSpacing(9);
+    layout->setSpacing(8);
+    const auto addHeading = [layout](const QString &title) {
+        auto *heading = new QLabel(title);
+        heading->setProperty("role", "sectionTitle");
+        layout->addWidget(heading);
+    };
+    addHeading(tr("Desktop updates"));
+    auto *form = new QFormLayout;
+    form->setContentsMargins(0, 0, 0, 0);
+    form->setVerticalSpacing(8);
+    layout->addLayout(form);
     form->addRow(tr("Running desktop"), new QLabel(QCoreApplication::applicationVersion()));
     m_installed = new QLabel(tr("Checking installed package…"));
     form->addRow(tr("Installed package"), m_installed);
@@ -183,14 +187,11 @@ UpdatesPanel::UpdatesPanel(application::Workspace &workspace, QWidget *parent)
     connect(m_download, &QPushButton::clicked, this, &UpdatesPanel::downloadRelease);
     connect(releases, &QPushButton::clicked, this, [] { QDesktopServices::openUrl(releasePage); });
 
-    auto *agents = new QGroupBox(tr("Server agents"));
-    layout->addWidget(agents);
-    auto *agentLayout = new QVBoxLayout(agents);
-    agentLayout->setContentsMargins(14, 14, 14, 12);
-    agentLayout->setSpacing(9);
+    layout->addSpacing(8);
+    addHeading(tr("Server agents"));
     auto *agentVersion = new QLabel(tr("Bundled agent %1").arg(transport::privileged::agentVersion()));
     agentVersion->setProperty("role", "dim");
-    agentLayout->addWidget(agentVersion);
+    layout->addWidget(agentVersion);
     m_agents = new QTableWidget(0, 2);
     m_agents->setObjectName(QStringLiteral("AgentVersions"));
     m_agents->setHorizontalHeaderLabels({tr("Firewall node"), tr("Installed agent")});
@@ -198,10 +199,11 @@ UpdatesPanel::UpdatesPanel(application::Workspace &workspace, QWidget *parent)
     m_agents->setColumnWidth(0, 210);
     m_agents->horizontalHeader()->setStretchLastSection(true);
     m_agents->verticalHeader()->hide();
+    m_agents->setShowGrid(false);
     m_agents->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_agents->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_agents->setSelectionMode(QAbstractItemView::SingleSelection);
-    agentLayout->addWidget(m_agents);
+    layout->addWidget(m_agents);
     auto *agentRow = new QHBoxLayout;
     agentRow->setSpacing(8);
     m_checkAgents = new QPushButton(tr("Check versions"));
@@ -232,15 +234,15 @@ UpdatesPanel::UpdatesPanel(application::Workspace &workspace, QWidget *parent)
     m_agentActivity->hide();
     agentRow->addWidget(m_agentActivity);
     agentRow->addWidget(m_checkAgents);
-    agentLayout->addLayout(agentRow);
+    layout->addLayout(agentRow);
     m_agentUpdateStatus = new QLabel;
     m_agentUpdateStatus->setWordWrap(true);
     m_agentUpdateStatus->setTextFormat(Qt::PlainText);
-    agentLayout->addWidget(m_agentUpdateStatus);
-    auto *geography = new QGroupBox(tr("Geographic data"));
-    layout->addWidget(geography);
-    auto *dataLayout = new QHBoxLayout(geography);
-    dataLayout->setContentsMargins(14, 14, 14, 12);
+    layout->addWidget(m_agentUpdateStatus);
+    layout->addSpacing(8);
+    addHeading(tr("Geographic data"));
+    auto *dataLayout = new QHBoxLayout;
+    layout->addLayout(dataLayout);
     auto *source = new QLabel(tr("Country and continent ranges from IPdeny"));
     source->setWordWrap(true);
     dataLayout->addWidget(source, 1);
