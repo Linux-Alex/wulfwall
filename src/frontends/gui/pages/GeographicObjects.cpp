@@ -24,6 +24,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
+#include <QMap>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QPlainTextEdit>
@@ -106,6 +107,22 @@ const QList<Continent> continents{
     {QStringLiteral("SA"), QT_TRANSLATE_NOOP("GeographicObjects", "South America"), QStringLiteral("AR BO BR BV CL CO EC FK GF GS GY PE PY SR UY VE")},
 };
 
+const Continent *findContinent(const QString &code)
+{
+    const auto found = std::ranges::find(continents, code, &Continent::code);
+    return found == continents.end() ? nullptr : &*found;
+}
+
+QString territoryName(const QString &code)
+{
+    if (code == QStringLiteral("EU"))
+        return QCoreApplication::translate("GeographicObjects", "Europe-wide registry allocations");
+    if (code == QStringLiteral("AP"))
+        return QCoreApplication::translate("GeographicObjects", "Asia-Pacific registry allocations");
+    const auto territory = QLocale::codeToTerritory(code);
+    return territory == QLocale::AnyTerritory ? code : QLocale::territoryToString(territory);
+}
+
 struct Catalog {
     QHash<QString, QStringList> countries;
     QDateTime refreshedAt;
@@ -116,15 +133,12 @@ struct Catalog {
     {
         if (!byContinent)
             return countries.value(code);
-        for (const auto &continent : continents) {
-            if (continent.code != code)
-                continue;
-            QStringList result;
-            for (const auto &country : continent.countries.split(QLatin1Char(' ')))
+        QStringList result;
+        if (const auto *continent = findContinent(code)) {
+            for (const auto &country : continent->countries.split(QLatin1Char(' ')))
                 result.append(countries.value(country));
-            return result;
         }
-        return {};
+        return result;
     }
 };
 
@@ -312,10 +326,20 @@ public:
         m_savedDetails->setWordWrap(true);
         m_savedDetails->setTextFormat(Qt::PlainText);
         detailLayout->addWidget(m_savedDetails);
+        m_members = new QPushButton(tr("Countries and territories…"));
+        m_members->setAutoDefault(false);
+        detailLayout->addWidget(m_members, 0, Qt::AlignLeft);
         auto *rangeControls = new QHBoxLayout;
         m_rangeCounts = new QLabel;
         m_rangeCounts->setProperty("role", "dim");
         rangeControls->addWidget(m_rangeCounts, 1);
+        m_memberFilter = new QComboBox;
+        m_memberFilter->setObjectName(QStringLiteral("GeographicMemberFilter"));
+        m_memberFilter->setAccessibleName(tr("Filter ranges by country"));
+        m_memberFilter->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        m_memberFilter->setMinimumContentsLength(14);
+        addComboIndicator(m_memberFilter);
+        rangeControls->addWidget(m_memberFilter);
         m_family = new QComboBox;
         m_family->addItems({tr("All prefixes"), tr("IPv4"), tr("IPv6")});
         m_family->setAccessibleName(tr("Displayed IP family"));
@@ -352,9 +376,11 @@ public:
         connect(m_regions, &QTableWidget::currentCellChanged, this, [this] { showRegion(); });
         connect(m_regions, &QTableWidget::itemSelectionChanged, this, [this] { updateAddButton(); });
         connect(m_family, &QComboBox::currentIndexChanged, this, [this] { showRanges(); });
+        connect(m_memberFilter, &QComboBox::currentIndexChanged, this, [this] { showRanges(); });
         connect(m_check, &QPushButton::clicked, this, [this] { checkFreshness(); });
         connect(m_refresh, &QPushButton::clicked, this, [this] { refreshCatalog(true); });
         connect(m_add, &QPushButton::clicked, this, [this] { addObjects(); });
+        connect(m_members, &QPushButton::clicked, this, [this] { showContinentMembers(); });
         connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
         connect(&m_workspace, &application::Workspace::changed, this, [this](application::WorkspaceChange change) {
             if (change == application::WorkspaceChange::Objects)
@@ -564,11 +590,8 @@ private:
                     codes.insert(code);
                 for (const auto &code : m_saved.keys())
                     codes.insert(code);
-                for (const auto &code : codes) {
-                    const auto territory = QLocale::codeToTerritory(code);
-                    add(territory == QLocale::AnyTerritory ? code : QLocale::territoryToString(territory),
-                        code, m_catalog.countries.contains(code));
-                }
+                for (const auto &code : codes)
+                    add(territoryName(code), code, m_catalog.countries.contains(code));
             }
             m_regions->sortItems(Name);
             filterRegions();
@@ -607,6 +630,25 @@ private:
         const int row = m_regions->currentRow();
         const auto *region = m_regions->item(row, Name);
         const auto code = rowCode(row);
+        const auto *continent = byContinent() ? findContinent(code) : nullptr;
+        m_members->setVisible(continent != nullptr);
+        const auto previousMember = m_memberFilter->currentData().toString();
+        {
+            const QSignalBlocker blocker(m_memberFilter);
+            m_memberFilter->clear();
+            m_memberFilter->addItem(tr("All members"), QString());
+            if (continent) {
+                QMap<QString, QString> members;
+                for (const auto &member : continent->countries.split(QLatin1Char(' '))) {
+                    if (m_catalog.countries.contains(member))
+                        members.insert(tr("%1 (%2)").arg(territoryName(member), member), member);
+                }
+                for (auto it = members.cbegin(); it != members.cend(); ++it)
+                    m_memberFilter->addItem(it.key(), it.value());
+            }
+            m_memberFilter->setCurrentIndex(std::max(0, m_memberFilter->findData(previousMember)));
+        }
+        m_memberFilter->setVisible(m_memberFilter->count() > 1);
         const auto saved = m_saved.value(code);
         m_current = region ? m_catalog.ranges(byContinent(), code) : QStringList{};
         if (m_current.isEmpty() && !saved.isEmpty())
@@ -630,24 +672,63 @@ private:
             m_savedDetails->setText(tr("Select rows to view or add their ranges."));
         }
         m_prefixes->setPlaceholderText(region ? tr("No prefixes available for this region.") : QString());
-        qsizetype v6 = 0;
-        for (const auto &prefix : m_current)
-            v6 += prefix.contains(QLatin1Char(':')) ? 1 : 0;
-        m_rangeCounts->setText(region ? tr("%1 IPv4 · %2 IPv6").arg(QLocale().toString(m_current.size() - v6), QLocale().toString(v6)) : QString());
         m_family->setEnabled(!m_current.isEmpty());
         showRanges();
         updateAddButton();
     }
 
+    void showContinentMembers()
+    {
+        const auto *continent = findContinent(rowCode(m_regions->currentRow()));
+        if (!byContinent() || !continent)
+            return;
+        QDialog dialog(this);
+        const auto title = QCoreApplication::translate("GeographicObjects", continent->name);
+        dialog.setWindowTitle(tr("Countries and territories in %1").arg(title));
+        dialog.resize(540, 450);
+        auto *layout = new QVBoxLayout(&dialog);
+        const auto codes = continent->countries.split(QLatin1Char(' '));
+        auto *table = new QTableWidget(static_cast<int>(codes.size()), 4);
+        table->setObjectName(QStringLiteral("GeographicContinentMembers"));
+        table->setHorizontalHeaderLabels({tr("Country or territory"), tr("Code"), tr("IPv4 prefixes"), tr("IPv6 prefixes")});
+        table->verticalHeader()->hide();
+        table->setAlternatingRowColors(true);
+        table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+        table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+        int row = 0;
+        for (const auto &code : codes) {
+            table->setItem(row, 0, new QTableWidgetItem(territoryName(code)));
+            table->setItem(row, 1, new QTableWidgetItem(code));
+            const auto prefixes = m_catalog.countries.value(code);
+            const auto ipv6 = std::ranges::count_if(prefixes, [](const auto &prefix) { return prefix.contains(QLatin1Char(':')); });
+            table->setItem(row, 2, new QTableWidgetItem(prefixes.isEmpty() ? QStringLiteral("—") : QLocale().toString(prefixes.size() - ipv6)));
+            table->setItem(row, 3, new QTableWidgetItem(prefixes.isEmpty() ? QStringLiteral("—") : QLocale().toString(ipv6)));
+            ++row;
+        }
+        table->sortItems(0);
+        layout->addWidget(table);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        layout->addWidget(buttons);
+        dialog.exec();
+    }
+
     void showRanges()
     {
+        const auto member = m_memberFilter->currentData().toString();
+        const auto prefixes = member.isEmpty() ? m_current : m_catalog.countries.value(member);
+        const auto v6 = std::ranges::count_if(prefixes, [](const auto &prefix) { return prefix.contains(QLatin1Char(':')); });
+        m_rangeCounts->setText(m_regions->currentRow() >= 0
+            ? tr("%1 IPv4 · %2 IPv6").arg(QLocale().toString(prefixes.size() - v6), QLocale().toString(v6)) : QString());
         const int family = m_family->currentIndex();
         if (family == 0) {
-            m_prefixes->setPlainText(m_current.join(QLatin1Char('\n')));
+            m_prefixes->setPlainText(prefixes.join(QLatin1Char('\n')));
             return;
         }
         QStringList list;
-        for (const auto &prefix : m_current) {
+        for (const auto &prefix : prefixes) {
             if (prefix.contains(QLatin1Char(':')) == (family == 2))
                 list.append(prefix);
         }
@@ -682,7 +763,8 @@ private:
             domain::NetworkObject object;
             object.id = core::newUuid();
             object.type = type();
-            object.name = tr("%1 (%2)").arg(m_regions->item(row, Name)->text(), code);
+            const auto name = m_regions->item(row, Name)->text();
+            object.name = byContinent() ? tr("%1 (continent)").arg(name) : tr("%1 (%2)").arg(name, code);
             object.value = snapshot(code, prefixes);
             objects.append(std::move(object));
         }
@@ -758,11 +840,13 @@ private:
     QLabel *m_regionName;
     QLabel *m_savedDetails;
     QLabel *m_rangeCounts;
+    QComboBox *m_memberFilter;
     QComboBox *m_family;
     QPlainTextEdit *m_prefixes;
     QPushButton *m_check;
     QPushButton *m_refresh;
     QPushButton *m_add;
+    QPushButton *m_members;
     QLabel *m_freshness;
     QLabel *m_dates;
     QLabel *m_status;
