@@ -143,6 +143,10 @@ TypeGuidance guidanceFor(domain::ObjectType type)
     case ObjectType::Any:
         return {"Built-in wildcard that matches everything.", "No value.", "",
                 "Every column"};
+    case ObjectType::GeoCountry:
+    case ObjectType::GeoContinent:
+        return {"A saved snapshot of geographic IPv4 and IPv6 prefixes.",
+                "Refresh from Settings → Updates.", "", "Source and Destination in nftables access policies"};
     }
     return {"", "", "", ""};
 }
@@ -280,8 +284,11 @@ ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
     form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
 
     auto *typeCombo = new QComboBox;
-    for (const domain::ObjectType type : domain::allObjectTypes())
+    for (const domain::ObjectType type : domain::allObjectTypes()) {
+        if (domain::isGeographicType(type) && type != m_object.type)
+            continue;
         typeCombo->addItem(domain::objectTypeLabel(type), static_cast<int>(type));
+    }
     typeCombo->setCurrentIndex(typeCombo->findData(static_cast<int>(m_object.type)));
     typeCombo->setEnabled(m_mode == Mode::Create);
     form->addRow(QStringLiteral("Type"), typeCombo);
@@ -290,7 +297,9 @@ ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
     nameEdit->setPlaceholderText(QStringLiteral("Trusted management sources"));
     form->addRow(QStringLiteral("Name"), nameEdit);
 
-    auto *valueEdit = new QLineEdit(m_object.value);
+    const bool geographic = domain::isGeographicType(m_object.type);
+    auto *valueEdit = new QLineEdit(geographic ? m_object.displayValue() : m_object.value);
+    valueEdit->setReadOnly(geographic);
     valueEdit->setPlaceholderText(domain::objectValuePlaceholder(m_object.type));
     form->addRow(QStringLiteral("Value"), valueEdit);
 
@@ -354,6 +363,12 @@ ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
     auto *membersLayout = new QVBoxLayout(membersPage);
     membersLayout->setContentsMargins(12, 12, 12, 12);
     const int membersTab = tabs->addTab(membersPage, tr("Members"));
+    if (geographic) {
+        auto *prefixes = new QPlainTextEdit(m_object.value.section(QLatin1Char('\n'), 1));
+        prefixes->setReadOnly(true);
+        prefixes->setLineWrapMode(QPlainTextEdit::NoWrap);
+        tabs->addTab(prefixes, tr("IP ranges"));
+    }
     auto *search = new QLineEdit;
     search->setObjectName(QStringLiteral("GroupMemberSearch"));
     search->setPlaceholderText(tr("Search available objects by name, type, value or tag"));
@@ -493,7 +508,7 @@ ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
 
     const auto refreshValidity = [this, validity, valueEdit] {
         const domain::ObjectType type = m_object.type;
-        if (domain::objectTypeValueKind(type) == domain::ValueKind::None) {
+        if (domain::objectTypeValueKind(type) == domain::ValueKind::None || domain::isGeographicType(type)) {
             validity->setText(QString());
             return;
         }
@@ -524,7 +539,7 @@ ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
         form->setRowVisible(dynamicCombo, supportsResolution);
         form->setRowVisible(refreshSpin, supportsResolution && m_object.isDynamic());
         tabs->setTabVisible(membersTab, m_object.isGroup());
-        tabs->tabBar()->setVisible(m_object.isGroup());
+        tabs->tabBar()->setVisible(m_object.isGroup() || domain::isGeographicType(type));
         refreshGuidance();
         refreshValidity();
         if (m_object.isGroup())
@@ -593,7 +608,8 @@ ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
                                                         descriptionEdit, tagsEdit, nodeCombo,
                                                         dynamicCombo, refreshSpin] {
         m_object.name = nameEdit->text().trimmed();
-        m_object.value = domain::normaliseObjectValue(m_object.type, valueEdit->text());
+        if (!domain::isGeographicType(m_object.type))
+            m_object.value = domain::normaliseObjectValue(m_object.type, valueEdit->text());
         m_object.description = descriptionEdit->toPlainText().trimmed();
         QStringList tags;
         for (const QString &tag : tagsEdit->text().split(QLatin1Char(','), Qt::SkipEmptyParts)) {

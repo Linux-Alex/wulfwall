@@ -33,7 +33,7 @@ find_package(Qt6 6.5 QUIET    COMPONENTS Gui Widgets Svg SvgWidgets)
 | `Gui`, `Widgets`, `Svg`, `SvgWidgets` | `wulfwall-gui` | Warning, `WULFWALL_BUILD_GUI` forced `OFF` |
 
 On Debian/Ubuntu the modules come from `qt6-base-dev`,
-`qt6-base-dev-tools` and `libqt6svg6-dev`.
+`qt6-base-dev-tools` and `libqt6svg6-dev`. Install `libarchive-dev` for the desktop's geographic range importer.
 
 ## Presets
 

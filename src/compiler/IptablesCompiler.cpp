@@ -270,6 +270,10 @@ core::Result<CompiledRuleset> IptablesCompiler::compile(const domain::Policy &po
             ++ruleNumber;
             if (!rule.enabled)
                 continue;
+            if (index.hasGeographicAddresses(rule.sources) || index.hasGeographicAddresses(rule.destinations)) {
+                return core::fail(core::ErrorCode::Unsupported,
+                                  QStringLiteral("geographic address sets require the nftables access-policy backend"), kContext);
+            }
 
             V4Sets sources;
             V4Sets destinations;

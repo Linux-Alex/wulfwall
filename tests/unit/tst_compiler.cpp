@@ -3,6 +3,7 @@
 #include "TestSupport.h"
 
 #include "compiler/ConfigDiff.h"
+#include "compiler/IptablesCompiler.h"
 #include "compiler/NftablesCompiler.h"
 #include "domain/ObjectIndex.h"
 
@@ -19,6 +20,7 @@ private slots:
     void scopesItsOwnTable();
     void emitsOnlyManagedRules();
     void ipv4OnlyRuleIsNotEmittedForIpv6();
+    void geographicObjectsBuildNamedDualStackSets();
     void serviceAlternativesKeepTheirProtocols();
     void emptyServiceGroupProducesNoRule();
     void disabledRuleIsOmitted();
@@ -46,6 +48,44 @@ void TestCompiler::compilesSeededPolicy()
     QVERIFY(!compiled->content.isEmpty());
     QVERIFY(compiled->emittedRuleCount >= 4);
     QCOMPARE(compiled->backend, domain::FirewallBackendKind::Nftables);
+}
+
+void TestCompiler::geographicObjectsBuildNamedDualStackSets()
+{
+    test::TempWorkspace fixture(true);
+    QVERIFY(fixture.isValid());
+    auto *workspace = fixture.workspace();
+    domain::NetworkObject country;
+    country.id = core::newUuid();
+    country.name = QStringLiteral("Slovenia (SI)");
+    country.type = domain::ObjectType::GeoCountry;
+    country.value = QStringLiteral("SI\n192.0.2.0/24\n2001:db8::/32");
+    QVERIFY(country.validate());
+    auto continent = country;
+    continent.type = domain::ObjectType::GeoContinent;
+    continent.value = QStringLiteral("EU");
+    for (int host = 0; host < 256; ++host)
+        continent.value += QStringLiteral("\n198.51.100.%1/32").arg(host);
+    QVERIFY(continent.validate());
+    QCOMPARE(continent.ownAddresses().size(), 256);
+    auto invalidCountry = country;
+    invalidCountry.value.append(QStringLiteral("\n0.0.0.0/0"));
+    QVERIFY(!invalidCountry.validate());
+    QVERIFY(!invalidCountry.ownAddresses().isEmpty());
+    auto objects = workspace->objectIndex().all();
+    objects.append(country);
+    auto policy = workspace->policy();
+    auto &rule = policy.sections.first().rules.first();
+    rule.sources = {country.id};
+    rule.destinations.clear();
+    const domain::ObjectIndex index(objects);
+    const auto compiled = compiler::NftablesCompiler::compile(policy, index, workspace->compileContext());
+    QVERIFY(compiled);
+    QVERIFY(compiled->content.contains(QStringLiteral("type ipv4_addr; flags interval; auto-merge; elements = { 192.0.2.0/24 }")));
+    QVERIFY(compiled->content.contains(QStringLiteral("type ipv6_addr; flags interval; auto-merge; elements = { 2001:db8::/32 }")));
+    QVERIFY(compiled->content.contains(QStringLiteral("ip saddr @geo_")));
+    QVERIFY(compiled->content.contains(QStringLiteral("ip6 saddr @geo_")));
+    QVERIFY(!compiler::IptablesCompiler::compile(policy, index, workspace->compileContext()));
 }
 
 void TestCompiler::neverFlushesTheGlobalRuleset()

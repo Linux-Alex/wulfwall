@@ -80,6 +80,8 @@ QString NetworkObject::displayValue() const
 {
     if (isGroup())
         return QStringLiteral("%1 member(s)").arg(members.size());
+    if (isGeographicType(type))
+        return QStringLiteral("%1 · %2 prefixes").arg(value.section(QLatin1Char('\n'), 0, 0)).arg(value.count(QLatin1Char('\n')));
     const QString canonical = normalisedValue();
     return canonical.isEmpty() ? QStringLiteral("-") : canonical;
 }
@@ -91,7 +93,7 @@ QString NetworkObject::displayLabel() const
 
 ObjectRef NetworkObject::toRef() const
 {
-    return ObjectRef{id, name.trimmed(), type, isGroup() ? QString() : normalisedValue(), color};
+    return ObjectRef{id, name.trimmed(), type, isGroup() ? QString() : isGeographicType(type) ? displayValue() : normalisedValue(), color};
 }
 
 QList<core::AddressExpression> NetworkObject::ownAddresses() const
@@ -99,6 +101,19 @@ QList<core::AddressExpression> NetworkObject::ownAddresses() const
     QList<core::AddressExpression> out;
     const QString text = normalisedValue();
     switch (type) {
+    case ObjectType::GeoCountry:
+    case ObjectType::GeoContinent: {
+        const auto lines = QStringView(text).split(QLatin1Char('\n'));
+        out.reserve(lines.size() - 1);
+        for (qsizetype i = 1; i < lines.size(); ++i) {
+            if (const auto expression = core::AddressExpression::parse(lines.at(i));
+                expression && expression->kind() == core::AddressExpression::Kind::Cidr
+                && expression->cidr().prefixLength() > 0) {
+                out.append(*expression);
+            }
+        }
+        break;
+    }
     case ObjectType::Ipv4Host:
     case ObjectType::Ipv6Host:
     case ObjectType::Ipv4Subnet:

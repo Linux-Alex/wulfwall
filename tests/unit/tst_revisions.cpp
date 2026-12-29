@@ -27,6 +27,7 @@ private slots:
     void productionRequiresApprovedRevision();
     void approvedRevisionDeploysToProduction();
     void approvalIsAudited();
+    void changedGeographicRangesRequireNewRevision();
 
 private:
     [[nodiscard]] static core::Uuid localNode(application::Workspace &workspace);
@@ -59,6 +60,37 @@ void TestRevisions::captureAdvancesNumberAndStoresSnapshot()
     const auto second = workspace->captureRevision(QStringLiteral("again"));
     QVERIFY(second.has_value());
     QCOMPARE(second->number, first->number + 1);
+}
+
+void TestRevisions::changedGeographicRangesRequireNewRevision()
+{
+    test::TempWorkspace fixture(true);
+    QVERIFY(fixture.isValid());
+    auto *workspace = fixture.workspace();
+    domain::NetworkObject country;
+    country.id = core::newUuid();
+    country.name = QStringLiteral("Slovenia (SI)");
+    country.type = domain::ObjectType::GeoCountry;
+    country.value = QStringLiteral("SI\n192.0.2.0/24");
+    QVERIFY(workspace->mutate(QStringLiteral("test.geo.add"), country.name,
+        [&] { return workspace->objects().insert(country); }, application::WorkspaceChange::Objects));
+    const auto original = workspace->policy().sections.first().rules.first();
+    auto changed = original;
+    changed.sources.append(country.id);
+    application::UpdateRuleCommand edit(*workspace, original, changed);
+    QVERIFY(edit.redo());
+    const auto revision = workspace->captureRevision(QStringLiteral("initial geographic snapshot"));
+    QVERIFY(revision);
+    QVERIFY(workspace->approveRevision(revision->id, QString()));
+    QVERIFY(workspace->compileRevisionArtifact(revision->id, domain::FirewallBackendKind::Nftables));
+
+    country.value = QStringLiteral("SI\n198.51.100.0/24");
+    QVERIFY(workspace->mutate(QStringLiteral("test.geo.refresh"), country.name,
+        [&] { return workspace->objects().update(country); }, application::WorkspaceChange::Objects));
+    const auto stale = workspace->compileRevisionArtifact(revision->id, domain::FirewallBackendKind::Nftables);
+    QVERIFY(!stale);
+    QCOMPARE(stale.error().code(), core::ErrorCode::Conflict);
+    QVERIFY(!workspace->approveRevision(revision->id, QString()));
 }
 
 void TestRevisions::capturedRevisionSurvivesPolicyEdits()

@@ -50,20 +50,20 @@ QString sanitiseComment(const QString &text, int maxLength = 90)
 struct FamilySets {
     QStringList v4;
     QStringList v6;
+    QSet<QString> seen;
 
     void add(const core::AddressExpression &expression)
     {
         const QString text = expression.toString();
-        if (text.isEmpty())
+        if (text.isEmpty() || seen.contains(text))
             return;
+        seen.insert(text);
         switch (expression.family()) {
         case core::IpFamily::V4:
-            if (!v4.contains(text))
-                v4.append(text);
+            v4.append(text);
             break;
         case core::IpFamily::V6:
-            if (!v6.contains(text))
-                v6.append(text);
+            v6.append(text);
             break;
         case core::IpFamily::Invalid:
             break;
@@ -141,6 +141,20 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
 
     QStringList body;
     int setCounter = 0;
+    QHash<QStringList, QString> geographicSetsV4;
+    QHash<QStringList, QString> geographicSetsV6;
+    const auto geographicSet = [&](const QStringList &elements, bool ipv6) {
+        auto &sets = ipv6 ? geographicSetsV6 : geographicSetsV4;
+        const auto found = sets.constFind(elements);
+        if (found != sets.cend())
+            return found.value();
+        const auto name = QStringLiteral("geo_%1").arg(++setCounter);
+        body.append(QStringLiteral("    set %1 { type %2; flags interval; auto-merge; elements = %3; }")
+                        .arg(name, ipv6 ? QStringLiteral("ipv6_addr") : QStringLiteral("ipv4_addr"),
+                             setElementList(elements)));
+        sets.insert(elements, name);
+        return name;
+    };
     int emitted = 0;
 
     QStringList header{
@@ -263,6 +277,8 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
             QStringList problems;
             collectAddresses(rule.sources, sources, problems);
             collectAddresses(rule.destinations, destinations, problems);
+            const bool geographicSource = index.hasGeographicAddresses(rule.sources);
+            const bool geographicDestination = index.hasGeographicAddresses(rule.destinations);
             for (const QString &problem : problems)
                 ruleset.warnings.append(problem);
 
@@ -324,18 +340,18 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
                     statements.append(QStringLiteral("iifname %1").arg(setElementList(quoted)));
                 }
 
-                const auto emitAddress = [&](const FamilySets &sets, bool any, const QString &keyword4,
+                const auto emitAddress = [&](const FamilySets &sets, bool any, bool geography, const QString &keyword4,
                                              const QString &keyword6) {
-                    if (any)
+                    const auto &elements = ipv6 ? sets.v6 : sets.v4;
+                    if (any || elements.isEmpty())
                         return;
-                    if (ipv6 && !sets.v6.isEmpty())
-                        statements.append(QStringLiteral("%1 %2").arg(keyword6, setElementList(sets.v6)));
-                    else if (!ipv6 && !sets.v4.isEmpty())
-                        statements.append(QStringLiteral("%1 %2").arg(keyword4, setElementList(sets.v4)));
+                    const auto match = geography ? QLatin1Char('@') + geographicSet(elements, ipv6)
+                                                 : setElementList(elements);
+                    statements.append(QStringLiteral("%1 %2").arg(ipv6 ? keyword6 : keyword4, match));
                 };
-                emitAddress(sources, sourcesAny, QStringLiteral("ip saddr"),
+                emitAddress(sources, sourcesAny, geographicSource, QStringLiteral("ip saddr"),
                             QStringLiteral("ip6 saddr"));
-                emitAddress(destinations, destinationsAny, QStringLiteral("ip daddr"),
+                emitAddress(destinations, destinationsAny, geographicDestination, QStringLiteral("ip daddr"),
                             QStringLiteral("ip6 daddr"));
 
                 if (!serviceMatch.isEmpty())
@@ -408,7 +424,6 @@ core::Result<CompiledRuleset> NftablesCompiler::compile(const domain::Policy &po
     emitChain(QStringLiteral("input_v4"), chainV4, false);
     if (needV6)
         emitChain(QStringLiteral("input_v6"), chainV6, true);
-    Q_UNUSED(setCounter);
 
     body.append(QStringLiteral("}"));
 

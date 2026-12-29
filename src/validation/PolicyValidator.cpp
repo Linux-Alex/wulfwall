@@ -214,6 +214,19 @@ ValidationReport PolicyValidator::validate(const domain::Policy &policy,
         if (rule->enabled)
             active.append(RuleRefs{rule, number});
 
+        if (rule->enabled && (policy.kind == domain::PolicyKind::Nat
+                              || options.backend == domain::FirewallBackendKind::IptablesNft)
+            && (index.hasGeographicAddresses(rule->sources) || index.hasGeographicAddresses(rule->destinations)
+                || index.hasGeographicAddresses(rule->nat.translatedSources)
+                || index.hasGeographicAddresses(rule->nat.translatedDestinations))) {
+            auto issue = makeIssue(Severity::Error, codes::WrongFieldObject,
+                                   QStringLiteral("%1 uses geographic objects outside an nftables access policy")
+                                       .arg(ruleLabel(number, *rule)));
+            issue.ruleId = rule->id;
+            issue.ruleNumber = number;
+            report.add(std::move(issue));
+        }
+
         const auto checkScope = [&](const domain::NetworkObject &object, const QString &column) {
             if (!rule->enabled || policy.nodeId.isNull() || object.isAvailableOn(policy.nodeId))
                 return;

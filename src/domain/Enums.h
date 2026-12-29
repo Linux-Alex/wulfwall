@@ -85,12 +85,13 @@ inline constexpr EnumTable objectScopeTable(std::array<EnumEntry, 2>{{
     {"node", 1, QT_TRANSLATE_NOOP("Wulfwall", "Node specific")},
 }});
 
-enum class ObjectCategory : int { Address = 0, Service = 1, Schedule = 2, Group = 3 };
-inline constexpr EnumTable objectCategoryTable(std::array<EnumEntry, 4>{{
+enum class ObjectCategory : int { Address = 0, Service = 1, Schedule = 2, Group = 3, Geography = 4 };
+inline constexpr EnumTable objectCategoryTable(std::array<EnumEntry, 5>{{
     {"address", 0, QT_TRANSLATE_NOOP("Wulfwall", "Address")},
     {"service", 1, QT_TRANSLATE_NOOP("Wulfwall", "Service")},
     {"schedule", 2, QT_TRANSLATE_NOOP("Wulfwall", "Schedule")},
     {"group", 3, QT_TRANSLATE_NOOP("Wulfwall", "Group")},
+    {"geography", 4, QT_TRANSLATE_NOOP("Wulfwall", "Geography")},
 }});
 
 /// How a dynamic object re-resolves its content, and what deployment does when

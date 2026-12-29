@@ -100,6 +100,12 @@ constexpr TypeInfo kTypes[] = {
     {ObjectType::Any, "any", QT_TRANSLATE_NOOP("Wulfwall", "Any"),
      QT_TRANSLATE_NOOP("Wulfwall", "Built-in wildcard that matches every address and service"),
      ObjectCategory::Address, ValueKind::None, "object-any"},
+    {ObjectType::GeoCountry, "geo_country", QT_TRANSLATE_NOOP("Wulfwall", "Country"),
+     QT_TRANSLATE_NOOP("Wulfwall", "IPv4 and IPv6 prefixes registered for a country"),
+     ObjectCategory::Geography, ValueKind::GeographicRanges, "object-fqdn"},
+    {ObjectType::GeoContinent, "geo_continent", QT_TRANSLATE_NOOP("Wulfwall", "Continent"),
+     QT_TRANSLATE_NOOP("Wulfwall", "IPv4 and IPv6 prefixes for countries in a continent"),
+     ObjectCategory::Geography, ValueKind::GeographicRanges, "object-fqdn"},
 };
 
 constexpr std::size_t kTypeCount = sizeof(kTypes) / sizeof(kTypes[0]);
@@ -145,7 +151,10 @@ QString objectTypeIconName(ObjectType type) { return QString::fromUtf8(infoFor(t
 
 bool isGroupType(ObjectType type) { return objectTypeCategory(type) == ObjectCategory::Group; }
 
-bool isAddressType(ObjectType type) { return objectTypeCategory(type) == ObjectCategory::Address; }
+bool isAddressType(ObjectType type)
+{
+    return objectTypeCategory(type) == ObjectCategory::Address || isGeographicType(type);
+}
 
 bool isServiceType(ObjectType type) { return objectTypeCategory(type) == ObjectCategory::Service; }
 
@@ -470,7 +479,12 @@ core::Status validateScheduleJson(const QString &text)
 core::Status validateObjectValue(ObjectType type, const QString &rawValue)
 {
     const QString value = rawValue.trimmed();
-    if (value.size() > kMaxValueLength) {
+    constexpr qsizetype maxGeographicSnapshot = 8 * 1024 * 1024;
+    if (isGeographicType(type) && value.size() > maxGeographicSnapshot) {
+        return core::fail(core::ErrorCode::ValidationFailure,
+                          QStringLiteral("geographic snapshot exceeds 8 million characters"), QString::fromUtf8(kCtx));
+    }
+    if (!isGeographicType(type) && value.size() > kMaxValueLength) {
         return core::fail(core::ErrorCode::ValidationFailure,
                           QStringLiteral("value exceeds 512 characters"), QString::fromUtf8(kCtx));
     }
@@ -537,6 +551,18 @@ core::Status validateObjectValue(ObjectType type, const QString &rawValue)
         return validateProtoName(value);
     case ValueKind::ScheduleJson:
         return validateScheduleJson(value);
+    case ValueKind::GeographicRanges: {
+        const auto lines = QStringView(value).split(QLatin1Char('\n'));
+        static const QRegularExpression countryCode(QStringLiteral(R"(^[A-Z]{2}$)"));
+        if (lines.size() < 2 || !countryCode.matchView(lines.first()).hasMatch())
+            return core::fail(core::ErrorCode::InvalidArgument, QStringLiteral("a geographic object needs a two-letter code and a range snapshot"));
+        for (qsizetype i = 1; i < lines.size(); ++i) {
+            const auto cidr = core::Cidr::parse(lines.at(i));
+            if (!lines.at(i).contains(QLatin1Char('/')) || !cidr || cidr->prefixLength() == 0)
+                return core::fail(core::ErrorCode::InvalidArgument, QStringLiteral("invalid geographic CIDR at line %1").arg(i + 1));
+        }
+        return core::okStatus();
+    }
     }
     return core::okStatus();
 }
@@ -605,6 +631,7 @@ QString objectValuePlaceholder(ObjectType type)
     case ValueKind::IcmpSpec: return QStringLiteral("echo-request");
     case ValueKind::ProtoName: return QStringLiteral("gre");
     case ValueKind::ScheduleJson: return QStringLiteral("{\"always\":true}");
+    case ValueKind::GeographicRanges: return QStringLiteral("SI\n192.0.2.0/24");
     }
     return {};
 }

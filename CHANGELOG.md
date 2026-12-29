@@ -14,6 +14,8 @@ All notable changes to Wulfwall are recorded here. The format follows
   node and login. Agent updates can reuse a saved administrator identity.
 - After one-time administrator setup, signed agent releases can be installed over the
   existing agent SSH connection with server-side signature and version checks.
+- Browse and refresh IPv4 and IPv6 prefixes for countries and continents. Geographic
+  objects can be used in nftables access policy drafts.
 
 ### Changed
 

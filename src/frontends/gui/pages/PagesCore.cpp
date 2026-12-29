@@ -1,6 +1,7 @@
 // Wulfwall — dashboard and object library pages.
 // SPDX-License-Identifier: MIT
 #include "pages/Pages.h"
+#include "pages/GeographicObjects.h"
 #include "gui/ComboIndicator.h"
 
 #include "application/Commands.h"
@@ -372,6 +373,9 @@ ObjectLibraryPage::ObjectLibraryPage(application::Workspace &workspace, ThemeMan
     QAction *addMember = addAction(QStringLiteral("object-group"), QStringLiteral("Add to group"),
                                    QStringLiteral("Add the selection to a static group"));
     connect(addMember, &QAction::triggered, this, [this] { addToSelectedGroup(); });
+    QAction *geography = addAction(QStringLiteral("object-fqdn"), tr("Countries and continents"),
+                                   tr("Browse geographic IP ranges"));
+    connect(geography, &QAction::triggered, this, [this] { showGeographicObjects(this, m_workspace); });
     layout->addWidget(toolBar);
 
     m_model = new ObjectLibraryModel(m_workspace, &m_icons, &m_theme, this);
@@ -435,6 +439,10 @@ ObjectLibraryPage::ObjectLibraryPage(application::Workspace &workspace, ThemeMan
         QAction *newEntry = contextMenu.addAction(QStringLiteral("New object..."));
         connect(newEntry, &QAction::triggered, this, [this] { createObject(); });
         if (!index.parent().isValid()) {
+            if (index.data(ObjectLibraryModel::CategoryRole).toInt() == static_cast<int>(domain::ObjectCategory::Geography)) {
+                connect(contextMenu.addAction(tr("Browse countries and continents…")), &QAction::triggered,
+                        this, [this] { showGeographicObjects(this, m_workspace); });
+            }
             contextMenu.addSeparator();
             contextMenu.addAction(tr("Expand all"), m_tree, &QTreeView::expandAll);
             contextMenu.addAction(tr("Collapse all"), m_tree, &QTreeView::collapseAll);
@@ -481,7 +489,14 @@ ObjectLibraryPage::ObjectLibraryPage(application::Workspace &workspace, ThemeMan
         connect(deleteEntry, &QAction::triggered, this, [this] { deleteSelected(); });
         contextMenu.exec(m_tree->viewport()->mapToGlobal(position));
     });
-    connect(m_tree, &QTreeView::doubleClicked, this, [this](const QModelIndex &) { editSelected(); });
+    connect(m_tree, &QTreeView::doubleClicked, this, [this](const QModelIndex &index) {
+        if (!index.parent().isValid()
+            && index.data(ObjectLibraryModel::CategoryRole).toInt() == static_cast<int>(domain::ObjectCategory::Geography)) {
+            showGeographicObjects(this, m_workspace);
+        } else {
+            editSelected();
+        }
+    });
     connect(m_tree->selectionModel(), &QItemSelectionModel::selectionChanged, this, [this] {
         const auto indexes = m_tree->selectionModel()->selectedIndexes();
         if (indexes.isEmpty()) {

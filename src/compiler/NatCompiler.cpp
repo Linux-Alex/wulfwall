@@ -137,6 +137,12 @@ core::Result<CompiledRuleset> NatCompiler::compile(const domain::Policy &policy,
             ++ruleNumber;
             if (!rule.enabled)
                 continue;
+            if (index.hasGeographicAddresses(rule.sources) || index.hasGeographicAddresses(rule.destinations)
+                || index.hasGeographicAddresses(rule.nat.translatedSources)
+                || index.hasGeographicAddresses(rule.nat.translatedDestinations)) {
+                return core::fail(core::ErrorCode::Unsupported,
+                                  QStringLiteral("geographic address sets are supported in nftables access policies"));
+            }
             if (rule.nat.kind == domain::NatKind::None) {
                 ++g_statistics.skippedRules;
                 ruleset.warnings.append(

@@ -75,6 +75,7 @@ if(WULFWALL_BUILD_GUI)
     )
     target_link_libraries(tst_gui_shell PRIVATE
         wulfwall_core Qt6::Widgets Qt6::Gui Qt6::Svg Qt6::SvgWidgets Qt6::Test
+        LibArchive::LibArchive
         wulfwall_warnings wulfwall_sanitizers
     )
     set_target_properties(tst_gui_shell PROPERTIES AUTOMOC ON)

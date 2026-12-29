@@ -85,6 +85,7 @@ void ObjectLibraryModel::rebuild()
     if (m_workspace.policy().id.isNull() && m_workspace.objectList().isEmpty())
         return;
     for (const domain::ObjectCategory category : {domain::ObjectCategory::Address,
+                                                  domain::ObjectCategory::Geography,
                                                   domain::ObjectCategory::Service,
                                                   domain::ObjectCategory::Schedule,
                                                   domain::ObjectCategory::Group}) {
@@ -93,7 +94,7 @@ void ObjectLibraryModel::rebuild()
         entry->categoryId = category;
         entry->parent = m_root.get();
         buildCategory(*entry, category);
-        if (!entry->children.empty())
+        if (!entry->children.empty() || category == domain::ObjectCategory::Geography)
             m_root->children.push_back(std::move(entry));
     }
 }
@@ -219,6 +220,8 @@ QVariant ObjectLibraryModel::data(const QModelIndex &index, int role) const
 
     if (entry->category) {
         switch (role) {
+        case CategoryRole:
+            return static_cast<int>(entry->categoryId);
         case Qt::DecorationRole:
             if (m_icons == nullptr || m_theme == nullptr)
                 return {};
@@ -226,6 +229,8 @@ QVariant ObjectLibraryModel::data(const QModelIndex &index, int role) const
             case domain::ObjectCategory::Address:
                 return m_icons->icon(QStringLiteral("object-subnet"),
                                      m_theme->tokens().textDim, 15);
+            case domain::ObjectCategory::Geography:
+                return m_icons->icon(QStringLiteral("object-fqdn"), m_theme->tokens().textDim, 15);
             case domain::ObjectCategory::Service:
                 return m_icons->icon(QStringLiteral("object-service"),
                                      m_theme->tokens().textDim, 15);

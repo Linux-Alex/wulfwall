@@ -18,6 +18,7 @@ target_link_libraries(wulfwall-gui
         Qt6::Gui
         Qt6::Svg
         Qt6::SvgWidgets
+        LibArchive::LibArchive
         wulfwall_warnings
         wulfwall_sanitizers
 )

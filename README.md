@@ -80,7 +80,7 @@ tools enforce the rules.
 | Boot persistence (`wulfwall-firewall.service`) | Installed by bootstrap, verified on a live host |
 | Revision capture / approval workflow | Implemented (GUI and CLI) |
 | Configuration import / export | Implemented (one transaction, no silent merges) |
-| CLI reference, 18 test suites, `.deb` package | Implemented |
+| CLI reference, automated test suites, `.deb` package | Implemented |
 | TUI (FTXUI) | Optional CMake target, not buildable in this build |
 
 The authoritative list of gaps is [`docs/KNOWN_LIMITATIONS.md`](docs/KNOWN_LIMITATIONS.md);
@@ -89,13 +89,13 @@ the plan is [`docs/ROADMAP.md`](docs/ROADMAP.md).
 ## Quick start
 
 Requirements: a C++23 compiler, CMake 3.24+, Ninja, and Qt 6.5+ with Core, Network, Sql,
-Concurrent, Test, Gui, Widgets, Svg and SvgWidgets. The verified toolchain is in
+Concurrent, Test, Gui, Widgets, Svg and SvgWidgets. Desktop builds also require libarchive. The verified toolchain is in
 [`docs/BUILD.md`](docs/BUILD.md).
 
 ```bash
 cmake --preset debug          # configure
 cmake --build --preset debug  # both frontends and the suites
-ctest --preset debug          # 18 test entries
+ctest --preset debug          # automated tests
 
 ./build/debug/src/frontends/gui/wulfwall-gui           # desktop application
 ./build/debug/src/frontends/cli/wulfwall status        # command line

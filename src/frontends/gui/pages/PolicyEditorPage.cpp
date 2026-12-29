@@ -62,6 +62,7 @@ QList<domain::ObjectType> allowedTypesFor(PolicyTableModel::Column column)
                 domain::ObjectType::SecurityZone, domain::ObjectType::DockerContainer,
                 domain::ObjectType::DockerNetwork, domain::ObjectType::DockerLabelSelector,
                 domain::ObjectType::VpnPeer, domain::ObjectType::VpnNetwork,
+                domain::ObjectType::GeoCountry, domain::ObjectType::GeoContinent,
                 domain::ObjectType::GroupStatic, domain::ObjectType::GroupDynamic,
                 domain::ObjectType::Any};
     default:

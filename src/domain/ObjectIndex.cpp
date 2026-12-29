@@ -151,22 +151,40 @@ core::Result<QList<core::AddressExpression>> ObjectIndex::addressesOf(const core
         return std::unexpected(leaves.error());
 
     QList<core::AddressExpression> out;
+    QSet<QString> seen;
     for (const NetworkObject *object : *leaves) {
         if (object->isDynamic()) {
             // Dynamic objects contribute exactly what was resolved, so a
             // deployment is always reproducible from the stored resolution.
             for (const QString &value : object->resolution.values) {
-                if (const auto expression = core::AddressExpression::parse(QStringView{value}))
+                if (const auto expression = core::AddressExpression::parse(QStringView{value})) {
                     out.append(*expression);
+                    seen.insert(expression->toString());
+                }
             }
             continue;
         }
         for (const core::AddressExpression &expression : object->ownAddresses()) {
-            if (!out.contains(expression))
+            const auto key = expression.toString();
+            if (!seen.contains(key)) {
+                seen.insert(key);
                 out.append(expression);
+            }
         }
     }
     return out;
+}
+
+bool ObjectIndex::hasGeographicAddresses(const QList<core::Uuid> &ids) const
+{
+    for (const auto &id : ids) {
+        const auto leaves = flatten(id);
+        if (leaves && std::ranges::any_of(*leaves, [](const NetworkObject *object) {
+                return isGeographicType(object->type);
+            }))
+            return true;
+    }
+    return false;
 }
 
 core::Result<QList<ServiceSpec>> ObjectIndex::servicesOf(const core::Uuid &id) const

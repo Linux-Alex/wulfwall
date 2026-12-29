@@ -253,11 +253,18 @@ void TestGuiModel::libraryModelGroupsNestedObjects()
     ObjectLibraryModel model(*m_fixture->workspace());
     QVERIFY(model.rowCount() > 0);
     // Categories are the first level.
+    bool geographyFound = false;
     for (int row = 0; row < model.rowCount(); ++row) {
         const QModelIndex category = model.index(row, 0);
         QVERIFY(category.isValid());
-        QVERIFY(model.rowCount(category) > 0);
+        if (category.data(ObjectLibraryModel::CategoryRole).toInt() == static_cast<int>(domain::ObjectCategory::Geography)) {
+            geographyFound = true;
+            QCOMPARE(model.rowCount(category), 0);
+        } else {
+            QVERIFY(model.rowCount(category) > 0);
+        }
     }
+    QVERIFY(geographyFound);
     // A nested group must expose its members as children.
     bool nestedFound = false;
     for (int row = 0; row < model.rowCount(); ++row) {

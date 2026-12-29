@@ -42,9 +42,11 @@ enum class ObjectType : int {
     /// Built-in wildcard object created once per database. It is the only type
     /// that may appear in every rule column, and it can never be deleted.
     Any,
+    GeoCountry,
+    GeoContinent,
 };
 
-inline constexpr int kObjectTypeCount = static_cast<int>(ObjectType::Any) + 1;
+inline constexpr int kObjectTypeCount = static_cast<int>(ObjectType::GeoContinent) + 1;
 
 /// How the textual payload of an object type is interpreted and validated.
 enum class ValueKind : int {
@@ -64,6 +66,7 @@ enum class ValueKind : int {
     IcmpSpec,    ///< Empty, "type", "type/code" or a symbolic ICMP name.
     ProtoName,   ///< /etc/protocols name or a protocol number.
     ScheduleJson,///< {"always":true} or {"days":[1..7],"start":"HH:MM","end":"HH:MM"}.
+    GeographicRanges, ///< Geographic code, followed by one IPv4 or IPv6 CIDR per line.
 };
 
 /// Stable lower-case key used in SQLite and JSON.
@@ -84,6 +87,10 @@ enum class ValueKind : int {
 
 [[nodiscard]] bool isGroupType(ObjectType type);
 [[nodiscard]] bool isAddressType(ObjectType type);
+[[nodiscard]] inline bool isGeographicType(ObjectType type)
+{
+    return type == ObjectType::GeoCountry || type == ObjectType::GeoContinent;
+}
 [[nodiscard]] bool isServiceType(ObjectType type);
 [[nodiscard]] bool isScheduleType(ObjectType type);
 /// True when the object can appear in the Source/Destination columns.

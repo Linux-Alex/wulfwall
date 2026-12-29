@@ -31,6 +31,7 @@ public:
         IsGroupRole,
         UsageCountRole,
         FilterRole,
+        CategoryRole,
     };
 
     static const char *const ObjectMimeType;

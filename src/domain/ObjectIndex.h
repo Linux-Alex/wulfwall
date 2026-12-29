@@ -41,6 +41,7 @@ public:
     /// Address expressions contributed by an object (recursively for groups).
     /// Dynamic objects contribute their last resolved values.
     [[nodiscard]] core::Result<QList<core::AddressExpression>> addressesOf(const core::Uuid &id) const;
+    [[nodiscard]] bool hasGeographicAddresses(const QList<core::Uuid> &ids) const;
 
     /// Service specs contributed by an object (recursively for groups).
     [[nodiscard]] core::Result<QList<ServiceSpec>> servicesOf(const core::Uuid &id) const;

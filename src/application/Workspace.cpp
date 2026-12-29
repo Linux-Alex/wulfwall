@@ -16,7 +16,9 @@
 #include "domain/BuiltinObjects.h"
 
 #include <QCoreApplication>
+#include <QCryptographicHash>
 #include <QFileInfo>
+#include <QJsonDocument>
 
 namespace ww::application {
 namespace {
@@ -25,6 +27,56 @@ QString defaultActor()
 {
     const QString user = qEnvironmentVariable("USER");
     return user.isEmpty() ? QStringLiteral("operator") : user;
+}
+
+const auto geographicRevisionKey = QStringLiteral("geographicRanges");
+
+QJsonObject geographicFingerprint(const domain::Policy &policy, const domain::ObjectIndex &index)
+{
+    QHash<core::Uuid, QString> digests;
+    const auto rangesIn = [&](const QList<core::Uuid> &refs) {
+        QJsonObject ranges;
+        for (const auto &ref : refs) {
+            const auto objects = index.flatten(ref);
+            if (!objects)
+                continue;
+            for (const auto *object : *objects) {
+                if (!domain::isGeographicType(object->type))
+                    continue;
+                auto it = digests.constFind(object->id);
+                if (it == digests.cend()) {
+                    const auto digest = QCryptographicHash::hash(object->value.toUtf8(), QCryptographicHash::Sha256);
+                    it = digests.insert(object->id, QString::fromLatin1(digest.toHex()));
+                }
+                ranges.insert(core::uuidToString(object->id), it.value());
+            }
+        }
+        return ranges;
+    };
+    QJsonObject checks;
+    for (const auto *rule : policy.allRules()) {
+        if (!rule->enabled)
+            continue;
+        const auto sources = rangesIn(rule->sources);
+        const auto destinations = rangesIn(rule->destinations);
+        if (!sources.isEmpty() || !destinations.isEmpty()) {
+            checks.insert(core::uuidToString(rule->id), QJsonObject{
+                {QStringLiteral("sources"), sources}, {QStringLiteral("destinations"), destinations}});
+        }
+    }
+    return checks;
+}
+
+core::Status checkGeographicRevision(const domain::Revision &revision, const domain::Policy &policy,
+                                    const domain::ObjectIndex &index)
+{
+    const auto captured = QJsonDocument::fromJson(revision.content.toUtf8()).object()
+        .value(geographicRevisionKey).toObject();
+    if (captured != geographicFingerprint(policy, index)) {
+        return core::fail(core::ErrorCode::Conflict,
+                          QStringLiteral("Geographic IP ranges changed since this revision. Capture and review a new revision."));
+    }
+    return core::okStatus();
 }
 
 } // namespace
@@ -430,6 +482,12 @@ core::Result<domain::Revision> Workspace::captureRevision(const QString &note)
     const int number = m_policy.revisionNumber + 1;
     domain::Revision revision =
         domain::Revision::capture(m_policy, number, summaryLines.join(QStringLiteral("; ")), m_actor);
+    const auto geographicRanges = geographicFingerprint(m_policy, m_objectIndex);
+    if (!geographicRanges.isEmpty()) {
+        auto document = m_policy.toJson();
+        document.insert(geographicRevisionKey, geographicRanges);
+        revision.content = QString::fromUtf8(QJsonDocument(document).toJson(QJsonDocument::Compact));
+    }
     revision.note = note;
     revision.state = report.blocksDeployment() ? domain::RevisionState::Draft
                                                : domain::RevisionState::Validated;
@@ -600,6 +658,8 @@ core::Result<compiler::CompiledRuleset> Workspace::compileRevisionArtifact(
     const auto policy = revision->policy();
     if (!policy)
         return std::unexpected(policy.error());
+    if (const auto status = checkGeographicRevision(*revision, *policy, m_objectIndex); !status)
+        return std::unexpected(status.error());
 
     compiler::CompileContext context = compileContext();
     context.revisionNumber = revision->number;
@@ -663,6 +723,11 @@ core::Status Workspace::approveRevision(const core::Uuid &revisionId, const QStr
                           m_policy.name);
     }
 
+    const auto policy = revision->policy();
+    if (!policy)
+        return std::unexpected(policy.error());
+    if (const auto status = checkGeographicRevision(*revision, *policy, m_objectIndex); !status)
+        return status;
     if (const auto status = m_policyRepository.setRevisionState(
             revisionId, domain::RevisionState::Approved);
         !status) {

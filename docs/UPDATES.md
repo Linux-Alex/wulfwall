@@ -33,3 +33,9 @@ Open **Settings → Updates → SSH identities** to see routine management and a
 Choose **Update selected agent via administrator SSH** from the update menu. The identity selector offers saved administrator identities and unassigned local keys. Use **Add key file** for a key kept elsewhere, or select **Use default keys and SSH agent**. Wulfwall remembers the login and identity path for each node. The terminal handles SSH prompts such as a key passphrase, password or one-time code and asks for sudo when it runs the installer. The connection uses the node's pinned host key. After the terminal closes, Settings checks the installed agent versions again.
 
 For manual transfer, **Save agent installer** generates a script from the running desktop build. Copy it to an already bootstrapped server and run `sudo sh wulfwall-agent-update.sh`. Agent updates back up the old helper files under `/var/lib/wulfwall-agent-updates` before replacing them. The firewall and proxy configuration stay active during installation.
+
+## Geographic IP ranges
+
+Open **Network objects → Countries and continents** to inspect IPv4 and IPv6 prefixes and add a country or continent to **Geography**. These objects can be used in the Source and Destination columns of nftables access policies.
+
+Use **Settings → Updates → Refresh geographic IP ranges** to get the latest daily archives and refresh the geographic objects already saved in the workspace. A failed download keeps the last snapshot. If ranges used by a captured revision change, capture and review a new revision before deployment. IPdeny uses regional registry records, so a registered country can differ from where an address is used. Continent membership comes from Unicode CLDR territory containment. [IPdeny data downloads](https://www.ipdeny.com/downloads/) · [Unicode CLDR](https://github.com/unicode-org/cldr-json/blob/main/cldr-json/cldr-core/supplemental/territoryContainment.json)

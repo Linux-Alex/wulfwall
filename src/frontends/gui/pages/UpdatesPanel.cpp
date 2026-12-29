@@ -1,6 +1,7 @@
 // Wulfwall — desktop releases and node agent versions.
 // SPDX-License-Identifier: MIT
 #include "pages/UpdatesPanel.h"
+#include "pages/GeographicObjects.h"
 #include "pages/SshIdentities.h"
 
 #include "application/NodeBootstrap.h"
@@ -219,6 +220,11 @@ UpdatesPanel::UpdatesPanel(application::Workspace &workspace, QWidget *parent)
     m_agentUpdateStatus->setTextFormat(Qt::PlainText);
     form->addRow(m_agentUpdateStatus);
     form->addRow(tr("Bundled agent"), new QLabel(transport::privileged::agentVersion()));
+    auto *refreshGeography = new QPushButton(tr("Refresh geographic IP ranges…"));
+    form->addRow(tr("Network objects"), refreshGeography);
+    connect(refreshGeography, &QPushButton::clicked, this, [this] {
+        showGeographicObjects(this, m_workspace, true);
+    });
     connect(m_agents, &QTableWidget::itemSelectionChanged, this, &UpdatesPanel::updateAgentButtons);
     connect(m_checkAgents, &QPushButton::clicked, this, &UpdatesPanel::checkAgents);
     connect(m_updateAgent, &QAction::triggered, this, &UpdatesPanel::updateAgent);
