@@ -32,6 +32,8 @@
 #include <QNativeGestureEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPushButton>
+#include <QTimer>
 #include <QListWidget>
 #include <QMimeData>
 #include <QPlainTextEdit>

@@ -255,8 +255,9 @@ QList<core::Uuid> ObjectPickerDialog::selectedObjects() const
 
 ObjectEditorDialog::ObjectEditorDialog(application::Workspace &workspace,
                                        const ThemeManager &theme, const IconProvider &icons,
-                                       Mode mode, domain::NetworkObject object, QWidget *parent)
-    : QDialog(parent), m_workspace(workspace), m_mode(mode), m_object(std::move(object))
+                                       Mode mode, domain::NetworkObject initialObject,
+                                       QWidget *parent)
+    : QDialog(parent), m_workspace(workspace), m_mode(mode), m_object(std::move(initialObject))
 {
     setWindowTitle(m_mode == Mode::Create ? tr("New network object") : tr("Edit “%1”").arg(m_object.name));
     resize(m_object.isGroup() ? QSize(790, 550) : QSize(610, 500));

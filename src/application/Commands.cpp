@@ -50,12 +50,12 @@ core::Status ObjectCommand::validate() const
             const auto *member = m_workspace.findObject(id);
             if (!member || !member->isAvailableOn(m_after.nodeId)) {
                 return core::fail(core::ErrorCode::ValidationFailure,
-                                  QStringLiteral("Remove unavailable member "%1" or change the group scope.")
+                                  QStringLiteral("Remove unavailable member “%1” or change the group scope.")
                                       .arg(m_workspace.objectName(id)));
             }
             if (m_workspace.objectIndex().wouldCreateCycle(m_after.id, id)) {
                 return core::fail(core::ErrorCode::ValidationFailure,
-                                  QStringLiteral("Adding "%1" would create a membership cycle.")
+                                  QStringLiteral("Adding “%1” would create a membership cycle.")
                                       .arg(member->name));
             }
         }
