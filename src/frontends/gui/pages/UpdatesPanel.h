@@ -39,7 +39,9 @@ private:
     void checkAgents();
     void updateAgent();
     void updateSignedAgent(bool fromFile);
-    void sendSignedAgentUpdate(const domain::Node &node, const QByteArray &bundle);
+    void downloadSignedAgentRelease(const QString &nodeName, const std::shared_ptr<const transport::Channel> &channel);
+    void sendSignedAgentUpdate(const QString &nodeName, const std::shared_ptr<const transport::Channel> &channel,
+                               const QByteArray &bundle);
     void finishSignedAgentUpdate(const QString &message, bool success);
     void saveInstaller();
     void updateAgentButtons();
@@ -56,7 +58,7 @@ private:
     QPushButton *m_checkAgents;
     QWidget *m_agentActivity;
     QAction *m_updateAgent;
-    QAction *m_updateSigned;
+    QPushButton *m_updateSigned;
     QAction *m_updateSignedFromFile;
     QWidget *m_signedActivity;
     QLabel *m_agentUpdateStatus;

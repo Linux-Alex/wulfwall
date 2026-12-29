@@ -16,6 +16,7 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDesktopServices>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -39,7 +40,6 @@
 #include <QSysInfo>
 #include <QTableWidget>
 #include <QTemporaryDir>
-#include <QToolButton>
 #include <QVersionNumber>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
@@ -49,6 +49,8 @@ namespace {
 
 const QUrl releaseApi(QStringLiteral("https://api.github.com/repos/Linux-Alex/wulfwall/releases/latest"));
 const QUrl releasePage(QStringLiteral("https://github.com/Linux-Alex/wulfwall/releases"));
+const QUrl agentUpdateGuide(QStringLiteral("https://github.com/Linux-Alex/wulfwall/blob/main/docs/UPDATES.md#agent"));
+const auto signedUpdater = QStringLiteral("/usr/local/libexec/wulfwall-agent-updater");
 const auto startupCheckKey = QStringLiteral("updates/checkAtStartup");
 const auto aptGetPath = QStringLiteral("/usr/bin/apt-get");
 const auto pkexecPath = QStringLiteral("/usr/bin/pkexec");
@@ -191,29 +193,29 @@ UpdatesPanel::UpdatesPanel(application::Workspace &workspace, QWidget *parent)
     form->addRow(m_agents);
     auto *agentRow = new QHBoxLayout;
     m_checkAgents = new QPushButton(tr("Check agent versions"));
-    auto *updateOptions = new QToolButton;
-    updateOptions->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    updateOptions->setPopupMode(QToolButton::MenuButtonPopup);
-    m_updateSigned = new QAction(tr("Update selected agent"), updateOptions);
-    updateOptions->setDefaultAction(m_updateSigned);
+    m_updateSigned = new QPushButton(tr("Update agent"));
+    m_updateSigned->setObjectName(QStringLiteral("UpdateSignedAgentButton"));
+    m_updateSigned->setProperty("accent", true);
+    m_updateSigned->setToolTip(tr("Install the latest signed release using the selected node’s existing agent connection."));
+    auto *updateOptions = new QPushButton(tr("Agent options…"));
     auto *updateMenu = new QMenu(updateOptions);
-    m_updateSignedFromFile = updateMenu->addAction(tr("Install signed bundle from file…"));
-    m_updateAgent = updateMenu->addAction(tr("Update selected agent via administrator SSH…"));
-    auto *exportAgent = new QPushButton(tr("Save agent installer…"));
-    updateOptions->setMenu(updateMenu);
-    auto *identities = new QPushButton(tr("SSH identities…"));
-    agentRow->addWidget(m_checkAgents);
-    m_agentActivity = new ActivityIndicator;
-    m_agentActivity->setToolTip(tr("Checking installed agent versions"));
-    m_agentActivity->hide();
-    agentRow->addWidget(m_agentActivity);
+    m_updateAgent = updateMenu->addAction(tr("Update through administrator SSH…"));
+    m_updateSignedFromFile = updateMenu->addAction(tr("Install a signed bundle from file…"));
+    auto *exportAgent = updateMenu->addAction(tr("Save agent installer…"));
+    updateMenu->addSeparator();
+    auto *identities = updateMenu->addAction(tr("SSH identities…"));
+    auto *setup = updateMenu->addAction(tr("One-click setup guide"));
+    agentRow->addWidget(m_updateSigned);
     agentRow->addWidget(updateOptions);
     m_signedActivity = new ActivityIndicator;
     m_signedActivity->hide();
     agentRow->addWidget(m_signedActivity);
-    agentRow->addWidget(identities);
-    agentRow->addWidget(exportAgent);
     agentRow->addStretch();
+    m_agentActivity = new ActivityIndicator;
+    m_agentActivity->setToolTip(tr("Checking installed agent versions"));
+    m_agentActivity->hide();
+    agentRow->addWidget(m_agentActivity);
+    agentRow->addWidget(m_checkAgents);
     form->addRow(agentRow);
     m_agentUpdateStatus = new QLabel;
     m_agentUpdateStatus->setWordWrap(true);
@@ -228,15 +230,19 @@ UpdatesPanel::UpdatesPanel(application::Workspace &workspace, QWidget *parent)
     connect(m_agents, &QTableWidget::itemSelectionChanged, this, &UpdatesPanel::updateAgentButtons);
     connect(m_checkAgents, &QPushButton::clicked, this, &UpdatesPanel::checkAgents);
     connect(m_updateAgent, &QAction::triggered, this, &UpdatesPanel::updateAgent);
-    connect(m_updateSigned, &QAction::triggered, this, [this] { updateSignedAgent(false); });
+    connect(m_updateSigned, &QPushButton::clicked, this, [this] { updateSignedAgent(false); });
     connect(m_updateSignedFromFile, &QAction::triggered, this, [this] { updateSignedAgent(true); });
-    connect(identities, &QPushButton::clicked, this, [this] {
+    connect(updateOptions, &QPushButton::clicked, this, [updateOptions, updateMenu] {
+        updateMenu->popup(updateOptions->mapToGlobal(updateOptions->rect().bottomLeft()));
+    });
+    connect(setup, &QAction::triggered, this, [] { QDesktopServices::openUrl(agentUpdateGuide); });
+    connect(identities, &QAction::triggered, this, [this] {
         const auto *selected = selectedNode();
         const auto target = selected ? std::optional(*selected) : std::nullopt;
         const auto nodes = m_workspace.nodeList();
         showSshIdentities(this, nodes, target ? &*target : nullptr);
     });
-    connect(exportAgent, &QPushButton::clicked, this, &UpdatesPanel::saveInstaller);
+    connect(exportAgent, &QAction::triggered, this, &UpdatesPanel::saveInstaller);
     refreshNodes();
 
     auto *installed = new QFutureWatcher<QString>(this);
@@ -574,6 +580,7 @@ void UpdatesPanel::updateSignedAgent(bool fromFile)
     if (!selected || m_updatingSignedAgent || m_updateAgent->property("updating").toBool())
         return;
     const auto node = *selected;
+    QByteArray bundle;
     if (fromFile) {
         const auto path = QFileDialog::getOpenFileName(this, tr("Select a signed agent update"), {},
                                                        tr("Signed agent bundles (*.signed)"));
@@ -584,17 +591,58 @@ void UpdatesPanel::updateSignedAgent(bool fromFile)
             finishSignedAgentUpdate(tr("Could not read the signed agent bundle."), false);
             return;
         }
-        sendSignedAgentUpdate(node, file.read(maxAgentBundleBytes + 1));
+        bundle = file.read(maxAgentBundleBytes + 1);
+        if (bundle.isEmpty() || bundle.size() > maxAgentBundleBytes) {
+            finishSignedAgentUpdate(tr("The signed agent bundle is empty or larger than 256 KiB."), false);
+            return;
+        }
+    }
+    const auto channel = m_workspace.channelForNode(node);
+    if (!channel || !(*channel)->isRemote()) {
+        finishSignedAgentUpdate(channel ? tr("Select a remote agent.") : channel.error().toString(), false);
         return;
     }
 
     m_updatingSignedAgent = true;
     m_signedActivity->show();
     updateAgentButtons();
-    m_agentUpdateStatus->setText(tr("Checking for a signed agent release for %1…").arg(node.displayName));
+    m_agentUpdateStatus->setText(tr("Checking whether %1 is ready for signed updates…").arg(node.displayName));
+    using Result = core::Result<transport::ProcessResult>;
+    auto *watcher = new QFutureWatcher<Result>(this);
+    connect(watcher, &QFutureWatcher<Result>::finished, this,
+            [this, watcher, name = node.displayName, target = *channel, bundle] {
+        const auto result = watcher->result();
+        watcher->deleteLater();
+        if (!result) {
+            finishSignedAgentUpdate(result.error().toString(), false);
+            return;
+        }
+        if (result->exitCode == 1 && !result->timedOut && result->standardError.isEmpty()) {
+            finishSignedAgentUpdate(tr("%1 needs one-time setup for signed updates. Open Agent options for the setup guide or update through administrator SSH.")
+                                        .arg(name), false);
+            return;
+        }
+        if (!result->succeeded()) {
+            finishSignedAgentUpdate(tr("Could not check signed-update setup on %1. %2")
+                                        .arg(name, result->errorText().trimmed().left(650)), false);
+            return;
+        }
+        if (bundle.isEmpty())
+            downloadSignedAgentRelease(name, target);
+        else
+            sendSignedAgentUpdate(name, target, bundle);
+    });
+    watcher->setFuture(QtConcurrent::run([target = *channel] {
+        return target->run(QStringLiteral("test"), {QStringLiteral("-x"), signedUpdater}, {10000, 4096}, false);
+    }));
+}
+
+void UpdatesPanel::downloadSignedAgentRelease(const QString &nodeName, const std::shared_ptr<const transport::Channel> &channel)
+{
+    m_agentUpdateStatus->setText(tr("Checking for a signed agent release for %1…").arg(nodeName));
     auto *releaseReply = get(*m_network, releaseApi);
     limitReply(releaseReply, 1024 * 1024);
-    connect(releaseReply, &QNetworkReply::finished, this, [this, releaseReply, node] {
+    connect(releaseReply, &QNetworkReply::finished, this, [this, releaseReply, nodeName, channel] {
         releaseReply->deleteLater();
         if (releaseReply->error() != QNetworkReply::NoError) {
             finishSignedAgentUpdate(tr("Could not check for a signed agent release. %1").arg(releaseReply->errorString()), false);
@@ -612,43 +660,33 @@ void UpdatesPanel::updateSignedAgent(bool fromFile)
                 if (asset.value(QStringLiteral("name")).toString() != name || size <= 0 || size > maxAgentBundleBytes
                     || asset.value(QStringLiteral("browser_download_url")).toString() != url)
                     continue;
-                m_agentUpdateStatus->setText(tr("Downloading the signed agent release for %1…").arg(node.displayName));
+                m_agentUpdateStatus->setText(tr("Downloading the signed agent release for %1…").arg(nodeName));
                 auto *bundleReply = get(*m_network, QUrl(url));
                 limitReply(bundleReply, maxAgentBundleBytes);
-                connect(bundleReply, &QNetworkReply::finished, this, [this, bundleReply, node, size] {
+                connect(bundleReply, &QNetworkReply::finished, this, [this, bundleReply, nodeName, channel, size] {
                     const auto bundle = bundleReply->readAll();
                     bundleReply->deleteLater();
                     if (bundleReply->error() != QNetworkReply::NoError || bundle.size() != size) {
                         finishSignedAgentUpdate(tr("Could not download the signed agent release."), false);
                         return;
                     }
-                    sendSignedAgentUpdate(node, bundle);
+                    sendSignedAgentUpdate(nodeName, channel, bundle);
                 });
                 return;
             }
         }
-        finishSignedAgentUpdate(tr("The latest release has no signed agent bundle. You can select a local signed bundle from the update menu."), false);
+        finishSignedAgentUpdate(tr("The latest release has no signed agent bundle. Open Agent options to update through administrator SSH or install a local signed bundle."), false);
     });
 }
 
-void UpdatesPanel::sendSignedAgentUpdate(const domain::Node &node, const QByteArray &bundle)
+void UpdatesPanel::sendSignedAgentUpdate(const QString &nodeName,
+                                         const std::shared_ptr<const transport::Channel> &channel,
+                                         const QByteArray &bundle)
 {
-    if (bundle.isEmpty() || bundle.size() > maxAgentBundleBytes) {
-        finishSignedAgentUpdate(tr("The signed agent bundle is empty or larger than 256 KiB."), false);
-        return;
-    }
-    const auto channel = m_workspace.channelForNode(node);
-    if (!channel || !(*channel)->isRemote()) {
-        finishSignedAgentUpdate(channel ? tr("Select a remote agent.") : channel.error().toString(), false);
-        return;
-    }
-    m_updatingSignedAgent = true;
-    m_signedActivity->show();
-    updateAgentButtons();
-    m_agentUpdateStatus->setText(tr("Verifying and installing the signed update on %1…").arg(node.displayName));
+    m_agentUpdateStatus->setText(tr("Verifying and installing the signed update on %1…").arg(nodeName));
     using Result = core::Result<transport::ProcessResult>;
     auto *watcher = new QFutureWatcher<Result>(this);
-    connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher, name = node.displayName] {
+    connect(watcher, &QFutureWatcher<Result>::finished, this, [this, watcher, nodeName] {
         const auto result = watcher->result();
         watcher->deleteLater();
         if (!result) {
@@ -657,23 +695,14 @@ void UpdatesPanel::sendSignedAgentUpdate(const domain::Node &node, const QByteAr
         }
         if (!result->succeeded()) {
             const auto detail = result->errorText().trimmed().left(650);
-            finishSignedAgentUpdate(tr("Agent update on %1 did not complete. %2").arg(name, detail), false);
+            finishSignedAgentUpdate(tr("Agent update on %1 did not complete. %2").arg(nodeName, detail), false);
             return;
         }
-        finishSignedAgentUpdate(tr("Updated the agent on %1. %2").arg(name, result->outputText().simplified().left(500)), true);
+        finishSignedAgentUpdate(tr("Updated the agent on %1. %2").arg(nodeName, result->outputText().simplified().left(500)), true);
     });
-    watcher->setFuture(QtConcurrent::run([target = *channel, bundle] {
-        const auto setup = target->run(QStringLiteral("test"),
-            {QStringLiteral("-x"), QStringLiteral("/usr/local/libexec/wulfwall-agent-updater")});
-        if (!setup)
-            return Result(std::unexpected(setup.error()));
-        if (!setup->succeeded()) {
-            return Result(core::fail(core::ErrorCode::NotFound,
-                QStringLiteral("Signed agent updates need one-time administrator setup on this node."),
-                QStringLiteral("agent update")));
-        }
-        return target->runWithInput(QStringLiteral("sudo"),
-            {QStringLiteral("-n"), QStringLiteral("/usr/local/libexec/wulfwall-agent-updater"), QStringLiteral("install")},
+    watcher->setFuture(QtConcurrent::run([channel, bundle] {
+        return channel->runWithInput(QStringLiteral("sudo"),
+            {QStringLiteral("-n"), signedUpdater, QStringLiteral("install")},
             bundle, {60000, 16384}, false);
     }));
 }
