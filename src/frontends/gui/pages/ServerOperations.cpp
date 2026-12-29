@@ -323,7 +323,7 @@ void showServiceManager(application::Workspace &workspace, const core::Uuid &nod
                     read(*target, QStringLiteral("systemctl"), args + QStringList{QStringLiteral("list-unit-files")})};
             });
         services->setRowCount(0);
-        static const QRegularExpression spaces(QStringLiteral("\s+"));
+        static const QRegularExpression spaces(QStringLiteral(R"(\s+)"));
         QMap<QString, QStringList> rows;
         if (data.second) {
             for (const auto &line : data.second->split(QLatin1Char('\n'), Qt::SkipEmptyParts)) {
