@@ -32,6 +32,7 @@
 #include <QNativeGestureEvent>
 #include <QLabel>
 #include <QLineEdit>
+#include <QDialogButtonBox>
 #include <QPushButton>
 #include <QTimer>
 #include <QListWidget>
@@ -96,6 +97,7 @@ private slots:
     void objectFilterKeepsSectionHeaders();
     void objectFilterBannerRestoresRules();
     void doubleClickOpensRuleProperties();
+    void rulePropertiesPreserveDescriptionBackedComments();
     void chipLabelsAreFullyLaidOut();
     void historyPagesShowSelectedRecords();
     void deployDialogGatesTheLiveBackend();
@@ -816,6 +818,29 @@ void TestGuiShell::doubleClickOpensRuleProperties()
     QCOMPARE(rule.size(), 2);
     QVERIFY(view.findChild<QLineEdit *>() == nullptr);
 
+}
+
+void TestGuiShell::rulePropertiesPreserveDescriptionBackedComments()
+{
+    auto &workspace = *m_fixture->workspace();
+    QVERIFY(!workspace.policy().sections.isEmpty());
+    const auto &rules = workspace.policy().sections.first().rules;
+    QVERIFY(!rules.isEmpty());
+    auto rule = rules.first();
+    rule.comment.clear();
+    rule.description = QStringLiteral("Imported management note");
+    ThemeManager theme;
+    IconProvider icons;
+    RulePropertiesDialog dialog(workspace, theme, icons, rule);
+    auto *comment = dialog.findChild<QPlainTextEdit *>(QStringLiteral("RuleComment"));
+    QVERIFY(comment);
+    QCOMPARE(comment->toPlainText(), rule.description);
+    comment->setPlainText(QStringLiteral("Updated note"));
+    auto *buttons = dialog.findChild<QDialogButtonBox *>();
+    QVERIFY(buttons);
+    buttons->button(QDialogButtonBox::Ok)->click();
+    QCOMPARE(dialog.result().description, QStringLiteral("Updated note"));
+    QVERIFY(dialog.result().comment.isEmpty());
 }
 
 void TestGuiShell::chipLabelsAreFullyLaidOut()

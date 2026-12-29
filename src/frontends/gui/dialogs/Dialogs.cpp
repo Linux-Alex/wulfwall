@@ -688,6 +688,11 @@ RulePropertiesDialog::RulePropertiesDialog(application::Workspace &workspace,
     commentEdit->setObjectName(QStringLiteral("RuleComment"));
     commentEdit->setFixedHeight(80);
     form->addRow(QStringLiteral("Comment"), commentEdit);
+    auto *descriptionEdit = new QPlainTextEdit(m_rule.description);
+    descriptionEdit->setFixedHeight(64);
+    form->addRow(tr("Description"), descriptionEdit);
+    form->setRowVisible(descriptionEdit, !usesDescription && !m_rule.description.isEmpty());
+
     detailsLayout->addLayout(form);
     detailsLayout->addStretch();
     tabs->addTab(details, tr("Details"));
@@ -745,7 +750,7 @@ RulePropertiesDialog::RulePropertiesDialog(application::Workspace &workspace,
     layout->addWidget(buttons);
 
     connect(buttons, &QDialogButtonBox::accepted, this,
-            [this, nameEdit, actionCombo, logCombo, scheduleCombo, tagsEdit, commentEdit, usesDescription] {
+            [this, nameEdit, actionCombo, logCombo, scheduleCombo, tagsEdit, commentEdit, descriptionEdit, usesDescription] {
                 m_rule.name = nameEdit->text().trimmed();
                 m_rule.action = static_cast<domain::RuleAction>(actionCombo->currentData().toInt());
                 m_rule.logging = static_cast<domain::LogMode>(logCombo->currentData().toInt());
@@ -759,6 +764,8 @@ RulePropertiesDialog::RulePropertiesDialog(application::Workspace &workspace,
                 m_rule.tags = tags;
                 auto &note = usesDescription ? m_rule.description : m_rule.comment;
                 note = commentEdit->toPlainText().trimmed();
+                if (!usesDescription)
+                    m_rule.description = descriptionEdit->toPlainText().trimmed();
                 m_rule.sources = m_columns.at(0).second;
                 m_rule.destinations = m_columns.at(1).second;
                 m_rule.services = m_columns.at(2).second;

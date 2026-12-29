@@ -128,6 +128,22 @@ core::Result<ImportSummary> ConfigurationImport::run(const QByteArray &json, boo
 
     summary.objects = static_cast<int>(objects.size());
     summary.policies = static_cast<int>(policies.size());
+    QSet<core::Uuid> nodeIds;
+    for (const domain::Node &node : m_workspace.nodeList())
+        nodeIds.insert(node.id);
+
+    for (domain::Policy &policy : policies) {
+        // A policy bound to a node that this workspace does not have cannot keep the
+        // binding: the node row (and its pinned host key) is created by bootstrap on the
+        // target, never by a document. Say so instead of failing or silently rebinding.
+        if (!policy.nodeId.isNull() && !nodeIds.contains(policy.nodeId)) {
+            policy.nodeId = core::Uuid{};
+            summary.ignored.append(
+                QStringLiteral("policy \"%1\" is not bound to a node (that node is not in this "
+                               "workspace)")
+                    .arg(policy.name));
+        }
+    }
     if (dryRun)
         return summary;
 
@@ -149,21 +165,7 @@ core::Result<ImportSummary> ConfigurationImport::run(const QByteArray &json, boo
             return std::unexpected(status.error());
         }
     }
-    QSet<core::Uuid> nodeIds;
-    for (const domain::Node &node : m_workspace.nodeList())
-        nodeIds.insert(node.id);
-
-    for (domain::Policy policy : policies) {
-        // A policy bound to a node that this workspace does not have cannot keep the
-        // binding: the node row (and its pinned host key) is created by bootstrap on the
-        // target, never by a document. Say so instead of failing or silently rebinding.
-        if (!policy.nodeId.isNull() && !nodeIds.contains(policy.nodeId)) {
-            policy.nodeId = core::Uuid{};
-            summary.ignored.append(
-                QStringLiteral("policy \"%1\" is not bound to a node (that node is not in this "
-                               "workspace)")
-                    .arg(policy.name));
-        }
+    for (const domain::Policy &policy : policies) {
         if (const auto status = m_workspace.policies().insertPolicy(policy); !status)
             return std::unexpected(status.error());
         for (const domain::PolicySection &section : policy.sections) {
