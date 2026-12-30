@@ -48,7 +48,7 @@ namespace {
 
 const QUrl releaseApi(QStringLiteral("https://api.github.com/repos/Linux-Alex/wulfwall/releases/latest"));
 const QUrl releasePage(QStringLiteral("https://github.com/Linux-Alex/wulfwall/releases"));
-const QUrl agentUpdateGuide(QStringLiteral("https://github.com/Linux-Alex/wulfwall/blob/main/docs/UPDATES.md#agent"));
+const QUrl agentUpdateGuide(QStringLiteral("https://wulfwall.marinic.eu/docs/updates/#agent"));
 const auto signedUpdater = QStringLiteral("/usr/local/libexec/wulfwall-agent-updater");
 const auto startupCheckKey = QStringLiteral("updates/checkAtStartup");
 const auto aptGetPath = QStringLiteral("/usr/bin/apt-get");
