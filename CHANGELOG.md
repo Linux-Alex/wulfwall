@@ -6,6 +6,15 @@ All notable changes to Wulfwall are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-30
+
+### Fixed
+
+- Agent onboarding and administrator SSH updates now set up signed updates
+  for the provisioned agent account using the bundled release public key.
+  Existing signer configurations are preserved.
+- The signed update setup menu opens the Wulfwall website documentation.
+
 ## [0.2.2] - 2026-12-30
 
 ### Added

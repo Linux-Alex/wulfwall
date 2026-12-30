@@ -27,6 +27,11 @@
     <binary>wulfwall</binary>
   </provides>
   <releases>
+    <release version="0.2.3" date="2026-12-30">
+      <description>
+        <p>Sets up signed agent updates during onboarding and administrator SSH updates.</p>
+      </description>
+    </release>
     <release version="0.2.2" date="2026-12-30">
       <description>
         <p>Adds signed agent updates, agent reinstall, and desktop update checks.</p>

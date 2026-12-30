@@ -45,7 +45,7 @@ Summary of the workspace. With `--json`, a document with `database`, `objects`,
 
 ```text
 $ wulfwall status
-Wulfwall 0.2.2
+Wulfwall 0.2.3
 Database ........ /home/user/.local/share/wulfwall/wulfwall.wwdb
 Objects ......... 22
 Nodes ........... 3

@@ -12,9 +12,13 @@ Choose **Install update and restart** to download the matching package from the 
 
 Choose a node and click **Update agent**. After one-time setup on that node, Wulfwall downloads the publisher's signed update and uses the existing agent SSH connection to install it. The server verifies the release signature and rejects downgrades. Regular updates need no administrator login, MFA prompt, or file transfer by the operator.
 
-If the node still needs setup, open **Agent options → One-click setup guide**. The latest GitHub release must contain a signed agent bundle for the update button to install it. **Agent options** also contains **Install a signed bundle from file** for testing and an administrator SSH option for immediate updates.
+Starting with 0.2.3, the administrator installs the bundled signer and signed updater as part of normal agent onboarding. For an existing node that still needs setup, update the desktop to 0.2.3 or newer, select the node under **Settings → Updates**, and choose **Agent options → Update through administrator SSH** once. The existing authorization prompts also cover enrolling the bundled signer. Wulfwall preserves a previously configured signer.
 
-An administrator enables this on each bootstrapped Debian or Ubuntu node once. Download the `wulfwall-agent-signed-setup-<version>.tar.gz` archive from [GitHub Releases](https://github.com/Linux-Alex/wulfwall/releases), verify it against the release checksum, then copy and extract it on the node. The same three files are in `/usr/share/wulfwall/agent-updates/` in the Debian package.
+The latest GitHub release must contain a signed agent bundle for the update button to install it. **Agent options** also contains **Install a signed bundle from file**. [One-click setup guide](https://wulfwall.marinic.eu/docs/updates/#agent)
+
+### Manual setup
+
+For older desktop versions or a custom signer, download the `wulfwall-agent-signed-setup-<version>.tar.gz` archive from [GitHub Releases](https://github.com/Linux-Alex/wulfwall/releases), verify it against the release checksum, then copy and extract it on the node. The same three files are in `/usr/share/wulfwall/agent-updates/` in the Debian package.
 
 From the extracted directory, run the following in your administrator SSH session.
 
@@ -45,7 +49,7 @@ Choose **Agent options → Update through administrator SSH**. The identity sele
 
 To repair a bootstrapped agent, open **Settings → Updates**, select the server under **Server agents**, and choose **Reinstall agent**. Confirm the bundled version and open the administrator SSH session. Reinstall backs up existing helpers and replaces them, even if a helper is missing. The existing account, SSH key, host pin, firewall rules and proxy settings stay in place.
 
-For manual transfer, **Save agent installer** generates a script from the running desktop build. Copy it to an already bootstrapped server and run `sudo sh wulfwall-agent-update.sh`. Agent updates back up the old helper files under `/var/lib/wulfwall-agent-updates` before replacing them. The firewall and proxy configuration stay active during installation.
+For manual transfer, **Save agent installer** generates a script from the running desktop build. Copy it to an already bootstrapped server and run `sudo sh wulfwall-agent-update.sh`. For a script that also enables signed updates, run `wulfwall agent-update-installer wulfwall-agent > wulfwall-agent-update.sh` on your workstation, substituting the provisioned username if it differs. Agent updates back up the old helper files under `/var/lib/wulfwall-agent-updates` before replacing them. The firewall and proxy configuration stay active during installation.
 
 ## Geographic IP ranges
 
