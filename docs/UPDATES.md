@@ -14,7 +14,16 @@ Choose a node and click **Update agent**. After one-time setup on that node, Wul
 
 If the node still needs setup, open **Agent options → One-click setup guide**. The latest GitHub release must contain a signed agent bundle for the update button to install it. **Agent options** also contains **Install a signed bundle from file** for testing and an administrator SSH option for immediate updates.
 
-An administrator enables this on each bootstrapped Debian or Ubuntu node once. Copy `enable-signed-agent-updates.sh`, `wulfwall-agent-updater.sh`, and the trusted release **public** key to the server together, then run `sudo sh enable-signed-agent-updates.sh release.pub`. The scripts are in `scripts/` in the repository and `/usr/share/wulfwall/agent-updates/` in the Debian package. Use the existing administrator SSH session to do this. Keep the signing private key on the release-signing workstation.
+An administrator enables this on each bootstrapped Debian or Ubuntu node once. Download the `wulfwall-agent-signed-setup-<version>.tar.gz` archive from [GitHub Releases](https://github.com/Linux-Alex/wulfwall/releases), verify it against the release checksum, then copy and extract it on the node. The same three files are in `/usr/share/wulfwall/agent-updates/` in the Debian package.
+
+From the extracted directory, run the following in your administrator SSH session.
+
+```bash
+ssh-keygen -lf wulfwall-agent-release.pub
+sudo sh enable-signed-agent-updates.sh wulfwall-agent-release.pub
+```
+
+Before granting trust, compare the fingerprint with the one in the release notes or with the [public key in the tagged source](https://github.com/Linux-Alex/wulfwall/blob/v0.2.2/packaging/wulfwall-agent-release.pub). If the node uses a custom unprivileged agent login, pass it after the key filename. Then select the node and click **Update agent**. If the agent is already at the latest version, this setup enables the button for future releases.
 
 ### Build a signed bundle
 

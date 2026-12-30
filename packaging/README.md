@@ -19,6 +19,7 @@ The script configures the `release` preset, builds it, and asks CPack for a `.de
 | `/usr/share/applications/org.wulfwall.Wulfwall.desktop` | Desktop entry |
 | `/usr/share/icons/hicolor/{16..512}/apps/wulfwall.png`, `.../scalable/apps/wulfwall.svg` | Icon set rendered from the brand emblem |
 | `/usr/share/metainfo/org.wulfwall.Wulfwall.metainfo.xml` | AppStream metadata |
+| `/usr/share/wulfwall/agent-updates/` | Signed update setup scripts and the release public key |
 | `/usr/share/doc/wulfwall/` | README, LICENSE, CHANGELOG and every document in `docs/` |
 
 ## What it deliberately does not contain
@@ -44,7 +45,7 @@ Use an `ubuntu:26.04` container to exercise the packaged applications.
 
 ```bash
 docker run --rm -v "$PWD/build/release:/pkg:ro" ubuntu:26.04 bash -c '
-    apt-get update -qq && apt-get install -y /pkg/wulfwall_0.2.1_amd64.deb
+    apt-get update -qq && apt-get install -y /pkg/wulfwall_0.2.2_amd64.deb
     wulfwall --version
     WULFWALL_DATA_DIR=/tmp/ww wulfwall status
     QT_QPA_PLATFORM=offscreen wulfwall-gui --capture-pages /tmp/pages

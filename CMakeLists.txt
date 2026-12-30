@@ -3,7 +3,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(Wulfwall
-    VERSION 0.2.1
+    VERSION 0.2.2
     DESCRIPTION "Unified Network Security Management"
     LANGUAGES CXX)
 
@@ -99,6 +99,8 @@ install(FILES README.md LICENSE CHANGELOG.md
         DESTINATION ${CMAKE_INSTALL_DOCDIR})
 install(PROGRAMS scripts/enable-signed-agent-updates.sh scripts/wulfwall-agent-updater.sh
         scripts/sign-agent-update.sh DESTINATION ${CMAKE_INSTALL_DATADIR}/wulfwall/agent-updates)
+install(FILES packaging/wulfwall-agent-release.pub
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/wulfwall/agent-updates)
 install(DIRECTORY docs/
         DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs
         FILES_MATCHING PATTERN "*.md")

@@ -6,6 +6,8 @@ All notable changes to Wulfwall are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-30
+
 ### Added
 
 - The desktop checks for updates at startup by default. Settings can install a verified
@@ -13,18 +15,24 @@ All notable changes to Wulfwall are recorded here. The format follows
 - The SSH identities library shows routine management and agent update identities by
   node and login. Agent updates can reuse a saved administrator identity.
 - After one-time administrator setup, signed agent releases can be installed over the
-  existing agent SSH connection with server-side signature and version checks.
+  existing agent SSH connection with server-side signature and version checks. The release
+  ships a signed agent bundle and a setup archive with the release public key.
 - Browse and refresh IPv4 and IPv6 prefixes for countries and continents. Geographic
   objects can be used in nftables access policy drafts.
 - Reinstall the bundled agent helpers on a selected server through administrator SSH.
 
 ### Changed
 
-- Settings groups appearance, updates and workspace maintenance into separate tabs.
+- Settings groups appearance, updates and workspace maintenance using Wulfwall's shared tabs.
 - The geographic object browser shows saved regions, IP family counts, and whether
   IPdeny has newer data. Select several regions to add them together.
 - Topology opens with a grid of firewall nodes. Open a node to inspect its interfaces
   and containers in separate columns.
+
+### Fixed
+
+- The Europe continent preview includes its member countries and territories, including
+  Slovenia. The separate Europe-wide registry allocation entry shows ranges tagged `EU`.
 
 ## [0.2.1] - 2026-12-29
 

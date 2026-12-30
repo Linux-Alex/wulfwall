@@ -27,6 +27,12 @@
     <binary>wulfwall</binary>
   </provides>
   <releases>
+    <release version="0.2.2" date="2026-12-30">
+      <description>
+        <p>Adds signed agent updates, agent reinstall, and desktop update checks.</p>
+        <p>Adds geographic network objects and refreshes the Settings and Topology pages.</p>
+      </description>
+    </release>
     <release version="0.2.1" date="2026-12-29">
       <description>
         <p>Adds node onboarding, configurable Caddy and WireGuard discovery, and server monitoring, services, and logs.</p>
