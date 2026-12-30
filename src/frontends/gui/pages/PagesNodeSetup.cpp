@@ -130,7 +130,7 @@ void NodesPage::connectAgent()
     dialog.setWindowTitle(tr("Connect agent on %1").arg(node->displayName));
     dialog.resize(780, 560);
     auto *layout = new QVBoxLayout(&dialog);
-    auto *instructions = new QLabel(tr("Run this script as an administrator on the firewall, then enter the SSH host key fingerprint it prints."));
+    auto *instructions = new QLabel(tr("Run this script as an administrator on the firewall. It installs the agent and sets up signed updates. Then enter the SSH host key fingerprint it prints."));
     instructions->setWordWrap(true);
     layout->addWidget(instructions);
     auto *preview = new QPlainTextEdit(*script);

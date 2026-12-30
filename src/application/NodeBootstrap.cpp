@@ -215,6 +215,7 @@ QString installerScript(const BootstrapOptions &options, const QString &publicKe
     script += QStringLiteral("chmod 0440 %1\n").arg(transport::privileged::sudoersPath());
     script += QStringLiteral("visudo -c -q || { echo \"the sudoers file did not validate\" >&2; exit 65; }\n");
     script += QStringLiteral("echo \"   sudoers entry installed\"\n");
+    script += transport::privileged::signedUpdateEnrollment(QStringLiteral("\"$agent\""));
     // 5. boot hook: Wulfwall owns the unit that brings its tables back after a reboot.
     //    It is installed here and not during a deployment because installing a unit needs
     //    real root, and this script is the one place where the operator grants it.

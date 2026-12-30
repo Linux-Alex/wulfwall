@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+namespace ww::transport::privileged {
+
+inline constexpr char signedUpdateSetup[] = R"WWFILE(@signed_update_setup@)WWFILE";
+inline constexpr char signedUpdateRunner[] = R"WWFILE(@signed_update_runner@)WWFILE";
+inline constexpr char signedUpdatePublicKey[] = R"WWFILE(@signed_update_public_key@)WWFILE";
+
+}

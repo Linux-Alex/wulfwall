@@ -16,6 +16,7 @@
 #pragma once
 
 #include "transport/ApacheManagementHelper.h"
+#include "transport/Channel.h"
 
 #include <QString>
 #include <QStringList>
@@ -277,7 +278,11 @@ esac
 
 enum class AgentInstallMode { Update, Reinstall };
 
-[[nodiscard]] inline QString agentUpdateInstaller(AgentInstallMode mode = AgentInstallMode::Update)
+// shellAgent is a quoted argument or a shell variable containing the provisioned account.
+[[nodiscard]] QString signedUpdateEnrollment(const QString &shellAgent);
+
+[[nodiscard]] inline QString agentUpdateInstaller(AgentInstallMode mode = AgentInstallMode::Update,
+                                                  const QString &agent = {})
 {
     const auto ctl = ctlScript(tools());
     const auto apache = apacheHelperScript();
@@ -343,8 +348,10 @@ if ! mv -f -- "$stage/ctl" "$dir/ctl"; then
     exit 1
 fi
 printf 'Wulfwall agent %5 %s\nBackup: %s\n' "$("$dir/ctl" version)" "$backup"
+%6
 )SH").arg(ctl.trimmed(), apache.trimmed(), releaseHeader.arg(QStringLiteral(WULFWALL_VERSION)),
-           prerequisite.trimmed(), reinstall ? QStringLiteral("reinstalled at") : QStringLiteral("updated to"));
+           prerequisite.trimmed(), reinstall ? QStringLiteral("reinstalled at") : QStringLiteral("updated to"),
+           agent.isEmpty() ? QString() : signedUpdateEnrollment(shellQuote(agent)));
 }
 
 } // namespace ww::transport::privileged

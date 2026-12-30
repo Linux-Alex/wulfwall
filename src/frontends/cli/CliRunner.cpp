@@ -325,9 +325,11 @@ int CliRunner::run()
 
     const QString command = positional.takeFirst();
     if (command == QStringLiteral("agent-update-installer")) {
-        if (!positional.isEmpty())
-            return failure(core::Error(core::ErrorCode::InvalidArgument, QStringLiteral("agent-update-installer takes no arguments")));
-        out() << transport::privileged::agentUpdateInstaller();
+        if (positional.size() > 1 || (positional.size() == 1 && positional.front().isEmpty()))
+            return failure(core::Error(core::ErrorCode::InvalidArgument,
+                                       QStringLiteral("Usage: agent-update-installer [AGENT_USER]")));
+        out() << transport::privileged::agentUpdateInstaller(transport::privileged::AgentInstallMode::Update,
+                                                             positional.value(0));
         out().flush();
         return static_cast<int>(ExitCode::Success);
     }

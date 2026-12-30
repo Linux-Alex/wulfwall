@@ -647,7 +647,7 @@ void UpdatesPanel::updateSignedAgent(bool fromFile)
             return;
         }
         if (result->exitCode == 1 && !result->timedOut && result->standardError.isEmpty()) {
-            finishSignedAgentUpdate(tr("%1 needs one-time setup for signed updates. Open Agent options for the setup guide or update through administrator SSH.")
+            finishSignedAgentUpdate(tr("%1 needs signed-update setup. Choose Agent options → Update through administrator SSH to enable it.")
                                         .arg(name), false);
             return;
         }
@@ -760,7 +760,7 @@ void UpdatesPanel::updateAgent(bool reinstall)
     }
     if (reinstall) {
         QMessageBox confirm(QMessageBox::Question, tr("Reinstall agent on %1").arg(node.displayName),
-            tr("Back up and replace the agent helpers on %1 with %2? The firewall rules and the agent's SSH setup stay in place.")
+            tr("Back up and replace the agent helpers on %1 with %2? This also sets up signed updates if the node has no signer configured.")
                 .arg(node.displayName, transport::privileged::agentVersion()), QMessageBox::Cancel, this);
         confirm.setTextFormat(Qt::PlainText);
         auto *reinstallButton = confirm.addButton(tr("Reinstall agent"), QMessageBox::AcceptRole);
@@ -792,7 +792,7 @@ void UpdatesPanel::updateAgent(bool reinstall)
     const auto path = directory->path() + QStringLiteral("/update-via-ssh.sh");
     const auto mode = reinstall ? transport::privileged::AgentInstallMode::Reinstall
                                 : transport::privileged::AgentInstallMode::Update;
-    const auto installer = transport::privileged::agentUpdateInstaller(mode).toUtf8();
+    const auto installer = transport::privileged::agentUpdateInstaller(mode, node.sshUser).toUtf8();
     const auto savedInstaller = core::Paths::writePrivateFile(directory->path() + QStringLiteral("/agent-update.sh"),
                                                               installer, QStringLiteral("agent installer"));
     const auto launcher = agentLauncher(node, identity->user, identity->path, directory->path(), installer);
@@ -806,7 +806,7 @@ void UpdatesPanel::updateAgent(bool reinstall)
     auto *process = new QProcess(this);
     m_adminAgentBusy = true;
     m_signedActivity->show();
-    m_agentUpdateStatus->setText(tr("Follow the administrator prompts for %1 in the terminal.").arg(node.displayName));
+    m_agentUpdateStatus->setText(tr("Follow the administrator prompts for %1 in the terminal. The installer will also set up signed updates.").arg(node.displayName));
     updateAgentButtons();
     connect(process, &QProcess::finished, this, [this, process, directory] {
         m_adminAgentBusy = false;

@@ -33,7 +33,18 @@ message(STATUS "Wulfwall core: ${core_source_count} source files")
 
 add_library(wulfwall_core STATIC ${WULFWALL_CORE_SOURCES})
 
+set(signed_update_inputs
+    "${PROJECT_SOURCE_DIR}/scripts/enable-signed-agent-updates.sh"
+    "${PROJECT_SOURCE_DIR}/scripts/wulfwall-agent-updater.sh"
+    "${PROJECT_SOURCE_DIR}/packaging/wulfwall-agent-release.pub")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${signed_update_inputs})
+file(READ "${PROJECT_SOURCE_DIR}/scripts/enable-signed-agent-updates.sh" signed_update_setup)
+file(READ "${PROJECT_SOURCE_DIR}/scripts/wulfwall-agent-updater.sh" signed_update_runner)
+file(READ "${PROJECT_SOURCE_DIR}/packaging/wulfwall-agent-release.pub" signed_update_public_key)
+configure_file(transport/SignedAgentFiles.h.in SignedAgentFiles.h @ONLY)
+
 target_include_directories(wulfwall_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(wulfwall_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 
 target_link_libraries(wulfwall_core
     PUBLIC

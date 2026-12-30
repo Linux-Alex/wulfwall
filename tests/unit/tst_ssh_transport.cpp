@@ -285,6 +285,7 @@ void TestSshTransport::bootstrapScriptIsSelfContained()
     QVERIFY(script->contains(QStringLiteral("visudo -c -q")));
     QVERIFY(script->contains(QStringLiteral("WULFWALL_HOST_KEY=")));
     QVERIFY(script->contains(QStringLiteral("usermod -p '*'")));
+    QVERIFY(script->contains(QStringLiteral("wulfwall_enroll_signed_updates \"$agent\"")));
 
     // The boot hook is installed here, because installing a systemd unit needs real root
     // and this script is where the operator grants it. Without it a deployed ruleset is
@@ -319,12 +320,16 @@ void TestSshTransport::bootstrapScriptIsSelfContained()
              qPrintable(QStringLiteral("the generated script is not valid sh: %1")
                             .arg(checked->errorText())));
     QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    file.write(transport::privileged::agentUpdateInstaller().toUtf8());
+    const auto installer = transport::privileged::agentUpdateInstaller();
+    QVERIFY(!installer.contains(QStringLiteral("wulfwall_enroll_signed_updates")));
+    file.write(installer.toUtf8());
     file.close();
     checked = transport::ProcessRunner::run(QStringLiteral("sh"), {QStringLiteral("-n"), path});
     QVERIFY(checked && checked->succeeded());
-    const auto reinstall = transport::privileged::agentUpdateInstaller(transport::privileged::AgentInstallMode::Reinstall);
+    const auto reinstall = transport::privileged::agentUpdateInstaller(
+        transport::privileged::AgentInstallMode::Reinstall, QStringLiteral("custom-agent"));
     QVERIFY(reinstall.startsWith(QStringLiteral("#!/bin/sh\n# Wulfwall agent reinstall ")));
+    QVERIFY(reinstall.contains(QStringLiteral("wulfwall_enroll_signed_updates 'custom-agent'")));
     QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
     file.write(reinstall.toUtf8());
     file.close();

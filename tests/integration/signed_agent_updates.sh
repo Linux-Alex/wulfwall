@@ -58,4 +58,22 @@ printf '#!/bin/sh\necho "0.0.1 (agent revision 1)"\n' > "$root/lib/ctl"
 sed '2c# Wulfwall agent release 0.0.2' update.sh > old.sh
 older=$("$source_dir/sign-agent-update.sh" "$root/trusted" old.sh)
 verify_failure "$older" 'older than previously accepted'
-printf 'Verified signed install, tamper rejection, unknown signer rejection, and rollback protection.\n'
+
+# The administrator installer must enroll the packaged key on an existing node,
+# while preserving a signer that the administrator previously configured.
+printf 'nobody ALL=(root) NOPASSWD: %s/lib/ctl\n' "$root" > "$root/sudoers.d/wulfwall-agent"
+"$cli" agent-update-installer nobody | rewrite_paths > admin-update.sh
+cp "$root/state/allowed_signers" expected-signer
+sh admin-update.sh > result
+grep -F 'Kept the existing signed updater configuration' result
+cmp expected-signer "$root/state/allowed_signers"
+test "$(cat "$root/state/highest")" = "$version"
+rm -- "$root/state/allowed_signers" "$root/state/highest" "$root/sudoers.d/wulfwall-signed-update" "$updater"
+sh admin-update.sh > result
+grep -F 'Signed agent updates enabled for nobody' result
+official_key=$(awk 'NR == 1 { print $1, $2 }' "$source_dir/../packaging/wulfwall-agent-release.pub")
+grep -F "$official_key" "$root/state/allowed_signers"
+grep -Fx "nobody ALL=(root) NOPASSWD: $updater install" "$root/sudoers.d/wulfwall-signed-update"
+sh admin-update.sh > result
+grep -F 'Signed agent updates are already enabled for nobody' result
+printf 'Verified signed installation, version checks, and automatic administrator enrollment.\n'
