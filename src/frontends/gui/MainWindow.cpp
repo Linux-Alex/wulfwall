@@ -35,6 +35,7 @@
 #include <QListWidget>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSettings>
@@ -46,6 +47,7 @@
 #include <QToolButton>
 #include <QTreeView>
 #include <QUrl>
+#include <QVariantAnimation>
 #include <QVBoxLayout>
 
 namespace ww::gui {
@@ -745,11 +747,42 @@ void MainWindow::buildNodeBar(QVBoxLayout &layout)
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_nodeBar->addWidget(spacer);
     QAction *refresh = m_nodeBar->addAction(tr("Reload"));
+    refresh->setObjectName(QStringLiteral("WorkspaceReloadAction"));
     refresh->setToolTip(tr("Reload the workspace from disk"));
-    bindIcon(refresh, QStringLiteral("action-refresh"));
-    connect(refresh, &QAction::triggered, this, [this] {
-        if (const auto status = m_workspace.reloadAll(); !status)
+    const auto refreshIcon = QStringLiteral("action-refresh");
+    bindIcon(refresh, refreshIcon);
+    auto *spin = new QVariantAnimation(refresh);
+    spin->setDuration(480);
+    spin->setStartValue(0.0);
+    spin->setEndValue(360.0);
+    spin->setEasingCurve(QEasingCurve::InOutCubic);
+    connect(spin, &QVariantAnimation::valueChanged, this, [this, refresh, refreshIcon](const QVariant &angle) {
+        const auto source = m_icons.pixmap(refreshIcon, m_theme.tokens().text, 16, devicePixelRatioF());
+        QPixmap frame(source.size());
+        frame.setDevicePixelRatio(source.devicePixelRatio());
+        frame.fill(Qt::transparent);
+        const QPointF centre(frame.deviceIndependentSize().width() / 2,
+                             frame.deviceIndependentSize().height() / 2);
+        {
+            QPainter paint(&frame);
+            paint.setRenderHint(QPainter::SmoothPixmapTransform);
+            paint.translate(centre);
+            paint.rotate(angle.toDouble());
+            paint.drawPixmap(-centre, source);
+        }
+        refresh->setIcon(QIcon(frame));
+    });
+    connect(spin, &QVariantAnimation::finished, this, [this, refresh, refreshIcon] {
+        refresh->setIcon(m_icons.icon(refreshIcon, m_theme.tokens().text, 16));
+    });
+    connect(refresh, &QAction::triggered, this, [this, spin] {
+        if (const auto status = m_workspace.reloadAll(); !status) {
             handleFailure(status.error());
+            return;
+        }
+        spin->stop();
+        spin->start();
+        statusBar()->showMessage(tr("Workspace reloaded"), 2000);
     });
 }
 
